@@ -43,12 +43,8 @@ Every backend type-checks from a Linux host, Apple targets included (`cargo chec
 - [x] Fix the `encoding.rs` doctests, clear the warnings, gate the Apple-only dependencies (#6)
 - [x] Replace the AppKit `todo!()` panics with a placeholder and a no-op (#6)
 - [x] Point `CLAUDE.md` at `AGENTS.md` (#6)
-- [ ] CI on GitHub Actions:
-  - `cargo fmt --check`
-  - `cargo test --workspace`
-  - `cargo check` for `ui-core` with each backend feature, on its target
-  - `cargo check -p flex-demo` for Android and macOS
-  - Later, the Android Gradle build (see android.md)
+- [x] CI on GitHub Actions (#8): `cargo fmt --check`, `cargo test --workspace`, `cargo check` of `ui-core` with each backend feature on its target, and `cargo check -p flex-demo` for Android and macOS. Warnings are errors.
+- [ ] CI: add the Android Gradle build (see android.md)
 - [ ] Decide the fate of `dexer`, `dexer-macros` and `android-macros` (about 3.2k lines that `ui-core` no longer uses). Proposal: archive them on a branch and drop them from the workspace.
 
 ## Phase 1: Layout correctness (all backends)
