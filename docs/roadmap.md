@@ -1,0 +1,86 @@
+# Roadmap
+
+Where the project stands and what comes next, in priority order. Tick items off as they land, and add new findings to the right phase. Backend-specific detail lives in the backend docs: [android.md](./android.md) and [text-editing-research.md](./text-editing-research.md).
+
+_Last reviewed: 2026-12-04, after #5 (cargo reactive CLI, facade crate, UIKit backend)._
+
+## Where we are
+
+**Core (`core/`)** is feature-complete for its current scope: signals, effects, memos, resources, streams, context, and the `Show` / `Switch` / `Match` / `ForEach` control-flow components. It has the bulk of the test coverage.
+
+**Shared UI layer (`ui-core/src/widgets/`)** has the widget traits, `NativeView` and the view registry, modifiers, the Taffy flex bridge and list diffing. List diffing is tested; the Taffy bridge isn't.
+
+**Tooling.** `cargo reactive` (`new` / `run` / `build` / `eject`) with Gradle and Xcode templates, the `reactive` facade crate with `reactive::app!`, and the `com.reactive.android` Gradle plugin with `android-lib`.
+
+### Widgets per backend
+
+| Widget | AppKit | GTK | UIKit | Android |
+|---|---|---|---|---|
+| Label, Button, Image, Flex, Window | ✅ | ✅ | ✅ | ✅ |
+| Slider, ProgressIndicator | ✅ | ✅ | ✅ | placeholder |
+| TextInput | ✅ | ✅ | placeholder | placeholder |
+| Stack | placeholder¹ | ✅² | placeholder | placeholder |
+| List | written, not compiled³ | written | – | – |
+| Back handler | n/a¹ | n/a | n/a | no-op |
+
+1. Before #6 these called `todo!()` and panicked.
+2. Ignores `alignment`. Removed children are never taken out of the `Overlay`.
+3. `List` is commented out of the `Platform` trait. AppKit `collection_view.rs` is excluded from the module tree, and GTK `list_view.rs` can't be reached through the shared API.
+
+### How far each backend has been verified
+
+| Backend | Verified |
+|---|---|
+| Android | Run on a Samsung A52 and an API 36 emulator (see android.md) |
+| AppKit | Type-checks from Linux. Runtime checks aren't recorded yet; add them here. |
+| GTK | Builds on Linux |
+| UIKit | Type-checked only. Never run on a simulator or device. |
+
+Every backend type-checks from a Linux host, Apple targets included (`cargo check --target aarch64-apple-darwin` / `aarch64-apple-ios`), so CI can cover all four from one Linux runner.
+
+## Phase 0: Hygiene
+
+- [x] Fix the `encoding.rs` doctests, clear the warnings, gate the Apple-only dependencies (#6)
+- [x] Replace the AppKit `todo!()` panics with a placeholder and a no-op (#6)
+- [x] Point `CLAUDE.md` at `AGENTS.md` (#6)
+- [ ] CI on GitHub Actions:
+  - `cargo fmt --check`
+  - `cargo test --workspace`
+  - `cargo check` for `ui-core` with each backend feature, on its target
+  - `cargo check -p flex-demo` for Android and macOS
+  - Later, the Android Gradle build (see android.md)
+- [ ] Decide the fate of `dexer`, `dexer-macros` and `android-macros` (about 3.2k lines that `ui-core` no longer uses). Proposal: archive them on a branch and drop them from the workspace.
+
+## Phase 1: Layout correctness (all backends)
+
+The layout model is the heart of the framework, so it comes before widget breadth.
+
+- [ ] **Make modifier signals trigger a relayout.** Today a modifier signal is read only during layout, so changing one does nothing until something else invalidates layout. Proposal: the view registry or Flex container tracks the modifier signals it reads, as an effect, and calls the platform's invalidation (`setNeedsLayout` / `invalidateIntrinsicContentSize`, `requestLayout`, `queue_resize`). That keeps the fine-grained, no-shadow-tree model.
+- [ ] Headless tests for `FlexTaffyContainer` using a fake platform and measurer: ordering, insert and remove, measurement modes, gap and padding, wrap. These guard the item above and anything that touches the bridge later.
+- [ ] Add `WithModifier` to the shared `Image` trait so a parent Flex can size images.
+- [ ] Order children in z-order and accessibility order by component order rather than insertion order. Show/Switch re-inserts currently land at the end.
+
+## Phase 2: Widget parity
+
+- [ ] **Lists.** Put `List` in the `Platform` trait, re-enable AppKit `CollectionView` and connect GTK `ListView`. Then build UIKit (`UICollectionView`) and Android (`RecyclerView`) versions on top of `widgets/list_diff.rs`.
+- [ ] **TextInput.** Follow [text-editing-research.md](./text-editing-research.md): replace the `on_text_changed(&str)` / `SetText` trait with the `EditorState` + `propose_edit` / `propose_selection` contract first. Then implement UIKit and Android against that contract, and move AppKit and GTK over to it.
+- [ ] **Android:** Slider (`SeekBar`), ProgressIndicator (`ProgressBar`), Stack (`FrameLayout` with gravity).
+- [ ] **Stack:**
+  - AppKit and UIKit: a plain container view whose layout aligns its children.
+  - GTK: honour `alignment` and remove overlay children on `clear_view`.
+
+## Phase 3: Runtime and platform hardening
+
+- [ ] Run the flex demo on the iOS simulator with `cargo reactive run --target ios`, and fix whatever turns up.
+- [ ] Back handling on Android: wire `register_back_handler` to `OnBackInvokedCallback` / `OnBackPressedDispatcher`.
+- [ ] Android activity recreation: either retain the scope across configuration changes or document `configChanges` as required.
+- [ ] Logging: route `tracing` to logcat and to os_log. On Android, that also resolves the last "unused dependency `tracing`" warning.
+- [ ] Android performance: cache `jmethodID`s, and batch child measurement if profiling shows it matters.
+- [ ] Embedding: host a reactive tree inside an existing Activity, Fragment, `UIViewController` or `NSView`, not only as the whole app.
+
+## Phase 4: Distribution
+
+- [ ] Publish `android-lib` and the Gradle plugin to Maven Central and the Gradle Plugin Portal.
+- [ ] Publish the crates to crates.io, settling names and versioning (`core` → `reactive-core`?).
+- [ ] A second example app that exercises lists, text input and async resources. The flex demo no longer covers async resources after #6.
+- [ ] Expand `getting-started.md` into a short guide covering signals → components → layout → native escape hatch.
