@@ -4,7 +4,7 @@ use crate::widgets::{
 };
 use objc2::rc::{Retained, Weak};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
-use objc2_app_kit::{NSControl, NSTextField, NSView};
+use objc2_app_kit::{NSControl, NSTextField, NSView, NSWindowOrderingMode};
 use objc2_core_foundation::{CGFloat, CGPoint, CGSize};
 use objc2_foundation::{NSObjectNSScriptClassDescription, NSObjectProtocol, NSRect, NSSize};
 use reactive_core::{Component, ComponentId, FunctionTracker, SetupContext, Signal};
@@ -22,13 +22,18 @@ struct ViewRegistry {
 impl NativeViewRegistry<Retained<NSView>> for ViewRegistry {
     fn update_view(&self, component_id: ComponentId, view: Retained<NSView>, modifier: Modifier) {
         let mut tree = self.tree.borrow_mut();
+        let next = tree.insert_child(view.clone(), modifier, component_id);
         let root_view = tree.root_view().unwrap();
-        root_view.addSubview(&view);
+        // Subview order is z-order and accessibility order: keep it in
+        // component order by placing the view below its next sibling.
+        root_view.addSubview_positioned_relativeTo(
+            &view,
+            NSWindowOrderingMode::Below,
+            next.as_deref(),
+        );
         root_view.setNeedsLayout(true);
         root_view.setNeedsUpdateConstraints(true);
         root_view.invalidateIntrinsicContentSize();
-
-        tree.insert_child(view, modifier, component_id);
     }
 
     fn clear_view(&self, _component_id: ComponentId, view: Retained<NSView>) {

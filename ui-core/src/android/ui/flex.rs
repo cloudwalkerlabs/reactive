@@ -181,19 +181,37 @@ struct ViewRegistry {
 
 impl NativeViewRegistry<JavaObject> for ViewRegistry {
     fn update_view(&self, component_id: ComponentId, view: JavaObject, modifier: Modifier) {
+        let next = self
+            .state
+            .tree
+            .borrow_mut()
+            .insert_child(view.clone(), modifier, component_id);
+
+        // Child order is drawing order and accessibility order: keep it in
+        // component order by adding the view just before its next sibling.
         let parent = view.call_object("getParent", "()Landroid/view/ViewParent;", &[]);
-        if parent.is_none_or(|parent| !self.layout.is_same(parent.as_obj())) {
+        if parent.is_some_and(|parent| self.layout.is_same(parent.as_obj())) {
             self.layout.call_void(
-                "addView",
+                "removeView",
                 "(Landroid/view/View;)V",
                 &[JValue::Object(view.as_obj())],
             );
         }
-
-        self.state
-            .tree
-            .borrow_mut()
-            .insert_child(view, modifier, component_id);
+        let index = next.map_or(-1, |next| {
+            self.layout
+                .call(
+                    "indexOfChild",
+                    "(Landroid/view/View;)I",
+                    &[JValue::Object(next.as_obj())],
+                )
+                .i()
+                .expect("int return")
+        });
+        self.layout.call_void(
+            "addView",
+            "(Landroid/view/View;I)V",
+            &[JValue::Object(view.as_obj()), JValue::Int(index)],
+        );
         self.layout.call_void("requestLayout", "()V", &[]);
     }
 
