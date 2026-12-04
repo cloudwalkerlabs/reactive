@@ -25,6 +25,7 @@ fn flex_demo(ctx: &mut SetupContext) {
                 let badge = ImageCodec::decode_static(include_bytes!("../assets/badge.png"))
                     .expect("decode badge");
                 Image::new(badge.into_signal(), Some("Badge"))
+                    .modifier(Modifier::new().sized(48usize, 48usize))
             })
             .with_child(|flex| {
                 Label::new("Flex layout")
