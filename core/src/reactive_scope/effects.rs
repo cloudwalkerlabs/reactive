@@ -1,42 +1,55 @@
 use super::{ActiveSignalTracker, ReactiveScope};
-use crate::component_scope::{BoxedEffectFn, ComponentId, Effect};
+use crate::component_scope::{BoxedEffectFn, ComponentId, Effect, FnTracking};
 use crate::signal::StoredSignal;
-use crate::signal::stored::{ReadStoredSignal, SignalId};
-use crate::sorted_vec::SortedVec;
-use std::rc::Rc;
+use crate::signal::stored::ReadStoredSignal;
+use std::cell::RefCell;
+use std::rc::{Rc, Weak};
 
+/// Tracks the signals read by code that runs outside any effect, such as a
+/// platform layout pass, and calls back when one of them changes.
+///
+/// Wrap that code in [`FunctionTracker::run_tracking`]. The signals read are
+/// added to the tracked set, so passes that read different signals (a measure
+/// and a layout, say) don't evict each other. When a tracked signal changes,
+/// the set is cleared and the callback runs once; the next run starts a new
+/// set. Changing the set never calls back by itself.
 pub struct FunctionTracker {
     tracker: ActiveSignalTracker,
-    last_accessed_signals: StoredSignal<Rc<SortedVec<SignalId>>>,
+    state: Weak<FnTracking>,
 }
 
 impl FunctionTracker {
     pub fn run_tracking<T>(&self, f: impl FnOnce() -> T) -> T {
         let (result, accessed) = self.tracker.run_tracking(f);
-        self.last_accessed_signals.update_with(|curr| {
-            if curr.as_ref() != &accessed {
-                *Rc::make_mut(curr) = accessed;
-                true
-            } else {
-                false
-            }
-        });
+        if let Some(state) = self.state.upgrade() {
+            state.signals.borrow_mut().extend(accessed);
+        }
 
         result
     }
 }
 
 impl ReactiveScope {
+    /// The tracker stops calling back once the component is disposed.
     pub(crate) fn create_fn_tracking(
         &self,
         id: ComponentId,
-        mut on_signal_changed: impl FnMut() + 'static,
+        on_signal_changed: impl FnMut() + 'static,
     ) -> FunctionTracker {
-        self.create_effect(id, move |_, _| on_signal_changed());
+        let state = Rc::new(FnTracking {
+            signals: Default::default(),
+            on_signal_changed: RefCell::new(Box::new(on_signal_changed)),
+        });
+        let weak = Rc::downgrade(&state);
+
+        let mut data = self.0.borrow_mut();
+        if let Some(component) = data.components.get_mut(id) {
+            component.fn_trackings.push(state);
+        }
 
         FunctionTracker {
-            tracker: self.0.borrow().active_signal_tracker.clone(),
-            last_accessed_signals: self.create_signal(Default::default()),
+            tracker: data.active_signal_tracker.clone(),
+            state: weak,
         }
     }
 
@@ -104,6 +117,8 @@ impl ReactiveScope {
 mod tests {
     use crate::signal::Signal;
     use futures::task::noop_waker_ref;
+    use std::cell::Cell;
+    use std::rc::Rc;
     use std::sync::{Arc, Mutex};
     use std::task::Context;
 
@@ -140,5 +155,124 @@ mod tests {
         count.update_if_changes(2);
         scope.tick(&mut Context::from_waker(noop_waker_ref()));
         assert_eq!(*result.lock().unwrap(), 3);
+    }
+
+    fn tick(scope: &ReactiveScope) {
+        scope.tick(&mut Context::from_waker(noop_waker_ref()));
+    }
+
+    #[test]
+    fn fn_tracking_fires_when_a_tracked_signal_changes() {
+        let scope = ReactiveScope::default();
+        let root = scope.create_child_component(None);
+
+        let width = scope.create_signal(10);
+        let untracked = scope.create_signal(0);
+        let fired = Rc::new(Cell::new(0));
+
+        let tracker = scope.create_fn_tracking(root, {
+            let fired = Rc::clone(&fired);
+            move || fired.set(fired.get() + 1)
+        });
+        assert_eq!(fired.get(), 0, "not called on creation");
+
+        assert_eq!(tracker.run_tracking(|| width.read()), 10);
+        tick(&scope);
+        assert_eq!(fired.get(), 0, "tracking alone doesn't call back");
+
+        untracked.update(1);
+        tick(&scope);
+        assert_eq!(fired.get(), 0, "unread signals are ignored");
+
+        width.update(20);
+        tick(&scope);
+        assert_eq!(fired.get(), 1);
+
+        // The set was cleared: nothing fires until the next run reads again.
+        width.update(25);
+        tick(&scope);
+        assert_eq!(fired.get(), 1);
+
+        tracker.run_tracking(|| width.read());
+        width.update(30);
+        tick(&scope);
+        assert_eq!(fired.get(), 2);
+    }
+
+    #[test]
+    fn fn_tracking_accumulates_across_runs() {
+        let scope = ReactiveScope::default();
+        let root = scope.create_child_component(None);
+
+        let first = scope.create_signal(0);
+        let second = scope.create_signal(0);
+        let fired = Rc::new(Cell::new(0));
+
+        let tracker = scope.create_fn_tracking(root, {
+            let fired = Rc::clone(&fired);
+            move || fired.set(fired.get() + 1)
+        });
+
+        // E.g. a measure pass, then a layout pass reading something else.
+        tracker.run_tracking(|| first.read());
+        tracker.run_tracking(|| second.read());
+        tick(&scope);
+        assert_eq!(fired.get(), 0);
+
+        first.update(1);
+        tick(&scope);
+        assert_eq!(fired.get(), 1);
+
+        tracker.run_tracking(|| first.read());
+        tracker.run_tracking(|| second.read());
+        second.update(1);
+        tick(&scope);
+        assert_eq!(fired.get(), 2);
+    }
+
+    #[test]
+    fn fn_tracking_stops_when_the_component_is_disposed() {
+        let scope = ReactiveScope::default();
+        let root = scope.create_child_component(None);
+
+        let width = scope.create_signal(0);
+        let fired = Rc::new(Cell::new(0));
+        let tracker = scope.create_fn_tracking(root, {
+            let fired = Rc::clone(&fired);
+            move || fired.set(fired.get() + 1)
+        });
+        tracker.run_tracking(|| width.read());
+
+        scope.dispose_component(root);
+        width.update(1);
+        tick(&scope);
+        assert_eq!(fired.get(), 0);
+        assert_eq!(tracker.run_tracking(|| 7), 7);
+    }
+
+    #[test]
+    fn fn_tracking_does_not_leak_into_an_enclosing_effect() {
+        let scope = ReactiveScope::default();
+        let root = scope.create_child_component(None);
+
+        let inner = scope.create_signal(0);
+        let tracker = Rc::new(scope.create_fn_tracking(root, || {}));
+        let outer_runs = Rc::new(Cell::new(0));
+
+        scope.create_effect(root, {
+            let tracker = Rc::clone(&tracker);
+            let inner = inner.clone();
+            let outer_runs = Rc::clone(&outer_runs);
+            move |_, _| {
+                outer_runs.set(outer_runs.get() + 1);
+                tracker.run_tracking(|| inner.read());
+            }
+        });
+        tick(&scope);
+        assert_eq!(outer_runs.get(), 1);
+
+        inner.update(1);
+        tick(&scope);
+        assert_eq!(outer_runs.get(), 1);
     }
 }
