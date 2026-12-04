@@ -26,6 +26,7 @@ impl Platform for UIKit {
     type Slider = Slider;
     type Stack = Unsupported;
     type Window = Window;
+    type List = Unsupported;
     type Flex = Flex;
 
     fn native_view_registry_key()

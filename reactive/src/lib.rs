@@ -70,6 +70,7 @@ pub mod ui {
     pub type Image = <DefaultPlatform as Platform>::Image;
     pub type ImageCodec = <DefaultPlatform as Platform>::ImageCodec;
     pub type Label = <DefaultPlatform as Platform>::Label;
+    pub type List = <DefaultPlatform as Platform>::List;
     pub type ProgressIndicator = <DefaultPlatform as Platform>::ProgressIndicator;
     pub type Slider = <DefaultPlatform as Platform>::Slider;
     pub type Stack = <DefaultPlatform as Platform>::Stack;
@@ -89,11 +90,12 @@ pub mod prelude {
     };
     pub use ui_core::widgets::{
         AlignContent, AlignItems, CommonModifiers, EdgeInsets, FlexDirection, FlexProps, FlexUnit,
-        FlexWrap, JustifyContent, Modifier, Platform, TextAlignment, WithModifier,
+        FlexWrap, JustifyContent, ListComparator, ListData, ListOrientation, Modifier, Platform,
+        TextAlignment, WithModifier,
     };
     pub use ui_core::widgets::{
-        Button as _, Flex as _, Image as _, ImageCodec as _, Label as _, ProgressIndicator as _,
-        Slider as _, Stack as _, TextInput as _, Window as _,
+        Button as _, Flex as _, Image as _, ImageCodec as _, Label as _, List as _,
+        ProgressIndicator as _, Slider as _, Stack as _, TextInput as _, Window as _,
     };
 }
 

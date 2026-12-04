@@ -2,6 +2,7 @@ use super::button::Button;
 use super::image_codec::AppKitImageCodec;
 use super::image_view::ImageView;
 use super::label::Label;
+use super::list_view::ListView;
 use super::progress_indicator::ProgressIndicator;
 use super::slider::Slider;
 use super::stack::Stack as AppKitStack;
@@ -28,6 +29,7 @@ impl Platform for AppKit {
     type Slider = Slider;
     type Stack = AppKitStack;
     type Window = Window;
+    type List = ListView;
     type Flex = Flex;
 
     fn native_view_registry_key()

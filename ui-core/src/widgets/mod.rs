@@ -25,7 +25,10 @@ pub use flex::*;
 pub use image::Image;
 pub use image_codec::ImageCodec;
 pub use label::*;
-pub use list::*;
+pub use list::{
+    List, ListComparator, ListData, ListOrientation, ListRow, RowFactory, row_content, row_factory,
+    snapshot_items,
+};
 pub use list_diff::{DiffOp, DiffResult, diff};
 pub use modifier::*;
 pub use native::*;

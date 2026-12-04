@@ -1,42 +1,52 @@
-use std::cell::RefCell;
-use std::rc::Rc;
+//! `List` on GTK: a `gtk4::ListView` in a `ScrolledWindow`. Each `ListItem`
+//! owns a [`ListRow`]; GTK recycles list items, and a rebind hands the row its
+//! new item through the row's signal.
 
-use crate::context::{CHILD_WIDGET, ChildWidgetEntry};
-use crate::gtk::ui::flex::Flex;
-use glib::object::ObjectExt;
+use super::VIEW_REGISTRY_KEY;
+use super::flex::Flex;
+use crate::widgets::{
+    self, ListComparator, ListData, ListOrientation, ListRow, Modifier, NativeView, RowFactory,
+    WithModifier, diff, row_content, row_factory, snapshot_items,
+};
+use glib::object::Cast;
 use gtk4::prelude::*;
 use gtk4::{
-    ListView as GtkListView, NoSelection, Orientation as GtkOrientation, ScrolledWindow, gio,
+    ListView as GtkListView, NoSelection, Orientation as GtkOrientation, PolicyType,
+    ScrolledWindow, Widget, gio,
 };
 use reactive_core::{
-    BoxedComponent, Component, IntoSignal, ReadStoredSignal, SetupContext, Signal, StoredSignal,
+    Component, ComponentId, ReactiveScope, ReadStoredSignal, SetupContext, Signal,
 };
-use ui_core::layout::{BOX_MODIFIERS, ChildLayoutInfo, CrossAxisAlignment, FLEX_PARENT_DATA};
-use ui_core::widgets::{Column, DiffOp, List, ListComparator, ListData, ListOrientation, diff};
+use std::rc::Rc;
 
-const ROW_STATE_KEY: &str = "reactive-gtk-list-row-state";
+const ROW_KEY: &str = "reactive-list-row";
+const LIST_ITEM_KEY: &str = "reactive-list-item";
 
-struct RowState<I> {
-    item_signal: StoredSignal<I>,
-    component_id: reactive_core::ComponentId,
-    widget: gtk4::Widget,
-}
+type SetupFn = Box<dyn FnOnce(ListOrientation, Modifier, &mut SetupContext)>;
 
 pub struct ListView {
     orientation: ListOrientation,
-    setup_fn: Box<dyn FnOnce(ListOrientation, &mut SetupContext)>,
+    modifier: Modifier,
+    setup_fn: SetupFn,
 }
 
 impl Component for ListView {
     fn setup(self: Box<Self>, ctx: &mut SetupContext) {
-        (self.setup_fn)(self.orientation, ctx)
+        (self.setup_fn)(self.orientation, self.modifier, ctx)
     }
 }
 
-impl List for ListView {
+impl WithModifier for ListView {
+    fn modifier(mut self, modifier: Modifier) -> Self {
+        self.modifier = modifier;
+        self
+    }
+}
+
+impl widgets::List for ListView {
     fn new_with_comparator<L, I, C, Comp>(
         list_data: impl Signal<Value = L> + 'static,
-        mut component_factory: impl FnMut(ReadStoredSignal<I>) -> C + 'static,
+        component_factory: impl FnMut(ReadStoredSignal<I>) -> C + 'static,
         list_comparator: Comp,
     ) -> Self
     where
@@ -45,16 +55,19 @@ impl List for ListView {
         I: Clone + 'static,
         Comp: ListComparator<I> + 'static,
     {
-        let factory: Rc<RefCell<dyn FnMut(ReadStoredSignal<I>) -> BoxedComponent>> =
-            Rc::new(RefCell::new(move |signal| -> BoxedComponent {
-                Box::new(component_factory(signal))
-            }));
-        let comparator = Rc::new(list_comparator);
-
+        let factory = row_factory(component_factory);
         Self {
             orientation: ListOrientation::Vertical,
-            setup_fn: Box::new(move |orientation, ctx| {
-                setup_list(ctx, orientation, list_data, factory, comparator);
+            modifier: Modifier::default(),
+            setup_fn: Box::new(move |orientation, modifier, ctx| {
+                setup_list(
+                    ctx,
+                    orientation,
+                    modifier,
+                    list_data,
+                    factory,
+                    Rc::new(list_comparator),
+                );
             }),
         }
     }
@@ -68,260 +81,217 @@ impl List for ListView {
 fn setup_list<I, L, Comp>(
     ctx: &mut SetupContext,
     orientation: ListOrientation,
+    modifier: Modifier,
     list_data: impl Signal<Value = L> + 'static,
-    factory: Rc<RefCell<dyn FnMut(ReadStoredSignal<I>) -> BoxedComponent>>,
+    factory: RowFactory<I>,
     comparator: Rc<Comp>,
 ) where
     I: Clone + 'static,
     L: ListData<I> + 'static,
     Comp: ListComparator<I> + 'static,
 {
-    let scope = ctx.scope();
-    let parent_id = ctx.component_id();
     let store = gio::ListStore::new::<glib::BoxedAnyObject>();
-
     let item_factory = gtk4::SignalListItemFactory::new();
 
     item_factory.connect_bind({
-        let scope = scope.clone();
-        let factory = Rc::clone(&factory);
-        let comparator = Rc::clone(&comparator);
+        let scope = ctx.scope().downgrade();
+        let list_id = ctx.component_id();
+        let comparator = comparator.clone();
 
         move |_, list_item| {
-            let list_item = as_list_item(list_item, "bind");
-            let item_object = list_item
-                .item()
-                .and_then(|item| item.downcast::<glib::BoxedAnyObject>().ok())
-                .expect("GTK list row must be backed by BoxedAnyObject");
-            let next_item = item_object.borrow::<I>().clone();
-
-            let state_ptr = unsafe { list_item.data::<RowState<I>>(ROW_STATE_KEY) };
-            let state = match state_ptr {
-                Some(state) => unsafe { state.as_ref() },
-                None => {
-                    let state =
-                        create_row_state(scope.clone(), parent_id, next_item.clone(), &factory);
-                    unsafe {
-                        list_item.set_data(ROW_STATE_KEY, state);
-                    }
-                    unsafe {
-                        list_item
-                            .data::<RowState<I>>(ROW_STATE_KEY)
-                            .expect("row state must exist after setup")
-                            .as_ref()
-                    }
-                }
+            let Some(scope) = scope.upgrade() else {
+                return;
             };
+            let list_item = as_list_item(list_item);
+            let object = item_object(list_item);
+            let item = object.borrow::<I>().clone();
+            // Lets a content change reach the row without a rebind.
+            unsafe { object.set_data(LIST_ITEM_KEY, list_item.downgrade()) };
 
-            state.item_signal.update_with(|current| {
-                if comparator.are_content_the_same(current, &next_item) {
-                    false
-                } else {
-                    *current = next_item.clone();
-                    true
+            // SAFETY: ROW_KEY only ever holds a `ListRow<Widget, I>` for this
+            // factory, which serves a single list.
+            match unsafe { list_item.data::<ListRow<Widget, I>>(ROW_KEY) } {
+                Some(row) => unsafe { row.as_ref() }.set_item(&item, comparator.as_ref()),
+                None => {
+                    let row = new_row(&scope, list_id, item, &factory);
+                    list_item.set_child(row.view().as_ref());
+                    unsafe { list_item.set_data(ROW_KEY, row) };
                 }
-            });
-
-            let needs_attach = list_item
-                .child()
-                .map(|child| child != state.widget)
-                .unwrap_or(true);
-            if needs_attach {
-                list_item.set_child(Some(&state.widget));
             }
         }
     });
 
     item_factory.connect_unbind(|_, list_item| {
-        let list_item = as_list_item(list_item, "unbind");
-        list_item.set_child(Option::<&gtk4::Widget>::None);
+        let object = item_object(as_list_item(list_item));
+        drop(unsafe { object.steal_data::<glib::WeakRef<gtk4::ListItem>>(LIST_ITEM_KEY) });
     });
 
-    item_factory.connect_teardown({
-        let scope = scope.clone();
-
-        move |_, list_item| {
-            let list_item = as_list_item(list_item, "teardown");
-            list_item.set_child(Option::<&gtk4::Widget>::None);
-
-            if let Some(state) = unsafe { list_item.steal_data::<RowState<I>>(ROW_STATE_KEY) } {
-                scope.dispose_component(state.component_id);
-            }
-        }
+    item_factory.connect_teardown(|_, list_item| {
+        let list_item = as_list_item(list_item);
+        list_item.set_child(None::<&Widget>);
+        // Dropping the row disposes its component.
+        drop(unsafe { list_item.steal_data::<ListRow<Widget, I>>(ROW_KEY) });
     });
 
-    let store_for_effect = store.clone();
-    ctx.create_effect(move |_, previous_items: Option<Vec<I>>| {
-        let data = list_data.read();
-        let next_items = (0..data.count())
-            .filter_map(|index| data.get_item(index).cloned())
-            .collect::<Vec<_>>();
-
-        if let Some(previous_items) = previous_items.as_ref() {
+    ctx.create_effect({
+        let store = store.clone();
+        move |_, previous: Option<Entries<I>>| {
+            let next = snapshot_items(&list_data.read());
             sync_store(
-                &store_for_effect,
-                previous_items,
-                &next_items,
+                &store,
+                previous.unwrap_or_default(),
+                next,
                 comparator.as_ref(),
-            );
-        } else {
-            replace_all_items(&store_for_effect, &next_items);
+            )
         }
-
-        next_items
     });
 
-    let selection = NoSelection::new(Some(store.clone()));
     let list_view = GtkListView::builder()
-        .model(&selection)
+        .model(&NoSelection::new(Some(store)))
         .factory(&item_factory)
         .orientation(match orientation {
             ListOrientation::Vertical => GtkOrientation::Vertical,
             ListOrientation::Horizontal => GtkOrientation::Horizontal,
         })
-        .single_click_activate(false)
         .build();
-    list_view.set_vexpand(true);
-    list_view.set_hexpand(true);
 
-    let scroll = ScrolledWindow::new();
-    scroll.set_vexpand(true);
-    scroll.set_hexpand(true);
-    scroll.set_child(Some(&list_view));
-
-    let scroll_widget: gtk4::Widget = scroll.clone().upcast();
-    if let Some(child_entry_signal) = ctx.use_context(&CHILD_WIDGET) {
-        let box_modifiers = ctx.use_context(&BOX_MODIFIERS);
-        let flex_parent_data = ctx.use_context(&FLEX_PARENT_DATA);
-        let scroll_widget = scroll_widget.clone();
-
-        ctx.create_effect(move |_, _| {
-            let layout = ChildLayoutInfo {
-                box_modifiers: box_modifiers.read().unwrap_or_default(),
-                flex: flex_parent_data.read().unwrap_or_default(),
-            };
-            child_entry_signal
-                .read()
-                .update_if_changes(Some(ChildWidgetEntry {
-                    native: scroll_widget.clone(),
-                    layout,
-                }));
-        });
-    }
+    NativeView::from_parts(
+        move |_| {
+            let scroll = ScrolledWindow::new();
+            match orientation {
+                ListOrientation::Vertical => {
+                    scroll.set_policy(PolicyType::Never, PolicyType::Automatic)
+                }
+                ListOrientation::Horizontal => {
+                    scroll.set_policy(PolicyType::Automatic, PolicyType::Never)
+                }
+            }
+            scroll.set_child(Some(&list_view));
+            scroll
+        },
+        |scroll| scroll.upcast(),
+        |_, _| {},
+        modifier,
+        &VIEW_REGISTRY_KEY,
+    )
+    .setup_in_component(ctx);
 }
 
-fn create_row_state<I>(
-    scope: reactive_core::ReactiveScope,
-    parent_id: reactive_core::ComponentId,
-    initial_item: I,
-    factory: &Rc<RefCell<dyn FnMut(ReadStoredSignal<I>) -> BoxedComponent>>,
-) -> RowState<I>
-where
-    I: Clone + 'static,
-{
-    let item_signal = scope.create_signal(initial_item);
-    let child_slot = scope.create_signal(None::<ChildWidgetEntry>);
-    let user_component = factory.borrow_mut()(item_signal.clone().read_only());
-
-    let wrapped = <Flex as Column>::new()
-        .cross_axis_alignment(CrossAxisAlignment::Stretch)
-        .child(move |ctx: &mut SetupContext| {
-            user_component.setup(ctx);
-        });
-
-    let (component_id, ()) = scope.setup_child(parent_id, |child_ctx| {
-        child_ctx.set_context(&CHILD_WIDGET, child_slot.clone().into_signal());
-        Box::new(wrapped).setup(child_ctx);
-    });
-
-    let widget = child_slot
-        .read()
-        .expect("GTK list row component must register a child widget")
-        .native;
-    widget.set_vexpand(false);
-    widget.set_hexpand(true);
-    widget.set_valign(gtk4::Align::Start);
-
-    RowState {
-        item_signal,
-        component_id,
-        widget,
-    }
+/// Sets up a row, wrapping its component in a column Flex so the row always
+/// has exactly one widget that stretches across the list.
+fn new_row<I: 'static>(
+    scope: &ReactiveScope,
+    list_id: ComponentId,
+    item: I,
+    factory: &RowFactory<I>,
+) -> ListRow<Widget, I> {
+    ListRow::new(scope, list_id, &VIEW_REGISTRY_KEY, item, |item| {
+        row_content::<Flex>(factory.borrow_mut()(item))
+    })
 }
 
-fn as_list_item<'a>(list_item: &'a glib::Object, signal_name: &str) -> &'a gtk4::ListItem {
-    list_item
+fn as_list_item(object: &glib::Object) -> &gtk4::ListItem {
+    object
         .downcast_ref::<gtk4::ListItem>()
-        .unwrap_or_else(|| {
-            panic!("signal-list-item-factory {signal_name} must receive gtk4::ListItem")
-        })
+        .expect("SignalListItemFactory hands out gtk4::ListItem")
 }
 
-fn replace_all_items<I>(store: &gio::ListStore, items: &[I])
-where
-    I: Clone + 'static,
-{
-    let additions = items
-        .iter()
-        .cloned()
-        .map(glib::BoxedAnyObject::new)
-        .collect::<Vec<_>>();
-    store.splice(0, store.n_items(), &additions);
+fn item_object(list_item: &gtk4::ListItem) -> glib::BoxedAnyObject {
+    list_item
+        .item()
+        .and_then(|item| item.downcast::<glib::BoxedAnyObject>().ok())
+        .expect("GTK list rows are backed by BoxedAnyObject")
 }
 
+/// The items the store holds, and the store object for each. An item keeps its
+/// object while it stays in the list, moved or not: GTK keeps the row of an
+/// object it sees again, so rows survive moves and content changes.
+struct Entries<I> {
+    items: Vec<I>,
+    objects: Vec<glib::BoxedAnyObject>,
+}
+
+impl<I> Default for Entries<I> {
+    fn default() -> Self {
+        Self {
+            items: Vec::new(),
+            objects: Vec::new(),
+        }
+    }
+}
+
+/// Brings the store from `previous` to `next`, reusing the objects of items
+/// that stayed, and splices only the range that differs.
 fn sync_store<I, Comp>(
     store: &gio::ListStore,
-    previous_items: &[I],
-    next_items: &[I],
+    previous: Entries<I>,
+    next: Vec<I>,
     comparator: &Comp,
-) where
+) -> Entries<I>
+where
     I: Clone + 'static,
     Comp: ListComparator<I>,
 {
-    let diff_result = diff(&previous_items, &next_items, comparator);
-    if diff_result.ops.is_empty() {
-        return;
-    }
-
-    if diff_result
-        .ops
+    let sources = diff(&previous.items.as_slice(), &next.as_slice(), comparator)
+        .old_index_for_new(previous.items.len(), next.len());
+    let objects: Vec<_> = next
         .iter()
-        .any(|op| matches!(op, DiffOp::Move { .. }))
-    {
-        replace_all_items(store, next_items);
+        .zip(sources)
+        .map(|(item, source)| match source {
+            Some(old) => {
+                let object = previous.objects[old].clone();
+                if !comparator.are_content_the_same(&previous.items[old], item) {
+                    *object.borrow_mut::<I>() = item.clone();
+                    notify_bound_row(&object, item, comparator);
+                }
+                object
+            }
+            None => glib::BoxedAnyObject::new(item.clone()),
+        })
+        .collect();
+
+    let same = |a: &glib::BoxedAnyObject, b: &glib::BoxedAnyObject| a == b;
+    let prefix = previous
+        .objects
+        .iter()
+        .zip(&objects)
+        .take_while(|(a, b)| same(a, b))
+        .count();
+    let max_suffix = previous.objects.len().min(objects.len()) - prefix;
+    let suffix = previous
+        .objects
+        .iter()
+        .rev()
+        .zip(objects.iter().rev())
+        .take(max_suffix)
+        .take_while(|(a, b)| same(a, b))
+        .count();
+
+    let removed = previous.objects.len() - prefix - suffix;
+    let added = &objects[prefix..objects.len() - suffix];
+    if removed > 0 || !added.is_empty() {
+        store.splice(prefix as u32, removed as u32, added);
+    }
+
+    Entries {
+        items: next,
+        objects,
+    }
+}
+
+/// GTK does not rebind a row whose object stays: hand the bound row its new
+/// item directly.
+fn notify_bound_row<I, Comp>(object: &glib::BoxedAnyObject, item: &I, comparator: &Comp)
+where
+    I: Clone + 'static,
+    Comp: ListComparator<I>,
+{
+    let Some(list_item) = (unsafe { object.data::<glib::WeakRef<gtk4::ListItem>>(LIST_ITEM_KEY) })
+        .and_then(|weak| unsafe { weak.as_ref() }.upgrade())
+    else {
         return;
-    }
-
-    let mut removes = Vec::new();
-    let mut inserts = Vec::new();
-    let mut changes = Vec::new();
-
-    for op in diff_result.ops {
-        match op {
-            DiffOp::Remove { index, count } => removes.push((index, count)),
-            DiffOp::Insert { index, count } => inserts.push((index, count)),
-            DiffOp::Change { new_index, .. } => changes.push(new_index),
-            DiffOp::Move { .. } => unreachable!("moves are handled by the full replace fallback"),
-        }
-    }
-
-    removes.sort_unstable_by(|a, b| b.0.cmp(&a.0));
-    for (index, count) in removes {
-        store.splice(index as u32, count as u32, &[] as &[glib::Object]);
-    }
-
-    inserts.sort_unstable_by_key(|(index, _)| *index);
-    for (index, count) in inserts {
-        let additions = next_items[index..index + count]
-            .iter()
-            .cloned()
-            .map(glib::BoxedAnyObject::new)
-            .collect::<Vec<_>>();
-        store.splice(index as u32, 0, &additions);
-    }
-
-    for index in changes {
-        let updated = [glib::BoxedAnyObject::new(next_items[index].clone())];
-        store.splice(index as u32, 1, &updated);
+    };
+    if let Some(row) = unsafe { list_item.data::<ListRow<Widget, I>>(ROW_KEY) } {
+        unsafe { row.as_ref() }.set_item(item, comparator);
     }
 }
