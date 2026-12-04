@@ -45,7 +45,7 @@ Every backend type-checks from a Linux host, Apple targets included (`cargo chec
 - [x] Point `CLAUDE.md` at `AGENTS.md` (#6)
 - [x] CI on GitHub Actions (#8): `cargo fmt --check`, `cargo test --workspace`, `cargo check` of `ui-core` with each backend feature on its target, and `cargo check -p flex-demo` for Android and macOS. Warnings are errors.
 - [x] CI: add the Android Gradle build (#9): the Gradle plugin's unit tests and a debug APK build of `flex-demo` through `cargo reactive build --target android`
-- [ ] Decide the fate of `dexer`, `dexer-macros` and `android-macros` (about 3.2k lines that `ui-core` no longer uses). Proposal: archive them on a branch and drop them from the workspace.
+- [x] Drop `dexer`, `dexer-macros` and `android-macros` (about 3.2k lines that `ui-core` no longer used) from the workspace (#10). They are preserved at the `archive/dexer` tag.
 
 ## Phase 1: Layout correctness (all backends)
 
