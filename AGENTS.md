@@ -36,9 +36,6 @@ reactive/                 — App-facing facade: re-exports, DefaultPlatform, pr
 cargo-reactive/           — `cargo reactive` CLI: new/run/build/eject; Gradle and Xcode project templates
 examples/flex-demo/       — Shared flex demo app (desktop, Android, iOS) built with `cargo reactive`
 android-lib/              — Java support classes for the Android backend
-android-macros/           — Android JNI binding codegen (not used by ui-core currently)
-dexer/                    — DEX/class generation utilities (not used by ui-core currently)
-dexer-macros/             — Macros for DEX/class generation
 reactive-gradle-plugin/   — `com.reactive.android` Gradle plugin: cargo-ndk per variant, adds android-lib
 ```
 
@@ -208,5 +205,4 @@ Classic `android.view.View` backend; Rust owns real views via JNI (`jni` crate, 
 ## Android Build Support
 
 - **`reactive-gradle-plugin/`** — `com.reactive.android` plugin (`reactive { crateDir; packageName }`); `gradlew -p reactive-gradle-plugin test publishToMavenLocal`.
-- **`dexer/`** — DEX/class definition writer utilities.
-- **`dexer-macros/`** — Validation and codegen macros for DEX generation.
+- The unused `dexer`, `dexer-macros` and `android-macros` crates were removed; they are preserved at the `archive/dexer` tag.

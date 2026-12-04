@@ -7,8 +7,5 @@ members = [
     "cargo-reactive",
     "resources",
     "resources-build",
-    "android-macros",
-    "dexer",
-    "dexer-macros",
     "examples/flex-demo",
 ]
