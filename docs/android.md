@@ -109,4 +109,4 @@ Measured against [architecture-principles.md](./architecture-principles.md):
 - [x] `reactive-gradle-plugin` rewritten for Gradle 9 / AGP 9 as `com.reactive.android`; it and `android-lib` publish with `publishToMavenLocal`, and work through `includeBuild` from a checkout.
 - [ ] Publish `android-lib` and the plugin to Maven Central and the Gradle Plugin Portal.
 - [ ] Decide the fate of `dexer`, `dexer-macros` and `android-macros`, which `ui-core` no longer uses.
-- [ ] Run the Android demo build in CI.
+- [x] Run the Android demo build in CI: the `android gradle` job runs the plugin's tests and builds the `flex-demo` debug APK (arm64-v8a, x86_64).
