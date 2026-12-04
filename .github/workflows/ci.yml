@@ -1,0 +1,79 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # Fail on warnings so they don't accumulate again.
+  RUSTFLAGS: -D warnings
+  RUSTDOCFLAGS: -D warnings
+
+jobs:
+  fmt:
+    name: rustfmt
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt --all --check
+
+  test:
+    name: test (linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install GTK 4
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace
+
+  # Every backend type-checks from a Linux host, Apple targets included, so
+  # one runner covers all four.
+  check:
+    name: check ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: ui-core gtk
+            target: x86_64-unknown-linux-gnu
+            args: -p ui-core --features gtk
+            gtk: true
+          - name: ui-core appkit
+            target: aarch64-apple-darwin
+            args: -p ui-core --features appkit
+          - name: ui-core uikit
+            target: aarch64-apple-ios
+            args: -p ui-core --features uikit
+          - name: ui-core android
+            target: aarch64-linux-android
+            args: -p ui-core --features android
+          - name: flex-demo macos
+            target: aarch64-apple-darwin
+            args: -p flex-demo
+          - name: flex-demo android
+            target: aarch64-linux-android
+            args: -p flex-demo
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install GTK 4
+        if: matrix.gtk
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - run: cargo check --target ${{ matrix.target }} ${{ matrix.args }}
