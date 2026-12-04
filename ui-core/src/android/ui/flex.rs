@@ -14,7 +14,7 @@ use crate::widgets::{
     CommonFlex, CommonModifiers, Modifier, NativeView, NativeViewRegistry, SizeSpec,
 };
 use jni::objects::JValue;
-use reactive_core::{Component, ComponentId, SetupContext, Signal};
+use reactive_core::{Component, ComponentId, FunctionTracker, SetupContext, Signal};
 use std::cell::RefCell;
 use std::rc::Rc;
 use taffy::{AvailableSpace, RequestedAxis, RunMode, Size};
@@ -27,6 +27,9 @@ struct FlexState {
     tree: RefCell<ViewTree>,
     /// Pixels per dp.
     density: f32,
+    /// Requests a new layout when a signal read while laying out (a child's
+    /// modifier, say) changes.
+    tracker: FunctionTracker,
 }
 
 impl FlexState {
@@ -78,6 +81,55 @@ fn measure_child(
 
 impl ViewGroupLayout for FlexState {
     fn measure(&self, width_spec: i32, height_spec: i32) -> (i32, i32) {
+        self.tracker
+            .run_tracking(|| self.measure_tracked(width_spec, height_spec))
+    }
+
+    fn layout(&self, width: i32, height: i32) {
+        // Collect placements first so no borrow is held while calling back
+        // into the View system.
+        let placements: Vec<_> = self.tracker.run_tracking(|| {
+            let mut tree = self.tree.borrow_mut();
+            let size = Size {
+                width: self.to_dp(width),
+                height: self.to_dp(height),
+            };
+            tree.compute_layout(
+                RunMode::PerformLayout,
+                size.map(Some),
+                size.map(AvailableSpace::Definite),
+                RequestedAxis::Both,
+            );
+
+            tree.iter()
+                .filter_map(|(view, layout)| {
+                    let layout = layout?;
+                    // Round edges rather than sizes so adjacent children never
+                    // leave a gap or overlap by a pixel.
+                    let left = self.to_px(layout.location.x);
+                    let top = self.to_px(layout.location.y);
+                    let right = self.to_px(layout.location.x + layout.size.width);
+                    let bottom = self.to_px(layout.location.y + layout.size.height);
+                    Some((view.clone(), left, top, right, bottom))
+                })
+                .collect()
+        });
+
+        for (view, left, top, right, bottom) in placements {
+            // Re-measure at the final size: views such as TextView lay out
+            // their content during measure.
+            measure_view(
+                &view,
+                measure_spec::make(right - left, measure_spec::EXACTLY),
+                measure_spec::make(bottom - top, measure_spec::EXACTLY),
+            );
+            layout_view(&view, left, top, right, bottom);
+        }
+    }
+}
+
+impl FlexState {
+    fn measure_tracked(&self, width_spec: i32, height_spec: i32) -> (i32, i32) {
         let mut tree = self.tree.borrow_mut();
 
         let (fixed_width, fixed_height) = tree.root_modifier().unwrap().get_size().read();
@@ -117,48 +169,6 @@ impl ViewGroupLayout for FlexState {
                 height_spec,
             ),
         )
-    }
-
-    fn layout(&self, width: i32, height: i32) {
-        // Collect placements first so no borrow is held while calling back
-        // into the View system.
-        let placements: Vec<_> = {
-            let mut tree = self.tree.borrow_mut();
-            let size = Size {
-                width: self.to_dp(width),
-                height: self.to_dp(height),
-            };
-            tree.compute_layout(
-                RunMode::PerformLayout,
-                size.map(Some),
-                size.map(AvailableSpace::Definite),
-                RequestedAxis::Both,
-            );
-
-            tree.iter()
-                .filter_map(|(view, layout)| {
-                    let layout = layout?;
-                    // Round edges rather than sizes so adjacent children never
-                    // leave a gap or overlap by a pixel.
-                    let left = self.to_px(layout.location.x);
-                    let top = self.to_px(layout.location.y);
-                    let right = self.to_px(layout.location.x + layout.size.width);
-                    let bottom = self.to_px(layout.location.y + layout.size.height);
-                    Some((view.clone(), left, top, right, bottom))
-                })
-                .collect()
-        };
-
-        for (view, left, top, right, bottom) in placements {
-            // Re-measure at the final size: views such as TextView lay out
-            // their content during measure.
-            measure_view(
-                &view,
-                measure_spec::make(right - left, measure_spec::EXACTLY),
-                measure_spec::make(bottom - top, measure_spec::EXACTLY),
-            );
-            layout_view(&view, left, top, right, bottom);
-        }
     }
 }
 
@@ -221,9 +231,14 @@ impl Component for Flex {
         });
         tree.set_root(layout.0.clone(), modifier.clone(), ctx.component_id());
 
+        let tracker = ctx.create_fn_tracking({
+            let layout = layout.clone();
+            move || layout.call_void("requestLayout", "()V", &[])
+        });
         let state = Rc::new(FlexState {
             tree: RefCell::new(tree),
             density,
+            tracker,
         });
 
         attach(ctx, &layout, state.clone());

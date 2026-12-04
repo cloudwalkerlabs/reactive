@@ -5,7 +5,7 @@ use crate::widgets::{
 use gtk4::prelude::*;
 use gtk4::subclass::prelude::*;
 use gtk4::{Orientation, SizeRequestMode, Widget, glib, graphene, gsk};
-use reactive_core::{Component, ComponentId, SetupContext, Signal};
+use reactive_core::{Component, ComponentId, FunctionTracker, SetupContext, Signal};
 use std::cell::RefCell;
 use std::rc::Rc;
 use taffy::{AvailableSpace, RequestedAxis, RunMode, Size};
@@ -19,6 +19,18 @@ mod layout_imp {
     #[derive(Default)]
     pub struct ReactiveFlexLayout {
         pub tree: RefCell<Option<Rc<RefCell<ViewTree>>>>,
+        /// Queues a resize when a signal read while laying out (a child's
+        /// modifier, say) changes.
+        pub tracker: RefCell<Option<FunctionTracker>>,
+    }
+
+    impl ReactiveFlexLayout {
+        pub fn run_tracking<T>(&self, f: impl FnOnce() -> T) -> T {
+            match self.tracker.borrow().as_ref() {
+                Some(tracker) => tracker.run_tracking(f),
+                None => f(),
+            }
+        }
     }
 
     #[glib::object_subclass]
@@ -37,18 +49,20 @@ mod layout_imp {
             };
 
             let mut tree = tree.borrow_mut();
-            tree.compute_layout(
-                RunMode::PerformLayout,
-                Size {
-                    width: Some(width as f32),
-                    height: Some(height as f32),
-                },
-                Size {
-                    width: AvailableSpace::Definite(width as f32),
-                    height: AvailableSpace::Definite(height as f32),
-                },
-                RequestedAxis::Both,
-            );
+            self.run_tracking(|| {
+                tree.compute_layout(
+                    RunMode::PerformLayout,
+                    Size {
+                        width: Some(width as f32),
+                        height: Some(height as f32),
+                    },
+                    Size {
+                        width: AvailableSpace::Definite(width as f32),
+                        height: AvailableSpace::Definite(height as f32),
+                    },
+                    RequestedAxis::Both,
+                )
+            });
 
             for (child, layout) in tree.iter() {
                 let Some(layout) = layout else {
@@ -80,8 +94,12 @@ mod layout_imp {
                 return (0, 0, -1, -1);
             };
 
-            let minimum = measure_tree(&tree, orientation, for_size, AvailableSpace::MinContent);
-            let natural = measure_tree(&tree, orientation, for_size, AvailableSpace::MaxContent);
+            let (minimum, natural) = self.run_tracking(|| {
+                (
+                    measure_tree(&tree, orientation, for_size, AvailableSpace::MinContent),
+                    measure_tree(&tree, orientation, for_size, AvailableSpace::MaxContent),
+                )
+            });
 
             (minimum, natural.max(minimum), -1, -1)
         }
@@ -343,6 +361,16 @@ impl Component for Flex {
             ctx.component_id(),
         );
         flex_view.set_layout_manager(Some(layout.clone()));
+
+        let tracker = ctx.create_fn_tracking({
+            let flex_view = flex_view.downgrade();
+            move || {
+                if let Some(flex_view) = flex_view.upgrade() {
+                    flex_view.queue_resize();
+                }
+            }
+        });
+        layout.imp().tracker.replace(Some(tracker));
 
         NativeView::from_parts(
             {
