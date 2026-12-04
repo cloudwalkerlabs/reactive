@@ -2,13 +2,13 @@
 
 Where the project stands and what comes next, in priority order. Tick items off as they land, and add new findings to the right phase. Backend-specific detail lives in the backend docs: [android.md](./android.md) and [text-editing-research.md](./text-editing-research.md).
 
-_Last reviewed: 2026-12-04, after #5 (cargo reactive CLI, facade crate, UIKit backend)._
+_Last reviewed: 2026-12-04, after #11 (modifier signals trigger a relayout)._
 
 ## Where we are
 
 **Core (`core/`)** is feature-complete for its current scope: signals, effects, memos, resources, streams, context, and the `Show` / `Switch` / `Match` / `ForEach` control-flow components. It has the bulk of the test coverage.
 
-**Shared UI layer (`ui-core/src/widgets/`)** has the widget traits, `NativeView` and the view registry, modifiers, the Taffy flex bridge and list diffing. List diffing is tested; the Taffy bridge isn't.
+**Shared UI layer (`ui-core/src/widgets/`)** has the widget traits, `NativeView` and the view registry, modifiers, the Taffy flex bridge and list diffing. List diffing is tested; the Taffy bridge has one test, for layout invalidation.
 
 **Tooling.** `cargo reactive` (`new` / `run` / `build` / `eject`) with Gradle and Xcode templates, the `reactive` facade crate with `reactive::app!`, and the `com.reactive.android` Gradle plugin with `android-lib`.
 
@@ -51,7 +51,7 @@ Every backend type-checks from a Linux host, Apple targets included (`cargo chec
 
 The layout model is the heart of the framework, so it comes before widget breadth.
 
-- [ ] **Make modifier signals trigger a relayout.** Today a modifier signal is read only during layout, so changing one does nothing until something else invalidates layout. Proposal: the view registry or Flex container tracks the modifier signals it reads, as an effect, and calls the platform's invalidation (`setNeedsLayout` / `invalidateIntrinsicContentSize`, `requestLayout`, `queue_resize`). That keeps the fine-grained, no-shadow-tree model.
+- [x] **Make modifier signals trigger a relayout** (#11). Each Flex backend runs its measure and layout passes under a `FunctionTracker`, which records the signals they read (modifiers, flex props) and invalidates the platform layout when one changes: `requestLayout` on Android, `queue_resize` on GTK, `setNeedsLayout` / `invalidateIntrinsicContentSize` on AppKit and UIKit. This needed a core fix: the tracker never called back before. Not yet seen running on a device.
 - [ ] Headless tests for `FlexTaffyContainer` using a fake platform and measurer: ordering, insert and remove, measurement modes, gap and padding, wrap. These guard the item above and anything that touches the bridge later.
 - [ ] Add `WithModifier` to the shared `Image` trait so a parent Flex can size images.
 - [ ] Order children in z-order and accessibility order by component order rather than insertion order. Show/Switch re-inserts currently land at the end.
