@@ -13,7 +13,7 @@ pub static PROP_TITLE: Prop<Window, gtk4::ApplicationWindow, String> =
 struct WindowViewRegistry(gtk4::ApplicationWindow);
 
 impl NativeViewRegistry<gtk4::Widget> for WindowViewRegistry {
-    fn update_view(&self, _component_id: ComponentId, view: gtk4::Widget, modifier: Modifier) {
+    fn update_view(&self, _component_id: ComponentId, view: gtk4::Widget, _modifier: Modifier) {
         self.0.set_child(Some(&view));
     }
 

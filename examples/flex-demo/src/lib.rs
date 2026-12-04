@@ -16,19 +16,6 @@ fn flex_demo(ctx: &mut SetupContext) {
         align_content: AlignContent::Start,
     });
 
-    let font_size = ctx.create_signal(15.0);
-
-    {
-        let font_size = font_size.clone();
-        ctx.create_resource(font_size.clone(), move |size| {
-            let font_size = font_size.clone();
-            async move {
-                tokio::time::sleep(std::time::Duration::from_secs(1000)).await;
-                font_size.update(if size < 30.0 { size + 1.0 } else { size });
-            }
-        });
-    }
-
     let show_first_line = ctx.create_signal(true);
 
     ctx.child(
@@ -41,7 +28,7 @@ fn flex_demo(ctx: &mut SetupContext) {
             })
             .with_child(|flex| {
                 Label::new("Flex layout")
-                    .font_size(font_size)
+                    .font_size(15.0)
                     .alignment(TextAlignment::Leading.into_signal())
                     .modifier(
                         Modifier::new()

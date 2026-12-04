@@ -1,14 +1,11 @@
 use crate::apple_view_props;
-use crate::widgets;
 use crate::widgets::{CommonModifiers, CommonWindow, EdgeInsets, Modifier, NativeViewRegistry};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::*;
 use objc2_foundation::*;
-use reactive_core::{
-    BoxedComponent, Component, ComponentId, IntoSignal, SetupContext, Signal, StoredSignal,
-};
+use reactive_core::{Component, ComponentId, IntoSignal, SetupContext, Signal, StoredSignal};
 use std::rc::Rc;
 
 define_class!(

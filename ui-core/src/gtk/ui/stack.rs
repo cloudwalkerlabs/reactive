@@ -1,6 +1,5 @@
 use crate::widgets::{Alignment, Modifier, NativeView, NativeViewRegistry, Stack};
 use glib::object::Cast;
-use gtk4::prelude::DialogExtManual;
 use gtk4::{Overlay, Widget};
 use reactive_core::{
     BoxedComponent, Component, ComponentId, IntoSignal, ReactiveScope, SetupContext, Signal,
@@ -33,7 +32,7 @@ impl NativeViewRegistry<Widget> for StackViewRegistry {
         })
     }
 
-    fn clear_view(&self, component_id: ComponentId, view: Widget) {
+    fn clear_view(&self, component_id: ComponentId, _view: Widget) {
         self.children.update_with(|children| {
             if let Some(index) = children.iter().position(|c| c.0 == component_id) {
                 Rc::make_mut(children).remove(index);
@@ -66,9 +65,10 @@ impl Stack for GtkStack {
 
 impl Component for GtkStack {
     fn setup(self: Box<Self>, ctx: &mut SetupContext) {
+        // TODO: apply `alignment` to the overlay children (halign/valign).
         let GtkStack {
             children,
-            alignment,
+            alignment: _,
         } = *self;
 
         let overlay = NativeView::from_parts(
@@ -97,7 +97,7 @@ impl Component for GtkStack {
         ctx.create_effect(move |_, added_children| {
             let mut added_children: HashSet<_> = added_children.unwrap_or_default();
 
-            for (_, view, modifier) in children_view.read().iter() {
+            for (_, view, _) in children_view.read().iter() {
                 if !added_children.contains(view) {
                     added_children.insert(view.clone());
                     overlay.add_overlay(view);

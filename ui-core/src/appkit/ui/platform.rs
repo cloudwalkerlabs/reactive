@@ -39,7 +39,6 @@ impl Platform for AppKit {
         crate::appkit::run_app(setup);
     }
 
-    fn register_back_handler(_on_back: impl FnMut() -> bool + 'static) {
-        todo!()
-    }
+    /// macOS has no system back gesture, so there is nothing to register.
+    fn register_back_handler(_on_back: impl FnMut() -> bool + 'static) {}
 }

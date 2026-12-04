@@ -1,49 +1,38 @@
-use crate::widgets;
-use crate::widgets::{Alignment, Modifier, NativeViewRegistry};
-use objc2::rc::Retained;
-use objc2_app_kit::{NSStackView, NSView};
-use reactive_core::{BoxedComponent, Component, ComponentId, SetupContext, Signal};
+//! Stand-in until the AppKit backend gets a real Stack. Renders an empty
+//! `NSView` so layouts stay intact, and logs a warning, like the UIKit and
+//! Android `Unsupported` placeholders.
 
-pub struct Stack {
-    children: Vec<BoxedComponent>,
-    alignment: Option<Box<dyn Signal<Value = Alignment>>>,
-}
+use crate::widgets::{self, Alignment, Modifier, NativeView};
+use objc2::MainThreadMarker;
+use objc2_app_kit::NSView;
+use reactive_core::{Component, SetupContext, Signal};
 
-struct StackViewRegistry {
-    my_view: NSStackView,
-}
-
-impl NativeViewRegistry<Retained<NSView>> for StackViewRegistry {
-    fn update_view(&self, component_id: ComponentId, view: Retained<NSView>, modifier: Modifier) {
-        self.my_view.addSubview(&view);
-    }
-
-    fn clear_view(&self, component_id: ComponentId, view: Retained<NSView>) {
-        self.my_view.removeView(&view);
-    }
-}
+pub struct Stack;
 
 impl widgets::Stack for Stack {
     fn new() -> Self {
-        Self {
-            children: Vec::new(),
-            alignment: None,
-        }
+        Self
     }
 
-    fn alignment(mut self, alignment: impl Signal<Value = Alignment> + 'static) -> Self {
-        self.alignment = Some(Box::new(alignment));
+    fn alignment(self, _alignment: impl Signal<Value = Alignment> + 'static) -> Self {
         self
     }
 
-    fn child(mut self, child: impl Component + 'static) -> Self {
-        self.children.push(Box::new(child));
+    fn child(self, _child: impl Component + 'static) -> Self {
         self
     }
 }
 
 impl Component for Stack {
-    fn setup(self: Box<Self>, _ctx: &mut SetupContext) {
-        todo!("AppKit Stack layout is not implemented yet");
+    fn setup(self: Box<Self>, ctx: &mut SetupContext) {
+        tracing::warn!("Stack is not implemented on AppKit yet");
+        NativeView::from_parts(
+            |_| NSView::new(MainThreadMarker::new().expect("must be on main thread")),
+            |view| view,
+            |_, _| {},
+            Modifier::default(),
+            &super::VIEW_REGISTRY_KEY,
+        )
+        .setup_in_component(ctx);
     }
 }

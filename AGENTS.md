@@ -1,10 +1,10 @@
 # AGENTS.md
 
-This file provides guidance to Codex (Codex.ai/code) when working with code in this repository.
+This file provides guidance to coding agents (Codex, Claude Code) working in this repository. `CLAUDE.md` imports it.
 
 ## Design Intent
 
-Before making API-shaping or runtime-architecture changes, read [docs/architecture-principles.md](/Users/fanchao/Projects/reactive/docs/architecture-principles.md).
+Before making API-shaping or runtime-architecture changes, read [docs/architecture-principles.md](docs/architecture-principles.md).
 
 That document captures the intended direction for:
 - SolidJS-style fine-grained reactivity without a virtual DOM
@@ -173,10 +173,10 @@ Effects are physically moved out of `ComponentScope.active_effects` via `extract
 
 ### AppKit Backend (`ui-core/src/appkit/`)
 
-- **`appkit/ui/app_loop.rs`** — GCD `dispatch_async_f()` integration. `AppState` holds `ReactiveScope` + `AtomicBool tick_scheduled`; custom `Waker` routes signals to the macOS main queue.
+- **`apple/app_loop.rs`** — GCD `dispatch_async_f()` integration. `AppState` holds `ReactiveScope` + `AtomicBool tick_scheduled`; custom `Waker` routes signals to the macOS main queue.
 - **`ReactiveFlexView`** (`appkit/ui/flex.rs`) — Owns a Taffy view tree and performs layout by setting native child frames directly. Implements `intrinsicContentSize` and `sizeThatFits:` by running Taffy measurements.
 - **Leaf measurement** — AppKit controls use `sizeThatFits(NSSize)`, other views use `fittingSize()`.
-- **Widgets** — `Window`, `Button`, `Label`, `TextView`, `Stack`, `Flex`, `ImageView`, `ProgressIndicator`, and `Slider`.
+- **Widgets** — `Window`, `Button`, `Label`, `TextView`, `Flex`, `ImageView`, `ProgressIndicator`, and `Slider`. `Stack` is a placeholder that renders an empty view and logs a warning; `collection_view.rs` exists but is not compiled (`List` is not yet in the `Platform` trait).
 - **View registry** — AppKit `Flex` provides a `NativeViewRegistry<Retained<NSView>>` context so child `NativeView`s can insert/remove themselves from the flex tree.
 
 ### UIKit Backend (`ui-core/src/uikit/`)
