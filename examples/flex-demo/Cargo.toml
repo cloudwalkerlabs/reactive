@@ -12,8 +12,7 @@ crate-type = ["rlib", "cdylib", "staticlib"]
 gtk = ["reactive/gtk"]
 
 [dependencies]
-reactive = { path = "../../reactive", features = ["tokio"] }
-tokio = { version = "1.52.2", features = ["time"] }
+reactive = { path = "../../reactive" }
 tracing-subscriber = "0.3.23"
 dotenvy = "0"
 

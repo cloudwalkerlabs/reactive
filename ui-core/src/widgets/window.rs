@@ -5,6 +5,8 @@ pub struct CommonWindow<N> {
     pub(crate) title: Box<dyn Signal<Value = String>>,
     pub(crate) child: BoxedComponent,
     pub(crate) phantom_data: PhantomData<N>,
+    // Android ignores it: the activity decides the window size.
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     pub(crate) initial_size: (f32, f32),
 }
 

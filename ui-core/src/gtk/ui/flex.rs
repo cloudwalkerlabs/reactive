@@ -1,12 +1,11 @@
 use crate::widgets::taffy::FlexTaffyContainer;
 use crate::widgets::{
-    CommonFlex, CommonModifiers, FlexProps, FlexScope, Modifier, NativeView, NativeViewRegistry,
-    SizeSpec, WithModifier,
+    CommonFlex, CommonModifiers, FlexProps, Modifier, NativeView, NativeViewRegistry, SizeSpec,
 };
 use gtk4::prelude::*;
 use gtk4::subclass::prelude::*;
 use gtk4::{Orientation, SizeRequestMode, Widget, glib, graphene, gsk};
-use reactive_core::{BoxedComponent, Component, ComponentId, SetupContext, Signal};
+use reactive_core::{Component, ComponentId, SetupContext, Signal};
 use std::cell::RefCell;
 use std::rc::Rc;
 use taffy::{AvailableSpace, RequestedAxis, RunMode, Size};

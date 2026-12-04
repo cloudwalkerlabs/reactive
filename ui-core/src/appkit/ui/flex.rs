@@ -1,7 +1,6 @@
 use crate::widgets::taffy::FlexTaffyContainer;
 use crate::widgets::{
-    CommonFlex, CommonModifiers, FlexScope, Modifier, NativeView, NativeViewRegistry, SizeSpec,
-    WithModifier,
+    CommonFlex, CommonModifiers, Modifier, NativeView, NativeViewRegistry, SizeSpec,
 };
 use objc2::rc::{Retained, Weak};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
