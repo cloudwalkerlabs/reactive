@@ -7,6 +7,12 @@
 //! replacement). The IME's preedit stays out of the buffer until it is
 //! committed, so there is never a composition in the model.
 //!
+//! Typing over a selection reaches the buffer as a deletion and then an
+//! insertion inside one user action. The deletion is staged: it lands in the
+//! buffer but goes to the editor together with the insertion, as one
+//! replacement, so a rejected replacement puts the selected text back. A
+//! staged deletion nothing follows is proposed alone when the action ends.
+//!
 //! Selection changes are only reported after they happen (`mark-set`), so a
 //! selection the editor changes is corrected straight away.
 //!
@@ -19,8 +25,8 @@ use crate::widgets::{
 };
 use gtk4::prelude::*;
 use reactive_core::{Component, SetupContext, Signal};
-use std::cell::Cell;
-use std::rc::Rc;
+use std::cell::{Cell, RefCell};
+use std::rc::{Rc, Weak};
 
 pub struct GtkTextInputWidget {
     editor: TextEditor,
@@ -35,6 +41,16 @@ struct Shared {
     synced: Cell<Option<u64>>,
     /// Set while we change the buffer ourselves, so its signals stay quiet.
     applying: Cell<bool>,
+    /// Set between `begin-user-action` and `end-user-action`.
+    in_user_action: Cell<bool>,
+    /// A deletion the buffer has made and the editor has not seen yet.
+    staged: RefCell<Option<Deletion>>,
+}
+
+/// Text deleted from the buffer at a codepoint offset.
+struct Deletion {
+    start: i32,
+    text: String,
 }
 
 impl Shared {
@@ -142,6 +158,43 @@ impl Shared {
             }
         }
     }
+
+    /// Propose a staged deletion together with `text` inserted where it was,
+    /// as one edit. Returns whether the native insertion should go ahead (for
+    /// a deletion alone, whether it stands). Otherwise the deleted text is
+    /// back in the buffer, with the editor's replacement, if any, applied.
+    fn propose_replacement(&self, deletion: Deletion, text: &str) -> bool {
+        // The editor still has the deleted text: its text is the buffer's
+        // before the deletion.
+        let (before, proposed) = self.editor.with_state_untracked(|state| {
+            let start = codepoint_to_byte(&state.text, deletion.start as usize);
+            let edit = Edit::new(start..start + deletion.text.len(), text);
+            (state.text.clone(), edit)
+        });
+        let decided = self.editor.propose_edit(proposed.clone(), EditOrigin::User);
+        self.synced.set(Some(self.editor.revision()));
+        if decided.as_ref() == Some(&proposed) {
+            return true;
+        }
+        self.applying(|| {
+            let buffer = self.buffer();
+            buffer.insert(&mut buffer.iter_at_offset(deletion.start), &deletion.text);
+            if let Some(edit) = &decided {
+                apply(&buffer, &before, edit);
+            }
+        });
+        self.show_selection();
+        false
+    }
+
+    /// Propose a staged deletion on its own, if there is one. Returns false if
+    /// the editor did not take it, so the buffer has changed.
+    fn flush_staged(&self) -> bool {
+        match self.staged.take() {
+            Some(deletion) => self.propose_replacement(deletion, ""),
+            None => true,
+        }
+    }
 }
 
 fn buffer_text(buffer: &gtk4::TextBuffer) -> String {
@@ -182,25 +235,43 @@ impl Component for GtkTextInputWidget {
         )
         .setup_in_component(ctx);
 
+        // The effect below owns `shared`, which owns the view and so the
+        // buffer: the buffer's handlers hold it weakly, or they would keep
+        // the view alive after the component is gone.
         let shared = Rc::new(Shared {
             editor,
             view: text_view.clone(),
             synced: Cell::new(None),
             applying: Cell::new(false),
+            in_user_action: Cell::new(false),
+            staged: RefCell::new(None),
         });
+        let weak = Rc::downgrade(&shared);
+        let upgrade = move || Weak::upgrade(&weak);
         let buffer = text_view.buffer();
         buffer.set_enable_undo(false);
 
         // Both signals run their default handler last, so these handlers
         // see each edit before it lands.
         buffer.connect_insert_text({
-            let shared = shared.clone();
+            let upgrade = upgrade.clone();
             move |buffer, location, text| {
+                let Some(shared) = upgrade() else { return };
                 if shared.applying.get() {
                     return;
                 }
                 let at = location.offset();
-                let accepted = !shared.sync() && shared.propose(at, at, text);
+                let staged = shared.staged.take();
+                let accepted = match staged {
+                    // Typing over a selection: one replacement.
+                    Some(deletion) if deletion.start == at => {
+                        shared.propose_replacement(deletion, text)
+                    }
+                    Some(deletion) => {
+                        shared.propose_replacement(deletion, "") && shared.propose(at, at, text)
+                    }
+                    None => !shared.sync() && shared.propose(at, at, text),
+                };
                 if !accepted {
                     buffer.stop_signal_emission_by_name("insert-text");
                     // The buffer may have changed under `location`.
@@ -210,23 +281,60 @@ impl Component for GtkTextInputWidget {
         });
 
         buffer.connect_delete_range({
-            let shared = shared.clone();
+            let upgrade = upgrade.clone();
             move |buffer, start, end| {
+                let Some(shared) = upgrade() else { return };
                 if shared.applying.get() {
                     return;
                 }
-                let range = (start.offset(), end.offset());
-                let accepted = !shared.sync() && shared.propose(range.0, range.1, "");
-                if !accepted {
+                // Either changes the buffer, which invalidates `start` and
+                // `end`: drop this deletion then.
+                if shared.sync() || !shared.flush_staged() {
+                    buffer.stop_signal_emission_by_name("delete-range");
+                    return;
+                }
+                if shared.in_user_action.get() {
+                    // An insertion may follow: decide on both together.
+                    let text = buffer.text(start, end, true).into();
+                    shared.staged.replace(Some(Deletion {
+                        start: start.offset(),
+                        text,
+                    }));
+                    return;
+                }
+                if !shared.propose(start.offset(), end.offset(), "") {
                     buffer.stop_signal_emission_by_name("delete-range");
                 }
             }
         });
 
+        buffer.connect_begin_user_action({
+            let upgrade = upgrade.clone();
+            move |_| {
+                if let Some(shared) = upgrade() {
+                    shared.in_user_action.set(true);
+                }
+            }
+        });
+
+        buffer.connect_end_user_action({
+            let upgrade = upgrade.clone();
+            move |_| {
+                let Some(shared) = upgrade() else { return };
+                shared.in_user_action.set(false);
+                if shared.staged.borrow().is_some() && shared.flush_staged() {
+                    shared.propose_native_selection();
+                }
+            }
+        });
+
         buffer.connect_mark_set({
-            let shared = shared.clone();
+            let upgrade = upgrade.clone();
             move |buffer, _, mark| {
-                if shared.applying.get() {
+                let Some(shared) = upgrade() else { return };
+                // While a deletion is staged the buffer and the editor
+                // differ; the selection is settled once it is decided.
+                if shared.applying.get() || shared.staged.borrow().is_some() {
                     return;
                 }
                 if mark != &buffer.get_insert() && mark != &buffer.selection_bound() {
@@ -242,21 +350,16 @@ impl Component for GtkTextInputWidget {
         // marks by their gravity; that is not always a caret after the
         // edit, as the editor assumes (inserting at the end of a selection
         // keeps its anchor). Once the edit is in, the marks are the truth.
-        buffer.connect_changed({
-            let shared = shared.clone();
-            move |_| {
-                if !shared.applying.get() {
-                    shared.propose_native_selection();
-                }
+        buffer.connect_changed(move |_| {
+            let Some(shared) = upgrade() else { return };
+            if !shared.applying.get() && shared.staged.borrow().is_none() {
+                shared.propose_native_selection();
             }
         });
 
-        ctx.create_effect({
-            let shared = shared.clone();
-            move |_, _| {
-                shared.editor.with_state(|_| ());
-                shared.sync();
-            }
+        ctx.create_effect(move |_, _| {
+            shared.editor.with_state(|_| ());
+            shared.sync();
         });
 
         if let Some(font_size) = font_size {
