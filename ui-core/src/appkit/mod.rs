@@ -2,6 +2,7 @@ mod ui;
 
 pub use ui::*;
 
+use crate::apple::app_loop::{AppLoop, TICK_WAKER};
 use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
 use objc2_foundation::MainThreadMarker;
 use reactive_core::{ReactiveScope, SetupContext};
@@ -18,9 +19,10 @@ pub fn run_app(setup: impl FnOnce(&mut SetupContext)) {
 
     // Set up reactive scope
     let scope = ReactiveScope::default();
-    setup(&mut SetupContext::new_root(&scope));
-
-    let app_loop = crate::apple::app_loop::AppLoop::new(scope, mtm);
+    let app_loop = AppLoop::new(scope.clone(), mtm);
+    let mut ctx = SetupContext::new_root(&scope);
+    ctx.set_static_context(&TICK_WAKER, app_loop.waker());
+    setup(&mut ctx);
     app_loop.schedule_tick();
 
     // Bring app to front

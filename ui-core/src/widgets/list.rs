@@ -171,21 +171,22 @@ impl<V: Clone + 'static, I: 'static> ListRow<V, I> {
     /// Hands the row a new item; the signal only stays quiet if `comparator`
     /// says it is the same item with the same content. A recycled row that
     /// moves to another item always takes it, even if the content compares
-    /// equal, so the row never acts on the old item's identity.
-    pub fn set_item(&self, item: &I, comparator: &impl ListComparator<I>)
+    /// equal, so the row never acts on the old item's identity. Returns whether
+    /// the row took the item.
+    pub fn set_item(&self, item: &I, comparator: &impl ListComparator<I>) -> bool
     where
         I: Clone,
     {
+        let mut changed = false;
         self.item.update_with(|current| {
-            if comparator.is_same_item(current, item)
-                && comparator.are_content_the_same(current, item)
-            {
-                false
-            } else {
+            changed = !(comparator.is_same_item(current, item)
+                && comparator.are_content_the_same(current, item));
+            if changed {
                 *current = item.clone();
-                true
             }
+            changed
         });
+        changed
     }
 }
 

@@ -111,7 +111,9 @@ fn setup_list<I, L, Comp>(
             // SAFETY: ROW_KEY only ever holds a `ListRow<Widget, I>` for this
             // factory, which serves a single list.
             match unsafe { list_item.data::<ListRow<Widget, I>>(ROW_KEY) } {
-                Some(row) => unsafe { row.as_ref() }.set_item(&item, comparator.as_ref()),
+                Some(row) => {
+                    unsafe { row.as_ref() }.set_item(&item, comparator.as_ref());
+                }
                 None => {
                     let row = new_row(&scope, list_id, item, &factory);
                     list_item.set_child(row.view().as_ref());
