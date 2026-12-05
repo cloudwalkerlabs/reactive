@@ -219,7 +219,7 @@ fn size_that_fits(view: &UIView, width: CGFloat, height: CGFloat) -> CGSize {
 
 /// Measures a child: nested Flex views run Taffy directly; any other view is
 /// asked through `sizeThatFits:`.
-fn measure_child(
+pub(crate) fn measure_child(
     view: &Retained<UIView>,
     known: Size<Option<f32>>,
     available: Size<AvailableSpace>,

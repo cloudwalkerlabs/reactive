@@ -2,6 +2,7 @@ use super::button::Button;
 use super::flex::Flex;
 use super::image::{Image, UIImageCodec};
 use super::label::Label;
+use super::list::ListView;
 use super::progress_indicator::ProgressIndicator;
 use super::slider::Slider;
 use super::unsupported::Unsupported;
@@ -26,7 +27,7 @@ impl Platform for UIKit {
     type Slider = Slider;
     type Stack = Unsupported;
     type Window = Window;
-    type List = Unsupported;
+    type List = ListView;
     type Flex = Flex;
 
     fn native_view_registry_key()
