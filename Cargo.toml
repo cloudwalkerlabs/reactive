@@ -8,4 +8,5 @@ members = [
     "resources",
     "resources-build",
     "examples/flex-demo",
+    "examples/list-demo",
 ]
