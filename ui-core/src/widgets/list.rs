@@ -168,14 +168,18 @@ impl<V: Clone + 'static, I: 'static> ListRow<V, I> {
             .map(|(_, view)| view.clone())
     }
 
-    /// Hands the row a new item; the signal only fires if `comparator` says
-    /// the content differs.
+    /// Hands the row a new item; the signal only stays quiet if `comparator`
+    /// says it is the same item with the same content. A recycled row that
+    /// moves to another item always takes it, even if the content compares
+    /// equal, so the row never acts on the old item's identity.
     pub fn set_item(&self, item: &I, comparator: &impl ListComparator<I>)
     where
         I: Clone,
     {
         self.item.update_with(|current| {
-            if comparator.are_content_the_same(current, item) {
+            if comparator.is_same_item(current, item)
+                && comparator.are_content_the_same(current, item)
+            {
                 false
             } else {
                 *current = item.clone();
@@ -306,5 +310,45 @@ mod tests {
         row.set_item(&"c".to_string(), &EqualComparator);
         tick(&scope);
         assert_eq!(*runs.borrow(), 2);
+    }
+
+    #[test]
+    fn recycling_to_another_item_with_equal_content_updates_row() {
+        #[derive(Clone)]
+        struct Entry {
+            id: u32,
+            label: &'static str,
+        }
+
+        struct ByLabel;
+        impl ListComparator<Entry> for ByLabel {
+            fn are_content_the_same(&self, a: &Entry, b: &Entry) -> bool {
+                a.label == b.label
+            }
+            fn is_same_item(&self, a: &Entry, b: &Entry) -> bool {
+                a.id == b.id
+            }
+        }
+
+        let scope = ReactiveScope::new();
+        let list = list_component(&scope);
+        let seen_id = Rc::new(RefCell::new(0));
+
+        let entry = |id| Entry { id, label: "Open" };
+        let row = ListRow::new(&scope, list, &KEY, entry(1), {
+            let seen_id = seen_id.clone();
+            move |item| {
+                Box::new(move |ctx: &mut SetupContext| {
+                    ctx.create_effect(move |_, _: Option<()>| {
+                        *seen_id.borrow_mut() = item.read().id;
+                    });
+                })
+            }
+        });
+        assert_eq!(*seen_id.borrow(), 1);
+
+        row.set_item(&entry(2), &ByLabel);
+        tick(&scope);
+        assert_eq!(*seen_id.borrow(), 2);
     }
 }
