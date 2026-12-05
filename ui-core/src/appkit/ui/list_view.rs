@@ -471,6 +471,8 @@ fn setup_list<I, L, Comp>(
     // The items the collection view shows: written by the effect below and
     // read by the data source, which AppKit calls outside of any effect.
     let items: Rc<RefCell<Vec<I>>> = Default::default();
+    // Set while the data source ticks, so the list's update waits.
+    let in_callback = Rc::new(Cell::new(false));
 
     let data_source = ReactiveListDataSource::new(
         mtm,
@@ -487,6 +489,7 @@ fn setup_list<I, L, Comp>(
                 items.clone(),
                 factory,
                 comparator.clone(),
+                in_callback.clone(),
             )),
         },
     );
@@ -494,13 +497,23 @@ fn setup_list<I, L, Comp>(
     // keeps it alive with the component and detaches it before it goes.
     collection_view.setDataSource(Some(ProtocolObject::from_ref(&*data_source)));
 
+    // Bumped to run the update again when it had to wait.
+    let retry = ctx.create_signal(());
     ctx.create_effect({
         let collection_view = collection_view.clone();
         move |_, _: Option<()>| {
+            retry.read();
+            let data = list_data.read();
+            if in_callback.get() {
+                // The data source ticked: changing the collection view now
+                // would reenter AppKit. Try again on the next tick.
+                retry.update(());
+                return;
+            }
             update(
                 &collection_view,
                 &items,
-                snapshot_items(&list_data.read()),
+                snapshot_items(&data),
                 comparator.as_ref(),
             );
         }
@@ -614,6 +627,7 @@ fn configure_item<I, Comp>(
     items: Rc<RefCell<Vec<I>>>,
     factory: RowFactory<I>,
     comparator: Rc<Comp>,
+    in_callback: Rc<Cell<bool>>,
 ) -> impl Fn(&ReactiveListItemView, usize)
 where
     I: Clone + 'static,
@@ -626,12 +640,15 @@ where
         };
         view.ivars().horizontal.set(horizontal);
 
-        let reused = view.with_row::<I>(|row| {
-            row.set_item(&item, comparator.as_ref());
-        });
+        let mut changed = false;
+        let reused = view.with_row::<I>(|row| changed = row.set_item(&item, comparator.as_ref()));
         if reused {
-            // Bring the row up to date before the item is measured and drawn.
-            tick_now(&scope, &waker);
+            if changed {
+                // Bring the row up to date before the item is measured and drawn.
+                let was = in_callback.replace(true);
+                tick_now(&scope, &waker);
+                in_callback.set(was);
+            }
             return;
         }
 
