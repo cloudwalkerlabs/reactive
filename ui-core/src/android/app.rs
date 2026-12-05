@@ -6,7 +6,7 @@
 //! never touches the JVM.
 
 use super::java::{self, JavaObject};
-use super::ui::ACTIVITY;
+use super::ui::{ACTIVITY, TICK_WAKER};
 use jni::objects::JObject;
 use jni::sys::{JNI_VERSION_1_6, jint, jlong};
 use jni::{JNIEnv, JavaVM, NativeMethod};
@@ -106,6 +106,7 @@ pub unsafe fn on_load(vm: *mut jni::sys::JavaVM, setup: fn(&mut SetupContext)) -
     );
     super::ui::layout::register_natives(&mut env);
     super::callback::register_natives(&mut env);
+    super::ui::list::register_natives(&mut env);
 
     java::init_vm(vm);
     let _ = SETUP.set(setup);
@@ -136,9 +137,12 @@ extern "system" fn native_create(env: JNIEnv, activity: JObject) -> jlong {
         writer,
     });
 
+    let waker = Waker::from(signal.clone());
+
     let scope = ReactiveScope::default();
     let mut ctx = SetupContext::new_root(&scope);
     ctx.set_static_context(&ACTIVITY, activity);
+    ctx.set_static_context(&TICK_WAKER, waker.clone());
     setup(&mut ctx);
 
     let looper = unsafe { ALooper_forThread() };
@@ -149,7 +153,6 @@ extern "system" fn native_create(env: JNIEnv, activity: JObject) -> jlong {
     unsafe { ALooper_acquire(looper) };
 
     let fd = signal.reader.as_raw_fd();
-    let waker = Waker::from(signal.clone());
     waker.wake_by_ref();
 
     let state = Box::into_raw(Box::new(AppState {
@@ -194,11 +197,31 @@ unsafe extern "C" fn on_tick(_fd: c_int, _events: c_int, data: *mut c_void) -> c
     // tick would never be freed without an explicit frame.
     let mut env = java::env();
     let _ = env.with_local_frame(64, |_| -> jni::errors::Result<()> {
-        state.scope.tick(&mut Context::from_waker(&state.waker));
+        tick_now(&state.scope, &state.waker);
         Ok(())
     });
 
     1
+}
+
+/// Set while a tick runs. Ticks only happen on the main thread.
+static TICKING: AtomicBool = AtomicBool::new(false);
+
+/// Ticks `scope` now rather than on the next looper turn, so a change made
+/// during a measure or layout pass (a list row given a new item, say) shows in
+/// the frame being drawn. Does nothing when called from within a tick.
+pub(crate) fn tick_now(scope: &ReactiveScope, waker: &Waker) {
+    if TICKING.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            TICKING.store(false, Ordering::Relaxed);
+        }
+    }
+    let _reset = Reset;
+    scope.tick(&mut Context::from_waker(waker));
 }
 
 fn log(priority: c_int, message: &str) {
