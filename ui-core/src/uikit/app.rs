@@ -7,7 +7,7 @@
 //! Ticks run on the GCD main queue (see `crate::apple::app_loop`).
 
 use super::ui::WINDOW_SCENE;
-use crate::apple::app_loop::AppLoop;
+use crate::apple::app_loop::{AppLoop, TICK_WAKER};
 use objc2::rc::{Allocated, Retained};
 use objc2::runtime::AnyObject;
 use objc2::{
@@ -186,11 +186,11 @@ impl ReactiveSceneDelegate {
         self.disconnect();
 
         let scope = ReactiveScope::default();
+        let app_loop = AppLoop::new(scope.clone(), self.mtm());
         let mut ctx = SetupContext::new_root(&scope);
         ctx.set_static_context(&WINDOW_SCENE, window_scene.retain());
+        ctx.set_static_context(&TICK_WAKER, app_loop.waker());
         setup(&mut ctx);
-
-        let app_loop = AppLoop::new(scope, self.mtm());
         app_loop.schedule_tick();
 
         self.ivars().replace(Some(SceneState {

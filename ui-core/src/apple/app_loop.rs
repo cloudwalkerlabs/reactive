@@ -5,8 +5,8 @@
 //! The reactive scope itself is only ever touched on the main thread.
 
 use objc2::MainThreadMarker;
-use reactive_core::ReactiveScope;
-use std::cell::RefCell;
+use reactive_core::{ContextKey, ReactiveScope};
+use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -74,8 +74,34 @@ unsafe extern "C" fn tick_callback(context: *mut c_void) {
     let scope = state.scope.borrow().clone();
     if let Some(scope) = scope {
         let waker = Waker::from(state.clone());
-        scope.tick(&mut Context::from_waker(&waker));
+        tick_now(&scope, &waker);
     }
+}
+
+/// The waker that schedules a tick of the scope, provided at the root of the
+/// tree so widgets can [`tick_now`].
+pub(crate) static TICK_WAKER: ContextKey<Waker> = ContextKey::new();
+
+thread_local! {
+    /// Set while a tick runs. Ticks only happen on the main thread.
+    static TICKING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Ticks `scope` now rather than on the next main-queue turn, so a change made
+/// during a layout pass (a list row given a new item, say) shows in the frame
+/// being drawn. Does nothing when called from within a tick.
+pub(crate) fn tick_now(scope: &ReactiveScope, waker: &Waker) {
+    if TICKING.replace(true) {
+        return;
+    }
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            TICKING.set(false);
+        }
+    }
+    let _reset = Reset;
+    scope.tick(&mut Context::from_waker(waker));
 }
 
 /// Drives a [`ReactiveScope`] from the GCD main queue.
@@ -96,6 +122,11 @@ impl AppLoop {
             }),
             _main_thread: mtm,
         }
+    }
+
+    /// A waker that schedules a tick of this loop's scope.
+    pub fn waker(&self) -> Waker {
+        Waker::from(self.state.clone())
     }
 
     /// Schedules a tick on the main queue unless one is already pending.
