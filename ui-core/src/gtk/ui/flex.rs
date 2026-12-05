@@ -141,12 +141,21 @@ impl ReactiveFlexLayout {
         self.layout_changed();
     }
 
-    fn insert_child(&self, component_id: ComponentId, child: Widget, modifier: Modifier) {
+    /// Returns the widget of the next child in component order, if any.
+    fn insert_child(
+        &self,
+        component_id: ComponentId,
+        child: Widget,
+        modifier: Modifier,
+    ) -> Option<Widget> {
+        let mut next = None;
         self.with_tree(|tree| {
-            tree.borrow_mut()
+            next = tree
+                .borrow_mut()
                 .insert_child(child, modifier, component_id);
         });
         self.layout_changed();
+        next
     }
 
     fn remove_child(&self, child: &Widget) {
@@ -199,10 +208,12 @@ struct ViewRegistry {
 
 impl NativeViewRegistry<Widget> for ViewRegistry {
     fn update_view(&self, component_id: ComponentId, view: Widget, modifier: Modifier) {
-        if view.parent().as_ref() != Some(self.parent.upcast_ref()) {
-            view.set_parent(&self.parent);
-        }
-        self.layout.insert_child(component_id, view, modifier);
+        let next = self
+            .layout
+            .insert_child(component_id, view.clone(), modifier);
+        // Child order is drawing order and focus/accessibility order: keep it
+        // in component order. `insert_before` also moves an existing child.
+        view.insert_before(&self.parent, next.as_ref());
         self.parent.queue_resize();
     }
 

@@ -61,8 +61,24 @@ impl<N: 'static> FlexTaffyContainer<N> {
         NodeId::new(id)
     }
 
-    pub fn insert_child(&mut self, view: N, modifier: Modifier, component_id: ComponentId) {
-        match self.children.binary_search_by(|child| {
+    /// Inserts `view` at the slot of `component_id` in component order, or
+    /// replaces the view and modifier already held for that component.
+    ///
+    /// Returns the view of the next child in component order, if any, so the
+    /// backend can place the native view before it: native child order sets
+    /// z-order and accessibility order, and has to follow component order
+    /// rather than insertion order (a Show re-inserting a branch must not land
+    /// at the end).
+    pub fn insert_child(
+        &mut self,
+        view: N,
+        modifier: Modifier,
+        component_id: ComponentId,
+    ) -> Option<N>
+    where
+        N: Clone,
+    {
+        let index = match self.children.binary_search_by(|child| {
             self.scope
                 .compare_components(child.component_id, component_id)
         }) {
@@ -71,6 +87,7 @@ impl<N: 'static> FlexTaffyContainer<N> {
                 child.view = view;
                 child.modifier = modifier;
                 child.cache.clear();
+                index
             }
 
             Err(index) => {
@@ -85,9 +102,12 @@ impl<N: 'static> FlexTaffyContainer<N> {
                         layout: None,
                         node_id,
                     },
-                )
+                );
+                index
             }
-        }
+        };
+
+        self.children.get(index + 1).map(|next| next.view.clone())
     }
 
     pub fn remove_child(&mut self, view: &N) -> bool

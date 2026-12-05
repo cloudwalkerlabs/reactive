@@ -263,11 +263,16 @@ impl ViewRegistry {
 
 impl NativeViewRegistry<Retained<UIView>> for ViewRegistry {
     fn update_view(&self, component_id: ComponentId, view: Retained<UIView>, modifier: Modifier) {
-        // Re-adding an existing subview only moves it to the front.
-        self.view.addSubview(&view);
-        self.tree
+        let next = self
+            .tree
             .borrow_mut()
-            .insert_child(view, modifier, component_id);
+            .insert_child(view.clone(), modifier, component_id);
+        // Subview order is z-order: keep it in component order by placing the
+        // view below its next sibling. Both calls move an existing subview.
+        match next {
+            Some(next) => self.view.insertSubview_belowSubview(&view, &next),
+            None => self.view.addSubview(&view),
+        }
         self.mark_dirty();
     }
 

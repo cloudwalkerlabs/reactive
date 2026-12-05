@@ -118,9 +118,16 @@ impl Harness {
         self.root.new_child()
     }
 
-    fn insert(&mut self, component: &SetupContext, view: FakeView, modifier: Modifier) {
+    /// Inserts a view and returns the id of the view it lands before.
+    fn insert(
+        &mut self,
+        component: &SetupContext,
+        view: FakeView,
+        modifier: Modifier,
+    ) -> Option<u32> {
         self.tree
-            .insert_child(view, modifier, component.component_id());
+            .insert_child(view, modifier, component.component_id())
+            .map(|next| next.id)
     }
 
     /// Lays out into a container of the given size, as a platform view's
@@ -223,9 +230,18 @@ fn a_view_from_a_nested_component_sorts_by_its_ancestor() {
     let c = h.new_component();
     let b_content = b.new_child().new_child();
 
-    h.insert(&a, FakeView::fixed(1, 10.0, 10.0), Modifier::new());
-    h.insert(&c, FakeView::fixed(3, 10.0, 10.0), Modifier::new());
-    h.insert(&b_content, FakeView::fixed(2, 10.0, 10.0), Modifier::new());
+    assert_eq!(
+        h.insert(&a, FakeView::fixed(1, 10.0, 10.0), Modifier::new()),
+        None
+    );
+    assert_eq!(
+        h.insert(&c, FakeView::fixed(3, 10.0, 10.0), Modifier::new()),
+        None
+    );
+    assert_eq!(
+        h.insert(&b_content, FakeView::fixed(2, 10.0, 10.0), Modifier::new()),
+        Some(3)
+    );
 
     assert_eq!(h.ids(), [1, 2, 3]);
 }
@@ -255,7 +271,8 @@ fn removed_then_reinserted_child_returns_to_its_slot() {
         ]
     );
 
-    h.insert(&b, view_b, Modifier::new());
+    // The backend places the native view before the returned sibling.
+    assert_eq!(h.insert(&b, view_b, Modifier::new()), Some(3));
     assert_eq!(h.ids(), [1, 2, 3]);
 
     h.layout(100.0, 10.0);
@@ -279,10 +296,13 @@ fn inserting_for_an_existing_component_replaces_its_view_and_modifier() {
     h.insert(&b, FakeView::fixed(2, 10.0, 10.0), Modifier::new());
     h.layout(100.0, 10.0);
 
-    h.insert(
-        &a,
-        FakeView::fixed(4, 10.0, 10.0),
-        Modifier::new().width(30usize),
+    assert_eq!(
+        h.insert(
+            &a,
+            FakeView::fixed(4, 10.0, 10.0),
+            Modifier::new().width(30usize),
+        ),
+        Some(2)
     );
     assert_eq!(h.ids(), [4, 2]);
 
