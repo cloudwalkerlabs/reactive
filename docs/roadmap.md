@@ -2,7 +2,7 @@
 
 Where the project stands and what comes next, in priority order. Tick items off as they land, and add new findings to the right phase. Backend-specific detail lives in the backend docs: [android.md](./android.md) and [text-editing-research.md](./text-editing-research.md).
 
-_Last reviewed: 2026-12-04, after #12 (headless tests for the Taffy bridge)._
+_Last reviewed: 2026-12-05, after #13 (`WithModifier` on `Image`)._
 
 ## Where we are
 
@@ -53,7 +53,7 @@ The layout model is the heart of the framework, so it comes before widget breadt
 
 - [x] **Make modifier signals trigger a relayout** (#11). Each Flex backend runs its measure and layout passes under a `FunctionTracker`, which records the signals they read (modifiers, flex props) and invalidates the platform layout when one changes: `requestLayout` on Android, `queue_resize` on GTK, `setNeedsLayout` / `invalidateIntrinsicContentSize` on AppKit and UIKit. This needed a core fix: the tracker never called back before. Not yet seen running on a device.
 - [x] Headless tests for `FlexTaffyContainer` using a fake view and a recording measurer (#12): ordering (including nested components and remove/re-insert), measurement modes, gap and padding, flex grow/shrink, justify/align, and wrap. Findings: in `PerformLayout`, taffy measures leaves with no known dimensions and passes the size as definite available space, so backend measurers must treat that as a constraint. `flex_shrink` defaults to 0, not CSS's 1.
-- [ ] Add `WithModifier` to the shared `Image` trait so a parent Flex can size images.
+- [x] Add `WithModifier` to the shared `Image` trait so a parent Flex can size images (#13). Every backend's `Image` is already a `NativeView`, so only the trait bound changed. The flex demo now sizes its badge to 48×48.
 - [ ] Order children in z-order and accessibility order by component order rather than insertion order. Show/Switch re-inserts currently land at the end.
 
 ## Phase 2: Widget parity

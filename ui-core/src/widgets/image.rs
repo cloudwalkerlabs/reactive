@@ -1,6 +1,7 @@
+use crate::widgets::WithModifier;
 use reactive_core::{Component, Signal};
 
-pub trait Image: Component + Sized + 'static {
+pub trait Image: Component + WithModifier + Sized + 'static {
     type NativeHandle;
 
     fn new<S: Into<String>>(
