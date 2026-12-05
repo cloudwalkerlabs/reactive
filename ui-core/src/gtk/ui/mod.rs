@@ -9,7 +9,7 @@ pub mod flex;
 pub mod image_codec;
 pub mod image_view;
 pub mod label;
-// pub mod list_view;
+pub mod list_view;
 pub mod platform;
 pub mod progress_indicator;
 pub mod slider;

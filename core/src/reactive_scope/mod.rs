@@ -32,6 +32,7 @@ pub(crate) struct ReactiveScopeData {
 pub struct ReactiveScope(pub(crate) Rc<RefCell<ReactiveScopeData>>);
 
 /// A weak reference to a [`ReactiveScope`] that does not prevent cleanup.
+#[derive(Clone)]
 pub struct WeakReactiveScope(Weak<RefCell<ReactiveScopeData>>);
 
 impl Default for ReactiveScope {

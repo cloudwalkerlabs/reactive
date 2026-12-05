@@ -2,13 +2,13 @@
 
 Where the project stands and what comes next, in priority order. Tick items off as they land, and add new findings to the right phase. Backend-specific detail lives in the backend docs: [android.md](./android.md) and [text-editing-research.md](./text-editing-research.md).
 
-_Last reviewed: 2026-12-05, after #13 (`WithModifier` on `Image`)._
+_Last reviewed: 2026-12-05, after `List` joined the `Platform` trait._
 
 ## Where we are
 
 **Core (`core/`)** is feature-complete for its current scope: signals, effects, memos, resources, streams, context, and the `Show` / `Switch` / `Match` / `ForEach` control-flow components. It has the bulk of the test coverage.
 
-**Shared UI layer (`ui-core/src/widgets/`)** has the widget traits, `NativeView` and the view registry, modifiers, the Taffy flex bridge and list diffing. List diffing is tested, and so is the Taffy bridge: headless tests with a fake view and measurer cover ordering, measurement, gap and padding, flex items and wrap, plus one test for layout invalidation.
+**Shared UI layer (`ui-core/src/widgets/`)** has the widget traits, `NativeView` and the view registry, modifiers, the Taffy flex bridge, the `List` trait with its shared row host, and list diffing. List diffing and the row host are tested, and so is the Taffy bridge: headless tests with a fake view and measurer cover ordering, measurement, gap and padding, flex items and wrap, plus one test for layout invalidation.
 
 **Tooling.** `cargo reactive` (`new` / `run` / `build` / `eject`) with Gradle and Xcode templates, the `reactive` facade crate with `reactive::app!`, and the `com.reactive.android` Gradle plugin with `android-lib`.
 
@@ -20,12 +20,12 @@ _Last reviewed: 2026-12-05, after #13 (`WithModifier` on `Image`)._
 | Slider, ProgressIndicator | ✅ | ✅ | ✅ | placeholder |
 | TextInput | ✅ | ✅ | placeholder | placeholder |
 | Stack | placeholder¹ | ✅² | placeholder | placeholder |
-| List | written, not compiled³ | written | – | – |
+| List | ✅³ | ✅ | placeholder | placeholder |
 | Back handler | n/a¹ | n/a | n/a | no-op |
 
 1. Before #6 these called `todo!()` and panicked.
 2. Ignores `alignment`. Removed children are never taken out of the `Overlay`.
-3. `List` is commented out of the `Platform` trait. AppKit `collection_view.rs` is excluded from the module tree, and GTK `list_view.rs` can't be reached through the shared API.
+3. Vertical only. Rows take their height from the row Flex's intrinsic size, measured at max-content width, so wrapping text in a row measures as one line.
 
 ### How far each backend has been verified
 
@@ -58,7 +58,8 @@ The layout model is the heart of the framework, so it comes before widget breadt
 
 ## Phase 2: Widget parity
 
-- [ ] **Lists.** Put `List` in the `Platform` trait, re-enable AppKit `CollectionView` and connect GTK `ListView`. Then build UIKit (`UICollectionView`) and Android (`RecyclerView`) versions on top of `widgets/list_diff.rs`.
+- [x] **Lists, part 1.** `List` is in the `Platform` trait and takes modifiers. Backends share `ListRow`, which sets up a row component under the list, captures its native view and disposes it on drop, and `DiffResult::old_index_for_new`. GTK `ListView` keeps a store object per item across moves and content changes, so rows survive both; run under Xvfb (insert, remove, content change, reverse, truncate, hide/show). AppKit `ListView` is an `NSTableView` whose cells own their rows; type-checked only. UIKit and Android get placeholders.
+- [ ] **Lists, part 2.** UIKit (`UICollectionView` with a list layout) and Android (`RecyclerView`) on top of `ListRow` and the diff. AppKit: horizontal lists, height-for-width rows, and animated inserts/removes instead of `reloadData`.
 - [ ] **TextInput.** Follow [text-editing-research.md](./text-editing-research.md): replace the `on_text_changed(&str)` / `SetText` trait with the `EditorState` + `propose_edit` / `propose_selection` contract first. Then implement UIKit and Android against that contract, and move AppKit and GTK over to it.
 - [ ] **Android:** Slider (`SeekBar`), ProgressIndicator (`ProgressBar`), Stack (`FrameLayout` with gravity).
 - [ ] **Stack:**

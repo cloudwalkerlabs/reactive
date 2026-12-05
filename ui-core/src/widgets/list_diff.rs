@@ -48,6 +48,42 @@ pub struct DiffResult {
     pub ops: Vec<DiffOp>,
 }
 
+impl DiffResult {
+    /// For each item of the new list (of `new_len` items), the index of the
+    /// old item (of `old_len`) it continues: one the diff kept in place or
+    /// moved. `None` marks an inserted item.
+    pub fn old_index_for_new(&self, old_len: usize, new_len: usize) -> Vec<Option<usize>> {
+        let mut sources = vec![None; new_len];
+        let mut old_gone = vec![false; old_len];
+        let mut new_fresh = vec![false; new_len];
+
+        for op in &self.ops {
+            match *op {
+                DiffOp::Remove { index, count } => old_gone[index..index + count].fill(true),
+                DiffOp::Insert { index, count } => new_fresh[index..index + count].fill(true),
+                DiffOp::Move {
+                    old_index,
+                    new_index,
+                    ..
+                } => {
+                    old_gone[old_index] = true;
+                    new_fresh[new_index] = true;
+                    sources[new_index] = Some(old_index);
+                }
+                DiffOp::Change { .. } => {}
+            }
+        }
+
+        // What is left pairs up in order: the items the diff kept.
+        let kept_old = (0..old_len).filter(|&i| !old_gone[i]);
+        let kept_new = (0..new_len).filter(|&i| !new_fresh[i]);
+        for (old, new) in kept_old.zip(kept_new) {
+            sources[new] = Some(old);
+        }
+        sources
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Public entry point
 // ---------------------------------------------------------------------------
@@ -558,5 +594,37 @@ mod tests {
         assert_eq!(removes.len(), 1);
         assert_eq!(inserts.len(), 1);
         assert_eq!(keeps.len(), 1);
+    }
+
+    fn sources(old: &[Item], new: &[Item]) -> Vec<Option<usize>> {
+        diff(&old, &new, &IdComparator).old_index_for_new(old.len(), new.len())
+    }
+
+    #[test]
+    fn sources_follow_keeps_and_changes() {
+        let old = [item(1, 0), item(2, 0), item(3, 0)];
+        let new = [item(1, 0), item(2, 9), item(3, 0)];
+        assert_eq!(sources(&old, &new), [Some(0), Some(1), Some(2)]);
+    }
+
+    #[test]
+    fn sources_skip_inserts_and_removes() {
+        let old = [item(1, 0), item(2, 0), item(3, 0)];
+        let new = [item(0, 0), item(1, 0), item(3, 0), item(4, 0)];
+        assert_eq!(sources(&old, &new), [None, Some(0), Some(2), None]);
+    }
+
+    #[test]
+    fn sources_follow_moves() {
+        let old = [item(1, 0), item(2, 0), item(3, 0), item(4, 0)];
+        let new = [item(4, 1), item(3, 0), item(2, 0), item(1, 0)];
+        assert_eq!(sources(&old, &new), [Some(3), Some(2), Some(1), Some(0)]);
+    }
+
+    #[test]
+    fn sources_mix_every_op() {
+        let old = [item(1, 0), item(2, 0), item(3, 0), item(4, 0), item(5, 0)];
+        let new = [item(5, 0), item(1, 1), item(6, 0), item(3, 0)];
+        assert_eq!(sources(&old, &new), [Some(4), Some(0), None, Some(2)]);
     }
 }

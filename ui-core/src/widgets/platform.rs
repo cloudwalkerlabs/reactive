@@ -1,6 +1,6 @@
 use super::{
-    Button, Flex, Image, ImageCodec, Label, NativeViewRegistry, ProgressIndicator, Slider, Stack,
-    TextInput, Window,
+    Button, Flex, Image, ImageCodec, Label, List, NativeViewRegistry, ProgressIndicator, Slider,
+    Stack, TextInput, Window,
 };
 use reactive_core::{ContextKey, SetupContext};
 use std::rc::Rc;
@@ -17,7 +17,7 @@ pub trait Platform: 'static {
     type Slider: Slider;
     type Stack: Stack;
     type Window: Window;
-    // type List: List;
+    type List: List;
     type Flex: Flex;
 
     fn native_view_registry_key()

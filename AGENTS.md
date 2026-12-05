@@ -150,12 +150,12 @@ Effects are physically moved out of `ComponentScope.active_effects` via `extract
 
 ### Shared Widgets (`ui-core/src/widgets/`)
 
-- **Widget traits** — `Button`, `Label`, `TextInput`, `Image`, `Slider`, `ProgressIndicator`, `Stack`, `Flex`, `Window`, and `Platform`
+- **Widget traits** — `Button`, `Label`, `TextInput`, `Image`, `Slider`, `ProgressIndicator`, `Stack`, `Flex`, `List`, `Window`, and `Platform`
 - **`NativeView<BN, N>`** (`widgets/native.rs`) — Generic component wrapper. Creates a platform view, registers it with the nearest `NativeViewRegistry`, binds reactive props, and unregisters on cleanup.
 - **`Prop<FrameworkType, Target, ValueType>`** (`prop.rs`) — Static prop descriptor wrapping a setter function. `bind()` creates an effect that applies the signal value to the native target.
 - **Modifiers** — `Modifier` / `ModifierKey` plus common size and padding modifiers. `SizeSpec::Fixed` maps to Taffy `Dimension::length`; unspecified maps to `auto`.
 - **Flex layout** — Shared `FlexProps` and item modifier keys (`flex_grow`, `flex_shrink`, `flex_basis`, `align_self`) feed into the Taffy-backed layout bridge.
-- **Lists** — `ListModel`, `DiffResult`, and `diff()` provide reusable list snapshot/diff behavior for platform list views.
+- **Lists** (`list.rs`, `list_diff.rs`) — the `List` trait (data signal + per-item factory taking a `ReadStoredSignal<I>`, optional `ListComparator`). Backends share `ListRow` (sets up one row component under the list, captures its native view through a private registry, disposes on drop, and takes recycled items through `set_item`) and `row_content::<Flex>` (wraps a row in a column Flex so it has exactly one view). `diff()` returns `DiffOp`s; `DiffResult::old_index_for_new` maps each new item to the old one it continues.
 - **Encoding** (`encoding.rs`) — Helpers for platform text offset conversions: Apple/Android use UTF-16 code units; GTK uses Unicode codepoints.
 
 ### Taffy Layout (`ui-core/src/widgets/taffy.rs`)
@@ -176,12 +176,12 @@ Effects are physically moved out of `ComponentScope.active_effects` via `extract
 - **`apple/app_loop.rs`** — GCD `dispatch_async_f()` integration. `AppState` holds `ReactiveScope` + `AtomicBool tick_scheduled`; custom `Waker` routes signals to the macOS main queue.
 - **`ReactiveFlexView`** (`appkit/ui/flex.rs`) — Owns a Taffy view tree and performs layout by setting native child frames directly. Implements `intrinsicContentSize` and `sizeThatFits:` by running Taffy measurements.
 - **Leaf measurement** — AppKit controls use `sizeThatFits(NSSize)`, other views use `fittingSize()`.
-- **Widgets** — `Window`, `Button`, `Label`, `TextView`, `Flex`, `ImageView`, `ProgressIndicator`, and `Slider`. `Stack` is a placeholder that renders an empty view and logs a warning; `collection_view.rs` exists but is not compiled (`List` is not yet in the `Platform` trait).
+- **Widgets** — `Window`, `Button`, `Label`, `TextView`, `Flex`, `ImageView`, `ProgressIndicator`, `Slider`, and `ListView` (`list_view.rs`: single-column view-based `NSTableView` in an `NSScrollView`; each `ReactiveListCellView` owns a `ListRow`, rows sized by Auto Layout; vertical only). `Stack` is a placeholder that renders an empty view and logs a warning.
 - **View registry** — AppKit `Flex` provides a `NativeViewRegistry<Retained<NSView>>` context so child `NativeView`s can insert/remove themselves from the flex tree.
 
 ### UIKit Backend (`ui-core/src/uikit/`)
 
-- `ui_core::uikit::platform::UIKit` implements `Platform`: Label, Button, Image, Slider, ProgressIndicator, Flex (Taffy in a `UIView` subclass) and Window are real; Stack and TextInput are `Unsupported` placeholders.
+- `ui_core::uikit::platform::UIKit` implements `Platform`: Label, Button, Image, Slider, ProgressIndicator, Flex (Taffy in a `UIView` subclass) and Window are real; Stack, TextInput and List are `Unsupported` placeholders.
 - Scene lifecycle: `run_app`/`run_app_reconnectable` call `UIApplicationMain` with Rust-defined `ReactiveAppDelegate` and `ReactiveSceneDelegate`; setup runs per connected scene, which is provided via the `WINDOW_SCENE` context key. The Info.plist needs the `UIApplicationSceneManifest` that `cargo reactive` generates.
 - The GCD tick loop in `ui-core/src/apple/app_loop.rs` is shared with AppKit.
 - Type-checked only (`cargo check --target aarch64-apple-ios`); not yet run on a device or simulator.
@@ -194,7 +194,7 @@ Classic `android.view.View` backend; Rust owns real views via JNI (`jni` crate, 
 - **Entry point** — `ui_core::android_main!(setup_fn)` expands to `JNI_OnLoad`, which registers native methods and stores the setup fn. `com.reactive.ReactiveActivity` (named by `com.reactive.lib_name` manifest meta-data) calls `nativeCreate`/`nativeDestroy`; the activity is provided via the `ACTIVITY` context key.
 - **Tick loop** (`app.rs`) — a pipe registered on the main thread's `ALooper`; wakers (any thread) write one byte, the looper callback ticks the scope inside a JNI local frame.
 - **`java.rs`** — `JavaObject` (`GlobalRef` wrapper) and call helpers; Java exceptions are described and cleared before panicking. Panics are logged to logcat (tag `reactive`).
-- **Widgets** (`ui/`) — `Label` (TextView), `Image` (ImageView, `BitmapCodec` via `BitmapFactory`), `Button` (click via `NativeCallback`), `Flex`, `Window` (activity content `FrameLayout` with `fitsSystemWindows`, title). ProgressIndicator/Slider/Stack/TextInput are `Unsupported` placeholders.
+- **Widgets** (`ui/`) — `Label` (TextView), `Image` (ImageView, `BitmapCodec` via `BitmapFactory`), `Button` (click via `NativeCallback`), `Flex`, `Window` (activity content `FrameLayout` with `fitsSystemWindows`, title). ProgressIndicator/Slider/Stack/TextInput/List are `Unsupported` placeholders.
 - **Custom layouts** — `com.reactive.ReactiveLayout` (ViewGroup) forwards `onMeasure`/`onLayout` to any Rust `ViewGroupLayout` installed with `layout::attach` (`ui-core/src/android/ui/layout.rs`).
 - **Flex** — a `ViewGroupLayout` that runs `FlexTaffyContainer` in dp and measures children with `View.measure` (min-content approximated as `AT_MOST 0`).
 - **`android-lib/`** — Java only (`ReactiveActivity`, `ReactiveLayout`, `NativeCallback`); no Kotlin plugin needed.
@@ -203,6 +203,7 @@ Classic `android.view.View` backend; Rust owns real views via JNI (`jni` crate, 
 ### GTK Backend (`ui-core/src/gtk/`)
 
 - GTK backend for macOS/Linux with widgets for button, flex, image view/codec, label, list view, progress indicator, slider, stack, text input, and window.
+- **List** (`ui/list_view.rs`) — `gtk4::ListView` over a `gio::ListStore` of `BoxedAnyObject`s in a `ScrolledWindow`. Each `ListItem` owns a `ListRow`. An item keeps its store object while it stays in the list (moved or changed), and only the differing range is spliced, so GTK keeps those rows; a content change is pushed to the bound row directly.
 - Uses `NativeViewRegistry<gtk4::Widget>` and the shared widget traits.
 
 ## Android Build Support
