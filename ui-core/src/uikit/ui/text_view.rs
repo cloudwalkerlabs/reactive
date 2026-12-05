@@ -1,0 +1,400 @@
+//! `TextInput` on UIKit: a `UITextView` that projects a [`TextEditor`].
+//!
+//! The view is its own delegate. Every edit reaches
+//! `textView:shouldChangeTextInRange:replacementText:` before it lands, where
+//! the editor accepts, rejects or replaces it. UIKit has no "will change"
+//! hook for the selection, so `textViewDidChangeSelection:` proposes the new
+//! selection and corrects it straight away if the editor picks another.
+//!
+//! Marked text is proposed as a composition. Some input methods set marked
+//! text without asking the delegate, so the `setMarkedText:selectedRange:`
+//! override also proposes whatever change it made that the delegate did not
+//! see. The editor's verdict on the whole composition is applied once it is
+//! committed.
+//!
+//! Changes the app makes to the editor are replayed into the view as range
+//! edits by an effect, and the input delegate is told about them so the
+//! input method drops any state that refers to the old text. Native undo is
+//! off: the view has no undo manager.
+
+use super::flex::invalidate_layout;
+use crate::encoding::{byte_to_utf16_offset, utf16_to_byte_offset};
+use crate::widgets::{Edit, EditOrigin, Modifier, NativeView, Selection, TextEditor, WithModifier};
+use objc2::rc::Retained;
+use objc2::runtime::{AnyObject, ProtocolObject};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2_foundation::{NSObjectProtocol, NSRange, NSString};
+use objc2_ui_kit::{
+    UIFont, UIScrollViewDelegate, UITextInput, UITextInputDelegate, UITextView, UITextViewDelegate,
+};
+use reactive_core::{Component, SetupContext, Signal};
+use std::cell::{Cell, OnceCell};
+use std::ops::Range;
+
+pub struct TextInput {
+    editor: TextEditor,
+    font_size: Option<Box<dyn Signal<Value = f64>>>,
+    modifier: Modifier,
+}
+
+pub type TextView = TextInput;
+
+struct Shared {
+    editor: TextEditor,
+    /// The editor revision the view shows. `None` until the first sync.
+    synced: Cell<Option<u64>>,
+    /// Set while we change the view ourselves, so its callbacks stay quiet.
+    applying: Cell<bool>,
+    /// Set while the input method is setting marked text.
+    marking: Cell<bool>,
+    /// Set when the delegate saw an edit while marked text was being set.
+    proposed_while_marking: Cell<bool>,
+}
+
+#[derive(Default)]
+struct Ivars {
+    shared: OnceCell<Shared>,
+}
+
+define_class!(
+    #[unsafe(super(UITextView))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = Ivars]
+    #[name = "ReactiveTextView"]
+    struct ReactiveTextView;
+
+    unsafe impl NSObjectProtocol for ReactiveTextView {}
+
+    impl ReactiveTextView {
+        /// No undo manager, so shake-to-undo and the undo keys have nothing
+        /// to replay behind the editor's back.
+        #[unsafe(method(undoManager))]
+        fn undo_manager(&self) -> *mut AnyObject {
+            std::ptr::null_mut()
+        }
+
+        #[unsafe(method(setMarkedText:selectedRange:))]
+        fn set_marked_text(&self, string: Option<&NSString>, selected: NSRange) {
+            let shared = self.shared();
+            if shared.applying.get() {
+                unsafe {
+                    let _: () = msg_send![super(self), setMarkedText: string, selectedRange: selected];
+                }
+                return;
+            }
+            // An app edit not shown yet: show it first, so the marked text
+            // lands in the text the editor has.
+            self.sync();
+
+            let before = self.text().to_string();
+            let was_marking = shared.marking.replace(true);
+            let was_proposed = shared.proposed_while_marking.replace(false);
+            unsafe {
+                let _: () = msg_send![super(self), setMarkedText: string, selectedRange: selected];
+            }
+            let proposed = shared.proposed_while_marking.replace(was_proposed);
+            shared.marking.set(was_marking);
+
+            if !proposed {
+                // The input method changed the text without asking the
+                // delegate. Compositions are accepted while marked, so
+                // tell the editor what changed.
+                let after = self.text().to_string();
+                if let Some(edit) = Edit::between(&before, &after) {
+                    let editor = &shared.editor;
+                    editor.propose_edit(edit, EditOrigin::Composition);
+                    shared.synced.set(Some(editor.revision()));
+                }
+            }
+            // Setting empty marked text cancels the composition without a
+            // text change, so there is no `textViewDidChange:` to end it.
+            if self.markedTextRange().is_none() {
+                self.end_composition();
+            }
+        }
+
+        #[unsafe(method(unmarkText))]
+        fn unmark_text(&self) {
+            unsafe {
+                let _: () = msg_send![super(self), unmarkText];
+            }
+            self.end_composition();
+        }
+    }
+
+    unsafe impl UIScrollViewDelegate for ReactiveTextView {}
+
+    unsafe impl UITextViewDelegate for ReactiveTextView {
+        #[unsafe(method(textView:shouldChangeTextInRange:replacementText:))]
+        fn should_change_text(
+            &self,
+            _text_view: &UITextView,
+            range: NSRange,
+            replacement: &NSString,
+        ) -> bool {
+            self.propose_edit(range, replacement)
+        }
+
+        #[unsafe(method(textViewDidChange:))]
+        fn text_did_change(&self, _text_view: &UITextView) {
+            if self.shared().applying.get() {
+                return;
+            }
+            if self.markedTextRange().is_none() {
+                self.end_composition();
+            }
+            invalidate_layout(self);
+        }
+
+        #[unsafe(method(textViewDidChangeSelection:))]
+        fn did_change_selection(&self, _text_view: &UITextView) {
+            let shared = self.shared();
+            if shared.applying.get() {
+                return;
+            }
+            if self.sync() {
+                return;
+            }
+            let editor = &shared.editor;
+            #[allow(deprecated)] // `selectedRanges` needs iOS 26.
+            let shown = self.selectedRange();
+            let proposed = editor.with_state_untracked(|state| {
+                let range = byte_range(&state.text, shown);
+                Selection::new(range.start, range.end)
+            });
+            let decided = editor.propose_selection(proposed);
+            shared.synced.set(Some(editor.revision()));
+            let decided =
+                editor.with_state_untracked(|state| utf16_range(&state.text, decided.range()));
+            if decided != shown {
+                self.show_selection();
+            }
+        }
+    }
+);
+
+impl ReactiveTextView {
+    fn new(mtm: MainThreadMarker, editor: TextEditor) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(Ivars::default());
+        let this: Retained<Self> = unsafe { msg_send![super(this), init] };
+        let _ = this.ivars().shared.set(Shared {
+            editor,
+            synced: Cell::new(None),
+            applying: Cell::new(false),
+            marking: Cell::new(false),
+            proposed_while_marking: Cell::new(false),
+        });
+        unsafe { this.setDelegate(Some(ProtocolObject::from_ref(&*this))) };
+        this
+    }
+
+    fn propose_edit(&self, range: NSRange, replacement: &NSString) -> bool {
+        let shared = self.shared();
+        if shared.applying.get() {
+            return true;
+        }
+        // An app edit the effect has not shown yet: show it, and drop
+        // this edit, whose range refers to the old text.
+        if self.sync() {
+            return false;
+        }
+
+        let editor = &shared.editor;
+        let proposed = editor.with_state_untracked(|state| {
+            Edit::new(byte_range(&state.text, range), replacement.to_string())
+        });
+        let origin = if shared.marking.get() || self.markedTextRange().is_some() {
+            shared.proposed_while_marking.set(true);
+            EditOrigin::Composition
+        } else {
+            EditOrigin::User
+        };
+
+        // The text before the edit, in case we apply a different one.
+        let before = self.text().to_string();
+        let decided = editor.propose_edit(proposed.clone(), origin);
+        shared.synced.set(Some(editor.revision()));
+
+        match decided {
+            Some(edit) if edit == proposed => true,
+            None => false,
+            Some(edit) => {
+                self.apply_edits(before, [edit]);
+                self.show_selection();
+                invalidate_layout(self);
+                false
+            }
+        }
+    }
+
+    fn shared(&self) -> &Shared {
+        self.ivars().shared.get().expect("set in new")
+    }
+
+    fn input_delegate(&self) -> Option<Retained<ProtocolObject<dyn UITextInputDelegate>>> {
+        self.inputDelegate()
+    }
+
+    /// Show the editor's changes since the last sync. Returns whether there
+    /// were any.
+    fn sync(&self) -> bool {
+        let shared = self.shared();
+        let editor = &shared.editor;
+        let revision = editor.revision();
+        if shared.synced.get() == Some(revision) {
+            return false;
+        }
+
+        let applying = shared.applying.replace(true);
+        // Tell the input method the text is changing under it, so it drops
+        // its marked text and anything else that refers to the old text.
+        let delegate = self.input_delegate();
+        let view: &UITextView = self;
+        let this = ProtocolObject::<dyn UITextInput>::from_ref(view);
+        if let Some(delegate) = &delegate {
+            delegate.selectionWillChange(Some(this));
+            delegate.textWillChange(Some(this));
+        }
+        if self.markedTextRange().is_some() {
+            unsafe {
+                let _: () = msg_send![super(self), unmarkText];
+            }
+        }
+
+        match shared.synced.get().and_then(|s| editor.changes_since(s)) {
+            Some(edits) => self.apply_edits(self.text().to_string(), edits),
+            None => {
+                let text = editor.with_state_untracked(|state| state.text.clone());
+                self.setText(Some(&NSString::from_str(&text)));
+            }
+        }
+        shared.synced.set(Some(revision));
+        self.show_selection();
+        if let Some(delegate) = &delegate {
+            delegate.textDidChange(Some(this));
+            delegate.selectionDidChange(Some(this));
+        }
+        shared.applying.set(applying);
+        invalidate_layout(self);
+        true
+    }
+
+    /// Apply `edits`, whose ranges are byte offsets into `text` as each finds
+    /// it, to the native text, which currently reads `text`.
+    fn apply_edits(&self, mut text: String, edits: impl IntoIterator<Item = Edit>) {
+        let shared = self.shared();
+        let applying = shared.applying.replace(true);
+        for edit in edits {
+            let range = utf16_range(&text, edit.range.clone());
+            if let Some(range) = self.text_range(range) {
+                self.replaceRange_withText(&range, &NSString::from_str(&edit.text));
+            }
+            text.replace_range(edit.range, &edit.text);
+        }
+        shared.applying.set(applying);
+    }
+
+    fn text_range(&self, range: NSRange) -> Option<Retained<objc2_ui_kit::UITextRange>> {
+        let start = self.beginningOfDocument();
+        let from = self.positionFromPosition_offset(&start, range.location as isize)?;
+        let to = self.positionFromPosition_offset(&from, range.length as isize)?;
+        self.textRangeFromPosition_toPosition(&from, &to)
+    }
+
+    fn show_selection(&self) {
+        let shared = self.shared();
+        let range = shared
+            .editor
+            .with_state_untracked(|state| utf16_range(&state.text, state.selection.range()));
+        let applying = shared.applying.replace(true);
+        #[allow(deprecated)] // `selectedRanges` needs iOS 26.
+        self.setSelectedRange(range);
+        shared.applying.set(applying);
+    }
+
+    fn end_composition(&self) {
+        let shared = self.shared();
+        if shared.applying.get() {
+            return;
+        }
+        // Show any app edit the effect has not shown yet (it may have ended
+        // the composition itself), so `synced` below only covers changes the
+        // view has applied.
+        self.sync();
+        let editor = &shared.editor;
+        let before = self.text().to_string();
+        if let Some(correction) = editor.end_composition() {
+            self.apply_edits(before, [correction]);
+            self.show_selection();
+            invalidate_layout(self);
+        }
+        shared.synced.set(Some(editor.revision()));
+    }
+}
+
+fn byte_range(text: &str, range: NSRange) -> Range<usize> {
+    utf16_to_byte_offset(text, range.location)
+        ..utf16_to_byte_offset(text, range.location + range.length)
+}
+
+fn utf16_range(text: &str, range: Range<usize>) -> NSRange {
+    let start = byte_to_utf16_offset(text, range.start);
+    NSRange::new(start, byte_to_utf16_offset(text, range.end) - start)
+}
+
+impl Component for TextInput {
+    fn setup(self: Box<Self>, ctx: &mut SetupContext) {
+        let Self {
+            editor,
+            font_size,
+            modifier,
+        } = *self;
+
+        let text_view = NativeView::from_parts(
+            move |_| ReactiveTextView::new(MainThreadMarker::new().unwrap(), editor),
+            |v| v.into_super().into_super().into_super(),
+            |_, _| {},
+            modifier,
+            &super::VIEW_REGISTRY_KEY,
+        )
+        .setup_in_component(ctx);
+
+        if let Some(font_size) = font_size {
+            let text_view = text_view.clone();
+            ctx.create_effect(move |_, _| {
+                text_view.setFont(Some(&UIFont::systemFontOfSize(font_size.read())));
+                invalidate_layout(&text_view);
+            });
+        }
+
+        let view = text_view.clone();
+        ctx.create_effect(move |_, _| {
+            view.shared().editor.with_state(|_| ());
+            view.sync();
+        });
+
+        ctx.on_cleanup(move || unsafe { text_view.setDelegate(None) });
+    }
+}
+
+impl WithModifier for TextInput {
+    fn modifier(mut self, modifier: Modifier) -> Self {
+        self.modifier = modifier;
+        self
+    }
+}
+
+impl crate::widgets::TextInput for TextInput {
+    fn new(editor: TextEditor) -> Self {
+        Self {
+            editor,
+            font_size: None,
+            modifier: Modifier::default(),
+        }
+    }
+
+    fn font_size(mut self, size: impl Signal<Value = f64> + 'static) -> Self {
+        self.font_size.replace(Box::new(size));
+        self
+    }
+}

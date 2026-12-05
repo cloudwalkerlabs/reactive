@@ -12,6 +12,7 @@ pub mod list;
 pub mod platform;
 pub mod progress_indicator;
 pub mod slider;
+pub mod text_view;
 pub mod unsupported;
 pub mod window;
 

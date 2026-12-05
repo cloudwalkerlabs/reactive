@@ -18,13 +18,14 @@ _Last reviewed: 2026-12-05, after the TextInput editor contract (AppKit and GTK)
 |---|---|---|---|---|
 | Label, Button, Image, Flex, Window | ✅ | ✅ | ✅ | ✅ |
 | Slider, ProgressIndicator | ✅ | ✅ | ✅ | placeholder |
-| TextInput | ✅ | ✅ | placeholder | placeholder |
+| TextInput | ✅ | ✅ | ✅³ | placeholder |
 | Stack | placeholder¹ | ✅² | placeholder | placeholder |
 | List | ✅ | ✅ | ✅ | ✅ |
 | Back handler | n/a¹ | n/a | n/a | no-op |
 
 1. Before #6 these called `todo!()` and panicked.
 2. Ignores `alignment`. Removed children are never taken out of the `Overlay`.
+3. Type-checked only; not run on the simulator yet.
 
 ### How far each backend has been verified
 
@@ -65,7 +66,7 @@ The layout model is the heart of the framework, so it comes before widget breadt
 - [x] **Lists, part 5: `LazyList`.** Backends keep the data signal's value (`ListItems`) instead of copying it into a `Vec` on each change, and list data is meant to be cheap to clone (`Rc<[T]>`). On top of the `List` trait alone, `LazyList` declares a list section by section, as Compose's `LazyColumn` does: `item`, `item_when`, `items`, `items_keyed`, `items_with_comparator` and `items_count`, mixed freely. `list-demo` splits its tasks into "To do" and "Bumped" sections with headers and a footer; run on the iOS simulator, an Android emulator, AppKit and GTK. Not yet: recycle pools per section (a row reused for another section rebuilds its content), sticky headers, scroll state, and counted sections that don't need an entry per row.
 - [ ] **Lists, part 6: scroll state.** An app-owned `ListState` for `List` and `LazyList`: the first visible index, the offset within it, the visible range, scrolling and can-scroll flags as signals, and `scroll_to(index, align, animated)`; implemented on all four backends. The offset is written only once something reads it, until `core` can tell which signals have readers. Design and decisions: [list-scroll-state.md](./list-scroll-state.md).
 - [x] **TextInput, part 1: the editor contract, on AppKit and GTK.** Following [text-editing-research.md](./text-editing-research.md), `TextInput::new` takes a `TextEditor`, a Rust model that owns the text, the selection and the IME composition (UTF-8 byte offsets). Native edits are proposed to it synchronously, and its edit filter accepts, rejects or replaces each one; selection changes go through a selection filter. App changes reach the views as range edits replayed from a revision log, never as whole-string sets. Marked text is accepted while it is being composed, and the filter judges the composition's net edit when it is committed. Native undo is off. AppKit vetoes edits in `textView:shouldChangeTextInRange:replacementString:` and transforms selections before they apply; GTK handles `insert-text` / `delete-range` before their default handlers and corrects selections after `mark-set`. The new `text-demo` example (digits rejected, "Shout" upper-cases) runs on macOS with AppKit and with GTK, driven in-process: typing, rejection, replacement, composition (accepted, rejected on commit, cancelled), app edits at the caret, typing over a selection, select all and clear all keep the view and the model equal. On GTK, typing over a selection reaches the editor as a deletion and then an insertion, so the filter can reject the insertion alone.
-- [ ] **TextInput, part 2: UIKit.** `UITextView` with the same contract: `textView:shouldChangeTextInRange:replacementText:` for edits, `textViewDidChangeSelection:` corrected straight after, `inputDelegate` told about app edits during a composition.
+- [x] **TextInput, part 2: UIKit.** A `ReactiveTextView` (`UITextView` subclass, its own delegate) with the part 1 contract. Edits are proposed in `textView:shouldChangeTextInRange:replacementText:`. UIKit has no hook before a selection change, so `textViewDidChangeSelection:` proposes the new selection and puts back the editor's choice at once. Marked text is a composition. Some input methods set it without asking the delegate, so the `setMarkedText:selectedRange:` override proposes any change the delegate didn't see, found with the new `Edit::between`. App edits are replayed through `replaceRange:withText:`, inside `textWillChange:` / `textDidChange:` (and the selection pair) to the `inputDelegate`, after unmarking any marked text. The view has no undo manager. Type-checked for iOS only: no Mac was available to run `text-demo` on the simulator.
 - [ ] **TextInput, part 3: Android.** `EditText` with an `Editable` from `setEditableFactory` that forwards each `replace()` to Rust synchronously (a Java-side copy of the text, so the text system doesn't call into Rust per character).
 - [ ] **Android:** Slider (`SeekBar`), ProgressIndicator (`ProgressBar`), Stack (`FrameLayout` with gravity).
 - [ ] **Stack:**

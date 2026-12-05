@@ -94,6 +94,14 @@ impl Edit {
         Self::new(range, "")
     }
 
+    /// The single edit that turns `before` into `after`: what differs
+    /// between their common prefix and common suffix. `None` if they are
+    /// equal. For backends that learn of a change only from the text it
+    /// left behind.
+    pub fn between(before: &str, after: &str) -> Option<Self> {
+        (before != after).then(|| diff(before, after))
+    }
+
     /// The edit with its range moved onto character boundaries of `text` and
     /// clamped to its length.
     fn clamped_to(mut self, text: &str) -> Self {
@@ -546,6 +554,17 @@ fn diff(from: &str, to: &str) -> Edit {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn edit_between_finds_the_changed_middle() {
+        use super::Edit;
+        assert_eq!(Edit::between("abc", "abc"), None);
+        assert_eq!(Edit::between("abc", "abXc"), Some(Edit::new(2..2, "X")));
+        assert_eq!(Edit::between("aaa", "aaaa"), Some(Edit::new(3..3, "a")));
+        assert_eq!(Edit::between("abc", ""), Some(Edit::new(0..3, "")));
+        assert_eq!(Edit::between("héllo", "hëllo"), Some(Edit::new(1..3, "ë")));
+        assert_eq!(Edit::between("ni", "你"), Some(Edit::new(0..2, "你")));
+    }
+
     use super::*;
 
     fn editor(text: &str) -> (ReactiveScope, TextEditor) {
