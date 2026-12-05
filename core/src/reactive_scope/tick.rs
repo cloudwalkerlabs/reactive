@@ -1,7 +1,8 @@
-use crate::component_scope::{ComponentId, Effect};
+use crate::component_scope::{ComponentId, Effect, FnTracking};
 use crate::reactive_scope::ReactiveScopeData;
 use crate::signal::stored::SignalId;
 use crate::sorted_vec::SortedVec;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 use std::task::{Context, Poll, Wake, Waker};
@@ -51,10 +52,19 @@ fn traverse_collect(
     start: ComponentId,
     dirty: &SortedVec<SignalId>,
     updates: &mut Vec<EffectUpdate>,
+    fn_trackings: &mut Vec<(ComponentId, Rc<FnTracking>)>,
 ) {
     let Some(scope) = data.components.get_mut(start) else {
         return;
     };
+
+    fn_trackings.extend(
+        scope
+            .fn_trackings
+            .iter()
+            .filter(|t| t.signals.borrow().intersects(dirty))
+            .map(|t| (start, Rc::clone(t))),
+    );
 
     let effects = std::mem::take(&mut scope.active_effects);
     let children = std::mem::take(&mut scope.children);
@@ -83,7 +93,7 @@ fn traverse_collect(
     }
 
     for child in &children {
-        traverse_collect(data, *child, dirty, updates);
+        traverse_collect(data, *child, dirty, updates, fn_trackings);
     }
 
     if let Some(scope) = data.components.get_mut(start) {
@@ -102,6 +112,7 @@ impl ReactiveScope {
         // Phase 1: collect dirty effects while holding the borrow.
         // No user closures are called here, so it is safe to hold borrow_mut.
         let mut updates: Vec<EffectUpdate> = Vec::new();
+        let mut fn_trackings: Vec<(ComponentId, Rc<FnTracking>)> = Vec::new();
         {
             let mut data = self.0.borrow_mut();
             data.dirty_signals.set_waker(future_ctx.waker().clone());
@@ -109,7 +120,13 @@ impl ReactiveScope {
             let root = std::mem::take(&mut data.root);
 
             for &component in &root {
-                traverse_collect(&mut data, component, &dirty_signal_set, &mut updates);
+                traverse_collect(
+                    &mut data,
+                    component,
+                    &dirty_signal_set,
+                    &mut updates,
+                    &mut fn_trackings,
+                );
             }
 
             data.root = root;
@@ -141,6 +158,18 @@ impl ReactiveScope {
             if let Some(c) = self.0.borrow_mut().components.get_mut(update.component_id) {
                 c.push_effect(update.effect);
             }
+        }
+
+        // Clear before calling back, so a pass the callback runs straight away
+        // starts a fresh set. An effect above, or an earlier callback, may have
+        // disposed the owner since collection: skip its tracker then, as the
+        // queued `Rc` would otherwise keep it alive just long enough to fire.
+        for (owner, tracking) in fn_trackings {
+            if !self.0.borrow().components.contains_key(owner) {
+                continue;
+            }
+            tracking.signals.take();
+            (tracking.on_signal_changed.borrow_mut())();
         }
     }
 }

@@ -33,6 +33,20 @@ impl<T: Ord> SortedVec<T> {
         }
     }
 
+    /// Adds every item of `other`, keeping the existing copy of duplicates.
+    pub fn extend(&mut self, other: Self) {
+        if self.0.is_empty() {
+            *self = other;
+            return;
+        }
+
+        for item in other.0 {
+            if let Err(index) = self.0.binary_search(&item) {
+                self.0.insert(index, item);
+            }
+        }
+    }
+
     pub fn intersects(&self, other: &Self) -> bool {
         if self.0.is_empty() || other.0.is_empty() {
             return false;
@@ -60,5 +74,21 @@ impl<T: Ord> SortedVec<T> {
             }
             false
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SortedVec;
+
+    #[test]
+    fn extend_merges_and_dedups() {
+        let mut set = SortedVec::from(vec![1, 4, 9]);
+        set.extend(SortedVec::from(vec![9, 2, 4, 10]));
+        assert_eq!(*set, vec![1, 2, 4, 9, 10]);
+
+        let mut empty = SortedVec::default();
+        empty.extend(SortedVec::from(vec![3, 1]));
+        assert_eq!(*empty, vec![1, 3]);
     }
 }

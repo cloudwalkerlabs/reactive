@@ -112,6 +112,13 @@ impl ReactiveFlexView {
         self.ivars().tracker.borrow_mut().replace(tracker);
     }
 
+    fn run_tracking<T>(&self, f: impl FnOnce() -> T) -> T {
+        match self.ivars().tracker.borrow().as_ref() {
+            Some(tracker) => tracker.run_tracking(f),
+            None => f(),
+        }
+    }
+
     fn get_known_dimensions(modifier: &Modifier) -> Size<Option<f32>> {
         let size_spec_fixed = |spec: SizeSpec| match spec {
             SizeSpec::Fixed(s) => Some(s as f32),
@@ -129,16 +136,18 @@ impl ReactiveFlexView {
     #[instrument(skip(self), ret, level = "debug")]
     fn measure_intrinsic_size(&self) -> NSSize {
         let mut tree = self.ivars().tree.borrow_mut();
-        let known_dimensions = Self::get_known_dimensions(tree.root_modifier().unwrap());
-        let output = tree.compute_layout(
-            RunMode::ComputeSize,
-            known_dimensions,
-            Size {
-                width: AvailableSpace::MaxContent,
-                height: AvailableSpace::MaxContent,
-            },
-            RequestedAxis::Both,
-        );
+        let output = self.run_tracking(|| {
+            let known_dimensions = Self::get_known_dimensions(tree.root_modifier().unwrap());
+            tree.compute_layout(
+                RunMode::ComputeSize,
+                known_dimensions,
+                Size {
+                    width: AvailableSpace::MaxContent,
+                    height: AvailableSpace::MaxContent,
+                },
+                RequestedAxis::Both,
+            )
+        });
 
         NSSize {
             width: CGFloat::from(output.size.width),
@@ -149,24 +158,18 @@ impl ReactiveFlexView {
     #[instrument(skip(self), ret, level = "debug")]
     fn measure_size_that_fits(&self, proposed_size: NSSize) -> NSSize {
         let mut tree = self.ivars().tree.borrow_mut();
-        let known_dimensions = Self::get_known_dimensions(tree.root_modifier().unwrap());
-        let output = self
-            .ivars()
-            .tracker
-            .borrow()
-            .as_ref()
-            .unwrap()
-            .run_tracking(|| {
-                tree.compute_layout(
-                    RunMode::ComputeSize,
-                    known_dimensions,
-                    Size {
-                        width: AvailableSpace::Definite(proposed_size.width as f32),
-                        height: AvailableSpace::Definite(proposed_size.height as f32),
-                    },
-                    RequestedAxis::Both,
-                )
-            });
+        let output = self.run_tracking(|| {
+            let known_dimensions = Self::get_known_dimensions(tree.root_modifier().unwrap());
+            tree.compute_layout(
+                RunMode::ComputeSize,
+                known_dimensions,
+                Size {
+                    width: AvailableSpace::Definite(proposed_size.width as f32),
+                    height: AvailableSpace::Definite(proposed_size.height as f32),
+                },
+                RequestedAxis::Both,
+            )
+        });
 
         NSSize {
             width: CGFloat::from(output.size.width),
@@ -177,25 +180,20 @@ impl ReactiveFlexView {
     #[instrument(skip(self), level = "debug")]
     fn layout_flex_subviews(&self, my_size: CGSize) {
         let mut tree = self.ivars().tree.borrow_mut();
-        self.ivars()
-            .tracker
-            .borrow()
-            .as_ref()
-            .unwrap()
-            .run_tracking(|| {
-                tree.compute_layout(
-                    RunMode::PerformLayout,
-                    Size {
-                        width: Some(my_size.width as f32),
-                        height: Some(my_size.height as f32),
-                    },
-                    Size {
-                        width: AvailableSpace::Definite(my_size.width as f32),
-                        height: AvailableSpace::Definite(my_size.height as f32),
-                    },
-                    RequestedAxis::Both,
-                );
-            });
+        self.run_tracking(|| {
+            tree.compute_layout(
+                RunMode::PerformLayout,
+                Size {
+                    width: Some(my_size.width as f32),
+                    height: Some(my_size.height as f32),
+                },
+                Size {
+                    width: AvailableSpace::Definite(my_size.width as f32),
+                    height: AvailableSpace::Definite(my_size.height as f32),
+                },
+                RequestedAxis::Both,
+            );
+        });
 
         for (n, output) in tree.iter() {
             let rect = output
@@ -218,16 +216,33 @@ impl ReactiveFlexView {
         available_space: Size<AvailableSpace>,
     ) -> LayoutOutput {
         let mut tree = self.ivars().tree.borrow_mut();
-        tree.compute_layout(
-            RunMode::ComputeSize,
-            known_dimensions,
-            available_space,
-            RequestedAxis::Both,
-        )
+        self.run_tracking(|| {
+            tree.compute_layout(
+                RunMode::ComputeSize,
+                known_dimensions,
+                available_space,
+                RequestedAxis::Both,
+            )
+        })
     }
 }
 
 pub type Flex = CommonFlex<Retained<NSView>>;
+
+/// A nested flex's size feeds its parent flex's layout, which AppKit doesn't
+/// redo by itself: dirty every enclosing flex view as well.
+fn invalidate_ancestors(view: &NSView) {
+    // SAFETY: called on the main thread; `superview` returns a retained
+    // reference, so it stays valid while we walk up.
+    let mut current = unsafe { view.superview() };
+    while let Some(parent) = current {
+        let Some(flex) = parent.downcast_ref::<ReactiveFlexView>() else {
+            break;
+        };
+        flex.mark_layout_dirty();
+        current = unsafe { parent.superview() };
+    }
+}
 
 fn propose_size(v: AvailableSpace) -> CGFloat {
     match v {
@@ -339,10 +354,11 @@ impl Component for Flex {
         };
 
         let my_view_weak = Weak::from_retained(&my_view);
+        // Re-layout when a signal read during layout (e.g. a modifier) changes.
         let tracker = ctx.create_fn_tracking(move || {
             if let Some(my_view) = my_view_weak.load() {
-                my_view.setNeedsLayout(true);
-                my_view.invalidateIntrinsicContentSize();
+                my_view.mark_layout_dirty();
+                invalidate_ancestors(&my_view);
             }
         });
         my_view.set_layout_tracker(tracker);

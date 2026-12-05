@@ -304,3 +304,75 @@ impl<N: 'static> LayoutFlexboxContainer for FlexTaffyContainer<N> {
             .modifier
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::widgets::CommonModifiers;
+    use futures::task::noop_waker_ref;
+    use reactive_core::{SetupContext, Signal};
+    use std::cell::Cell;
+    use std::rc::Rc;
+    use std::task::Context;
+
+    /// A layout pass run under a `FunctionTracker`, as the platform Flex views
+    /// do, is invalidated when a child's modifier signal changes.
+    #[test]
+    fn child_modifier_change_invalidates_tracked_layout() {
+        let scope = ReactiveScope::new();
+        let root = SetupContext::new_root(&scope);
+        let child = root.new_child();
+
+        let width = scope.create_signal(40usize);
+        let invalidated = Rc::new(Cell::new(0));
+        let tracker = root.create_fn_tracking({
+            let invalidated = Rc::clone(&invalidated);
+            move || invalidated.set(invalidated.get() + 1)
+        });
+
+        let mut tree =
+            FlexTaffyContainer::new(scope.clone(), FlexProps::default(), |_: &u32, _, _| {
+                Size::ZERO
+            });
+        tree.set_root(0, Modifier::new(), root.component_id());
+        tree.insert_child(
+            1,
+            Modifier::new().sized(
+                {
+                    let width = width.clone();
+                    move || width.read()
+                },
+                10usize,
+            ),
+            child.component_id(),
+        );
+
+        let layout = |tree: &mut FlexTaffyContainer<u32>| {
+            tracker.run_tracking(|| {
+                tree.compute_layout(
+                    RunMode::PerformLayout,
+                    Size {
+                        width: Some(200.0),
+                        height: Some(100.0),
+                    },
+                    Size {
+                        width: AvailableSpace::Definite(200.0),
+                        height: AvailableSpace::Definite(100.0),
+                    },
+                    RequestedAxis::Both,
+                );
+            });
+            tree.iter().next().unwrap().1.unwrap().size.width
+        };
+        let tick = || scope.tick(&mut Context::from_waker(noop_waker_ref()));
+
+        assert_eq!(layout(&mut tree), 40.0);
+        tick();
+        assert_eq!(invalidated.get(), 0);
+
+        width.update(60usize);
+        tick();
+        assert_eq!(invalidated.get(), 1);
+        assert_eq!(layout(&mut tree), 60.0);
+    }
+}

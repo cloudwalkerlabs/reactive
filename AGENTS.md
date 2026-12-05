@@ -124,6 +124,8 @@ Effects are physically moved out of `ComponentScope.active_effects` via `extract
 
 ### Dependency Tracking (`reactive_scope/trackers.rs`)
 
+**`FunctionTracker`** (`reactive_scope/effects.rs`, from `SetupContext::create_fn_tracking`) — tracks signals read by code outside any effect (platform layout passes) via `run_tracking(f)`. Reads accumulate across runs; when one changes, the tick clears the set and calls the callback once. State lives in `ComponentScope.fn_trackings` and dies with the component.
+
 **`DirtySignalSet`**: `Rc<RefCell<SortedVec<SignalId>>>` + waker. `mark_dirty(id)` adds ID and wakes scheduler.
 
 **`ActiveSignalTracker`**: Stack of `SortedVec<SignalId>` tracking contexts. `on_accessed(id)` records accesses. `run_tracking(f)` push/run/pop, returns accessed signals.
@@ -163,6 +165,7 @@ Effects are physically moved out of `ComponentScope.active_effects` via `extract
 - Maintains child order by comparing component positions in `ReactiveScope`
 - Uses `compute_flexbox_layout` for the root and `compute_leaf_layout` for native leaves
 - Delegates leaf measurement to the platform backend via `child_measurer`
+- Modifiers are read during layout, not bound to effects: each backend's Flex wraps measure/layout in a `FunctionTracker` and invalidates its native layout when a read signal changes
 
 ### Apple Helpers (`ui-core/src/apple/`)
 
