@@ -52,7 +52,7 @@ fn traverse_collect(
     start: ComponentId,
     dirty: &SortedVec<SignalId>,
     updates: &mut Vec<EffectUpdate>,
-    fn_trackings: &mut Vec<Rc<FnTracking>>,
+    fn_trackings: &mut Vec<(ComponentId, Rc<FnTracking>)>,
 ) {
     let Some(scope) = data.components.get_mut(start) else {
         return;
@@ -63,7 +63,7 @@ fn traverse_collect(
             .fn_trackings
             .iter()
             .filter(|t| t.signals.borrow().intersects(dirty))
-            .cloned(),
+            .map(|t| (start, Rc::clone(t))),
     );
 
     let effects = std::mem::take(&mut scope.active_effects);
@@ -112,7 +112,7 @@ impl ReactiveScope {
         // Phase 1: collect dirty effects while holding the borrow.
         // No user closures are called here, so it is safe to hold borrow_mut.
         let mut updates: Vec<EffectUpdate> = Vec::new();
-        let mut fn_trackings: Vec<Rc<FnTracking>> = Vec::new();
+        let mut fn_trackings: Vec<(ComponentId, Rc<FnTracking>)> = Vec::new();
         {
             let mut data = self.0.borrow_mut();
             data.dirty_signals.set_waker(future_ctx.waker().clone());
@@ -161,8 +161,13 @@ impl ReactiveScope {
         }
 
         // Clear before calling back, so a pass the callback runs straight away
-        // starts a fresh set.
-        for tracking in fn_trackings {
+        // starts a fresh set. An effect above, or an earlier callback, may have
+        // disposed the owner since collection: skip its tracker then, as the
+        // queued `Rc` would otherwise keep it alive just long enough to fire.
+        for (owner, tracking) in fn_trackings {
+            if !self.0.borrow().components.contains_key(owner) {
+                continue;
+            }
             tracking.signals.take();
             (tracking.on_signal_changed.borrow_mut())();
         }

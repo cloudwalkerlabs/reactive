@@ -251,6 +251,37 @@ mod tests {
     }
 
     #[test]
+    fn fn_tracking_skips_a_component_disposed_in_the_same_tick() {
+        let scope = ReactiveScope::default();
+        let root = scope.create_child_component(None);
+        let child = scope.create_child_component(Some(root));
+
+        // One signal both dirties the tracker and, through an effect that
+        // runs first, disposes the tracker's component (like a `Show` hiding
+        // a Flex).
+        let toggle = scope.create_signal(false);
+        let fired = Rc::new(Cell::new(0));
+        let tracker = scope.create_fn_tracking(child, {
+            let fired = Rc::clone(&fired);
+            move || fired.set(fired.get() + 1)
+        });
+        tracker.run_tracking(|| toggle.read());
+
+        scope.create_effect(root, {
+            let toggle = toggle.clone();
+            move |scope, _| {
+                if toggle.read() {
+                    scope.dispose_component(child);
+                }
+            }
+        });
+
+        toggle.update(true);
+        tick(&scope);
+        assert_eq!(fired.get(), 0);
+    }
+
+    #[test]
     fn fn_tracking_does_not_leak_into_an_enclosing_effect() {
         let scope = ReactiveScope::default();
         let root = scope.create_child_component(None);
