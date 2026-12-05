@@ -5,8 +5,8 @@
 use super::VIEW_REGISTRY_KEY;
 use super::flex::Flex;
 use crate::widgets::{
-    self, ListComparator, ListData, ListOrientation, ListRow, Modifier, NativeView, RowFactory,
-    WithModifier, diff, row_content, row_factory, snapshot_items,
+    self, ListComparator, ListData, ListItems, ListOrientation, ListRow, Modifier, NativeView,
+    RowFactory, WithModifier, diff, row_content, row_factory,
 };
 use glib::object::Cast;
 use gtk4::prelude::*;
@@ -138,7 +138,7 @@ fn setup_list<I, L, Comp>(
     ctx.create_effect({
         let store = store.clone();
         move |_, previous: Option<Entries<I>>| {
-            let next = snapshot_items(&list_data.read());
+            let next = ListItems::new(list_data.read());
             sync_store(
                 &store,
                 previous.unwrap_or_default(),
@@ -209,14 +209,14 @@ fn item_object(list_item: &gtk4::ListItem) -> glib::BoxedAnyObject {
 /// object while it stays in the list, moved or not: GTK keeps the row of an
 /// object it sees again, so rows survive moves and content changes.
 struct Entries<I> {
-    items: Vec<I>,
+    items: ListItems<I>,
     objects: Vec<glib::BoxedAnyObject>,
 }
 
-impl<I> Default for Entries<I> {
+impl<I: 'static> Default for Entries<I> {
     fn default() -> Self {
         Self {
-            items: Vec::new(),
+            items: ListItems::default(),
             objects: Vec::new(),
         }
     }
@@ -227,14 +227,14 @@ impl<I> Default for Entries<I> {
 fn sync_store<I, Comp>(
     store: &gio::ListStore,
     previous: Entries<I>,
-    next: Vec<I>,
+    next: ListItems<I>,
     comparator: &Comp,
 ) -> Entries<I>
 where
     I: Clone + 'static,
     Comp: ListComparator<I>,
 {
-    let sources = diff(&previous.items.as_slice(), &next.as_slice(), comparator)
+    let sources = diff(&previous.items, &next, comparator)
         .old_index_for_new(previous.items.len(), next.len());
     let objects: Vec<_> = next
         .iter()

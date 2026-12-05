@@ -3,6 +3,7 @@
 //! (insert, remove, move, content change) can be seen on screen.
 
 use reactive::prelude::*;
+use std::rc::Rc;
 
 reactive::app!(app);
 
@@ -51,7 +52,9 @@ fn app(ctx: &mut SetupContext) {
 }
 
 fn list_demo(ctx: &mut SetupContext) {
-    let tasks = ctx.create_signal((1..=12).map(task).collect::<Vec<_>>());
+    // `Rc<[Task]>` makes reading the list cheap: the List reads it on every
+    // change and keeps the value to diff the next one against.
+    let tasks = ctx.create_signal((1..=12).map(task).collect::<Rc<[Task]>>());
     let next_id = ctx.create_signal(13u32);
 
     let column = FlexProps {
@@ -67,10 +70,10 @@ fn list_demo(ctx: &mut SetupContext) {
         ..Default::default()
     };
 
-    let edit = move |tasks: &StoredSignal<Vec<Task>>, f: &dyn Fn(&mut Vec<Task>)| {
-        let mut list = tasks.read();
+    let edit = move |tasks: &StoredSignal<Rc<[Task]>>, f: &dyn Fn(&mut Vec<Task>)| {
+        let mut list = tasks.read().to_vec();
         f(&mut list);
-        tasks.update(list);
+        tasks.update(Rc::<[Task]>::from(list));
     };
 
     ctx.child(

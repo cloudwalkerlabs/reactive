@@ -17,8 +17,8 @@ use crate::android::JavaObject;
 use crate::android::app::{register, tick_now};
 use crate::android::java::{check, env};
 use crate::widgets::{
-    self, ListComparator, ListData, ListOrientation, ListRow, ListUpdate, Modifier, NativeView,
-    RowFactory, WithModifier, diff, row_content, row_factory, sequential_updates, snapshot_items,
+    self, ListComparator, ListData, ListItems, ListOrientation, ListRow, ListUpdate, Modifier,
+    NativeView, RowFactory, WithModifier, diff, row_content, row_factory, sequential_updates,
 };
 use jni::JNIEnv;
 use jni::objects::{JClass, JObject, JValue};
@@ -110,7 +110,7 @@ struct Adapter<I: 'static, Comp> {
     comparator: Comp,
     /// The items the adapter shows, written by the list's effect and read by
     /// binds, which the RecyclerView makes outside of any effect.
-    items: RefCell<Vec<I>>,
+    items: RefCell<ListItems<I>>,
     rows: RefCell<HashMap<jlong, ListRow<JavaObject, I>>>,
     next_row: Cell<jlong>,
 }
@@ -163,7 +163,7 @@ impl<I: Clone + 'static, Comp: ListComparator<I>> Adapter<I, Comp> {
     /// Returns `false`, changing nothing, while the RecyclerView computes a
     /// layout: it rejects adapter changes then, and a bind ticks the scope
     /// in the middle of one.
-    fn update(&self, next: Vec<I>) -> bool {
+    fn update(&self, next: ListItems<I>) -> bool {
         if self
             .recycler
             .call("isComputingLayout", "()Z", &[])
@@ -176,7 +176,7 @@ impl<I: Clone + 'static, Comp: ListComparator<I>> Adapter<I, Comp> {
         let updates = {
             let mut items = self.items.borrow_mut();
             let previous = std::mem::replace(&mut *items, next);
-            let sources = diff(&previous.as_slice(), &items.as_slice(), &self.comparator)
+            let sources = diff(&previous, &*items, &self.comparator)
                 .old_index_for_new(previous.len(), items.len());
             sequential_updates(&sources, previous.len(), |old, new| {
                 !self
@@ -251,7 +251,7 @@ fn setup_list<I, L, Comp>(
         waker,
         factory,
         comparator,
-        items: RefCell::new(Vec::new()),
+        items: RefCell::default(),
         rows: RefCell::new(HashMap::new()),
         next_row: Cell::new(1),
     });
@@ -273,7 +273,7 @@ fn setup_list<I, L, Comp>(
     let retry = ctx.create_signal(());
     ctx.create_effect(move |_, _: Option<()>| {
         retry.read();
-        if !host.update(snapshot_items(&list_data.read())) {
+        if !host.update(ListItems::new(list_data.read())) {
             retry.update(());
         }
     });

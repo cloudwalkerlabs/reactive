@@ -22,8 +22,8 @@ use super::VIEW_REGISTRY_KEY;
 use super::flex::{Flex, measure_view};
 use crate::apple::app_loop::{TICK_WAKER, tick_now};
 use crate::widgets::{
-    self, DiffOp, ListComparator, ListData, ListOrientation, ListRow, Modifier, NativeView,
-    RowFactory, WithModifier, diff, row_content, row_factory, snapshot_items,
+    self, DiffOp, ListComparator, ListData, ListItems, ListOrientation, ListRow, Modifier,
+    NativeView, RowFactory, WithModifier, diff, row_content, row_factory,
 };
 use block2::RcBlock;
 use objc2::rc::{Allocated, Retained};
@@ -383,7 +383,7 @@ fn setup_list<I, L, Comp>(
 
     // The items the collection view shows: written by the effect below and
     // read by the data source, which UIKit calls outside of any effect.
-    let items: Rc<RefCell<Vec<I>>> = Default::default();
+    let items: Rc<RefCell<ListItems<I>>> = Default::default();
     let binder = Rc::new(CellBinder {
         scope: ctx.scope().downgrade(),
         list_id: ctx.component_id(),
@@ -435,7 +435,7 @@ fn setup_list<I, L, Comp>(
             update(
                 &collection_view,
                 &items,
-                snapshot_items(&data),
+                ListItems::new(data),
                 comparator.as_ref(),
             );
         }
@@ -466,8 +466,8 @@ fn setup_list<I, L, Comp>(
 /// content changed take it through their signals.
 fn update<I: Clone + 'static, Comp: ListComparator<I>>(
     collection_view: &UICollectionView,
-    items: &RefCell<Vec<I>>,
-    next: Vec<I>,
+    items: &RefCell<ListItems<I>>,
+    next: ListItems<I>,
     comparator: &Comp,
 ) {
     if collection_view.window().is_none() {
@@ -476,7 +476,7 @@ fn update<I: Clone + 'static, Comp: ListComparator<I>>(
         return;
     }
 
-    let ops = diff(&items.borrow().as_slice(), &next.as_slice(), comparator).ops;
+    let ops = diff(&*items.borrow(), &next, comparator).ops;
     let next = RefCell::new(Some(next));
     let batch = RcBlock::new(|| {
         // UIKit asks for the new count when the batch ends: swap the items in
@@ -530,7 +530,7 @@ struct CellBinder<I, Comp> {
     list_id: ComponentId,
     waker: Waker,
     horizontal: bool,
-    items: Rc<RefCell<Vec<I>>>,
+    items: Rc<RefCell<ListItems<I>>>,
     factory: RowFactory<I>,
     comparator: Rc<Comp>,
     /// Set while a callback ticks, so the list's update waits.

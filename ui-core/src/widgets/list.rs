@@ -53,6 +53,10 @@ impl<T: PartialEq> ListComparator<T> for EqualComparator {
 /// A scrolling list that builds a component per item. Only the rows a
 /// platform shows (plus whatever it keeps for reuse) are set up; a recycled
 /// row keeps its component and receives the new item through its signal.
+///
+/// The list reads its data signal on every change and keeps the value it
+/// gets, to diff the next one against, so list data should be cheap to
+/// clone: `Rc<[T]>` rather than `Vec<T>`.
 pub trait List: Component + WithModifier + Sized + 'static {
     fn new<L, I, C>(
         list_data: impl Signal<Value = L> + 'static,
@@ -212,12 +216,59 @@ pub fn row_content<F: Flex>(content: BoxedComponent) -> BoxedComponent {
     )
 }
 
-/// Reads every item out of `data` into a snapshot a platform data source can
-/// index into outside of an effect.
-pub fn snapshot_items<I: Clone, L: ListData<I>>(data: &L) -> Vec<I> {
-    (0..data.count())
-        .filter_map(|index| data.get_item(index).cloned())
-        .collect()
+/// The items a platform list shows: the value its data signal last gave, kept
+/// as is rather than copied out item by item. Backends diff the next value
+/// against it and read items from it when the native list asks for one,
+/// outside of any effect.
+///
+/// Reading the data signal clones its value, so lists should hold data that
+/// is cheap to clone, such as `Rc<[T]>`.
+pub struct ListItems<I>(Box<dyn ListData<I>>);
+
+impl<I: 'static> ListItems<I> {
+    pub fn new(data: impl ListData<I> + 'static) -> Self {
+        Self(Box::new(data))
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.count()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub fn get(&self, index: usize) -> Option<&I> {
+        self.0.get_item(index)
+    }
+
+    pub fn iter(&self) -> impl DoubleEndedIterator<Item = &I> + '_ {
+        (0..self.len()).filter_map(|index| self.get(index))
+    }
+}
+
+impl<I: 'static> Default for ListItems<I> {
+    fn default() -> Self {
+        Self::new([] as [I; 0])
+    }
+}
+
+impl<I: 'static> std::ops::Index<usize> for ListItems<I> {
+    type Output = I;
+
+    fn index(&self, index: usize) -> &I {
+        self.get(index).expect("list index in bounds")
+    }
+}
+
+impl<I: 'static> ListData<I> for ListItems<I> {
+    fn count(&self) -> usize {
+        self.len()
+    }
+
+    fn get_item(&self, index: usize) -> Option<&I> {
+        self.get(index)
+    }
 }
 
 #[cfg(test)]
@@ -351,5 +402,18 @@ mod tests {
         row.set_item(&entry(2), &ByLabel);
         tick(&scope);
         assert_eq!(*seen_id.borrow(), 2);
+    }
+
+    #[test]
+    fn list_items_hold_the_data_without_copying_it() {
+        let data: Rc<[String]> = ["a", "b", "c"].map(String::from).into();
+        let items = ListItems::new(data.clone());
+
+        assert_eq!(Rc::strong_count(&data), 2);
+        assert_eq!(items.len(), 3);
+        assert_eq!(items[1], "b");
+        assert_eq!(items.get(3), None);
+        assert_eq!(items.iter().rev().collect::<Vec<_>>(), ["c", "b", "a"]);
+        assert!(ListItems::<String>::default().is_empty());
     }
 }
