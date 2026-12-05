@@ -11,7 +11,12 @@
 //!
 //! List changes go through the shared diff into `performBatchUpdates:`, so the
 //! collection view animates inserts, removes and moves and keeps the cells of
-//! items that stay. Content changes reach visible rows through their signals.
+//! items that stay. Content changes reach visible rows through their signals;
+//! a cell UIKit prepared offscreen takes its item again in `willDisplayCell:`.
+//!
+//! The data source and delegate tick synchronously, which may run the list's
+//! own update. UIKit must not be asked to change the collection view from
+//! inside one of its callbacks, so the update waits for the next tick then.
 
 use super::VIEW_REGISTRY_KEY;
 use super::flex::{Flex, measure_child};
@@ -31,10 +36,12 @@ use objc2_ui_kit::{
     NSCollectionLayoutSection, NSCollectionLayoutSize, NSIndexPathUIKitAdditions, UICollectionView,
     UICollectionViewCell, UICollectionViewCompositionalLayout,
     UICollectionViewCompositionalLayoutConfiguration, UICollectionViewDataSource,
-    UICollectionViewLayoutAttributes, UICollectionViewScrollDirection, UIColor, UIView,
+    UICollectionViewDelegate, UICollectionViewLayoutAttributes, UICollectionViewScrollDirection,
+    UIColor, UIScrollViewDelegate, UIView,
 };
 use reactive_core::{
-    Component, ComponentId, ReadStoredSignal, SetupContext, Signal, WeakReactiveScope,
+    Component, ComponentId, ReactiveScope, ReadStoredSignal, SetupContext, Signal,
+    WeakReactiveScope,
 };
 use std::any::Any;
 use std::cell::{Cell, RefCell};
@@ -166,12 +173,13 @@ impl ReactiveListCell {
 }
 
 // ---------------------------------------------------------------------------
-// ReactiveListDataSource
+// ReactiveListDataSource: data source and delegate
 // ---------------------------------------------------------------------------
 
 struct DataSourceIvars {
     item_count: Box<dyn Fn() -> usize>,
     cell_for_item: Box<dyn Fn(&ReactiveListCell, usize)>,
+    will_display: Box<dyn Fn(&ReactiveListCell, usize)>,
 }
 
 define_class!(
@@ -203,6 +211,22 @@ define_class!(
                 (self.ivars().cell_for_item)(list_cell, index_path.item() as usize);
             }
             cell
+        }
+    }
+
+    unsafe impl UIScrollViewDelegate for ReactiveListDataSource {}
+
+    unsafe impl UICollectionViewDelegate for ReactiveListDataSource {
+        #[unsafe(method(collectionView:willDisplayCell:forItemAtIndexPath:))]
+        fn will_display_cell(
+            &self,
+            _view: &UICollectionView,
+            cell: &UICollectionViewCell,
+            index_path: &NSIndexPath,
+        ) {
+            if let Some(list_cell) = cell.downcast_ref::<ReactiveListCell>() {
+                (self.ivars().will_display)(list_cell, index_path.item() as usize);
+            }
         }
     }
 );
@@ -360,6 +384,16 @@ fn setup_list<I, L, Comp>(
     // The items the collection view shows: written by the effect below and
     // read by the data source, which UIKit calls outside of any effect.
     let items: Rc<RefCell<Vec<I>>> = Default::default();
+    let binder = Rc::new(CellBinder {
+        scope: ctx.scope().downgrade(),
+        list_id: ctx.component_id(),
+        waker,
+        horizontal,
+        items: items.clone(),
+        factory,
+        comparator: comparator.clone(),
+        in_callback: Cell::new(false),
+    });
 
     let data_source = ReactiveListDataSource::new(
         mtm,
@@ -368,28 +402,40 @@ fn setup_list<I, L, Comp>(
                 let items = items.clone();
                 Box::new(move || items.borrow().len())
             },
-            cell_for_item: Box::new(cell_for_item(
-                ctx.scope().downgrade(),
-                ctx.component_id(),
-                waker,
-                horizontal,
-                items.clone(),
-                factory,
-                comparator.clone(),
-            )),
+            cell_for_item: {
+                let binder = binder.clone();
+                Box::new(move |cell, index| binder.cell_for_item(cell, index))
+            },
+            will_display: {
+                let binder = binder.clone();
+                Box::new(move |cell, index| binder.will_display(cell, index))
+            },
         },
     );
-    // The collection view holds its data source weakly: the cleanup below
-    // keeps it alive with the component and detaches it before it goes.
+    // The collection view holds its data source and delegate weakly: the
+    // cleanup below keeps them alive with the component and detaches them
+    // before they go.
     collection_view.setDataSource(Some(ProtocolObject::from_ref(&*data_source)));
+    // SAFETY: the delegate outlives its use: the cleanup clears it first.
+    unsafe { collection_view.setDelegate(Some(ProtocolObject::from_ref(&*data_source))) };
 
+    // Bumped to run the update again when it had to wait.
+    let retry = ctx.create_signal(());
     ctx.create_effect({
         let collection_view = collection_view.clone();
         move |_, _: Option<()>| {
+            retry.read();
+            let data = list_data.read();
+            if binder.in_callback.get() {
+                // A cell callback ticked: changing the collection view now
+                // would reenter UIKit. Try again on the next tick.
+                retry.update(());
+                return;
+            }
             update(
                 &collection_view,
                 &items,
-                snapshot_items(&list_data.read()),
+                snapshot_items(&data),
                 comparator.as_ref(),
             );
         }
@@ -398,6 +444,8 @@ fn setup_list<I, L, Comp>(
     ctx.on_cleanup({
         let collection_view = collection_view.clone();
         move || {
+            // SAFETY: clearing the delegate.
+            unsafe { collection_view.setDelegate(None) };
             collection_view.setDataSource(None);
             drop(data_source);
         }
@@ -469,12 +517,15 @@ fn update<I: Clone + 'static, Comp: ListComparator<I>>(
             continue;
         };
         if let Some(item) = items.get(path.item() as usize) {
-            cell.with_row::<I>(|row| row.set_item(item, comparator));
+            cell.with_row::<I>(|row| {
+                row.set_item(item, comparator);
+            });
         }
     }
 }
 
-fn cell_for_item<I, Comp>(
+/// Binds rows to cells for the data source and delegate.
+struct CellBinder<I, Comp> {
     scope: WeakReactiveScope,
     list_id: ComponentId,
     waker: Waker,
@@ -482,31 +533,61 @@ fn cell_for_item<I, Comp>(
     items: Rc<RefCell<Vec<I>>>,
     factory: RowFactory<I>,
     comparator: Rc<Comp>,
-) -> impl Fn(&ReactiveListCell, usize)
+    /// Set while a callback ticks, so the list's update waits.
+    in_callback: Cell<bool>,
+}
+
+impl<I, Comp> CellBinder<I, Comp>
 where
     I: Clone + 'static,
     Comp: ListComparator<I> + 'static,
 {
-    move |cell, index| {
-        let (Some(scope), Some(item)) = (scope.upgrade(), items.borrow().get(index).cloned())
-        else {
+    fn cell_for_item(&self, cell: &ReactiveListCell, index: usize) {
+        let (Some(scope), Some(item)) = (self.scope.upgrade(), self.item(index)) else {
             return;
         };
-        cell.ivars().horizontal.set(horizontal);
+        cell.ivars().horizontal.set(self.horizontal);
 
-        let reused = cell.with_row::<I>(|row| row.set_item(&item, comparator.as_ref()));
+        let mut changed = false;
+        let reused =
+            cell.with_row::<I>(|row| changed = row.set_item(&item, self.comparator.as_ref()));
         if reused {
-            // Bring the row up to date before the cell is measured and drawn.
-            tick_now(&scope, &waker);
+            if changed {
+                // Bring the row up to date before the cell is measured and drawn.
+                self.tick(&scope);
+            }
             return;
         }
 
         cell.set_row(ListRow::new(
             &scope,
-            list_id,
+            self.list_id,
             &VIEW_REGISTRY_KEY,
             item,
-            |item| row_content::<Flex>(factory.borrow_mut()(item)),
+            |item| row_content::<Flex>(self.factory.borrow_mut()(item)),
         ));
+    }
+
+    /// UIKit may prepare a cell ahead of time and show it later without asking
+    /// for it again; an item that changed meanwhile reaches the row here.
+    fn will_display(&self, cell: &ReactiveListCell, index: usize) {
+        let (Some(scope), Some(item)) = (self.scope.upgrade(), self.item(index)) else {
+            return;
+        };
+        let mut changed = false;
+        cell.with_row::<I>(|row| changed = row.set_item(&item, self.comparator.as_ref()));
+        if changed {
+            self.tick(&scope);
+        }
+    }
+
+    fn item(&self, index: usize) -> Option<I> {
+        self.items.borrow().get(index).cloned()
+    }
+
+    fn tick(&self, scope: &ReactiveScope) {
+        let was = self.in_callback.replace(true);
+        tick_now(scope, &self.waker);
+        self.in_callback.set(was);
     }
 }

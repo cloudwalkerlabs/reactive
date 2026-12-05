@@ -334,7 +334,9 @@ where
         };
 
         if let Some(cell) = recycled {
-            cell.with_row::<I>(|row| row.set_item(&item, comparator.as_ref()));
+            cell.with_row::<I>(|row| {
+                row.set_item(&item, comparator.as_ref());
+            });
             return cell.into_super();
         }
 
