@@ -148,6 +148,21 @@ impl ReactiveFlexView {
         })
     }
 
+    /// This view's size inside its padding, as a leaf of a parent Flex.
+    fn measure_as_leaf(
+        &self,
+        known_dimensions: Size<Option<f32>>,
+        available_space: Size<AvailableSpace>,
+    ) -> Size<f32> {
+        let Some(tree) = self.ivars().tree.upgrade() else {
+            return Size::ZERO;
+        };
+        self.run_tracking(|| {
+            tree.borrow_mut()
+                .measure_as_leaf(known_dimensions, available_space)
+        })
+    }
+
     fn layout_flex_subviews(&self, size: CGSize) {
         let scale = match self.contentScaleFactor() {
             scale if scale > 0.0 => scale,
@@ -217,15 +232,29 @@ fn size_that_fits(view: &UIView, width: CGFloat, height: CGFloat) -> CGSize {
     CGSize::new(size.width.ceil(), size.height.ceil())
 }
 
-/// Measures a child: nested Flex views run Taffy directly; any other view is
-/// asked through `sizeThatFits:`.
-pub(crate) fn measure_child(
+/// `view`'s whole size, padding included, for a container that isn't a Flex
+/// (a list cell, say).
+pub(crate) fn measure_view(
+    view: &Retained<UIView>,
+    known: Size<Option<f32>>,
+    available: Size<AvailableSpace>,
+) -> Size<f32> {
+    match view.downcast_ref::<ReactiveFlexView>() {
+        Some(flex) => flex.measure(known, available).size,
+        None => measure_child(view, known, available),
+    }
+}
+
+/// Measures a child: nested Flex views run Taffy directly, inside their
+/// padding, which taffy adds around a leaf; any other view is asked through
+/// `sizeThatFits:`.
+fn measure_child(
     view: &Retained<UIView>,
     known: Size<Option<f32>>,
     available: Size<AvailableSpace>,
 ) -> Size<f32> {
     if let Some(flex) = view.downcast_ref::<ReactiveFlexView>() {
-        return flex.measure(known, available).size;
+        return flex.measure_as_leaf(known, available);
     }
 
     match (known.width, known.height) {

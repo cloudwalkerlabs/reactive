@@ -1,3 +1,4 @@
+use super::flex::invalidate_layout;
 use crate::widgets::{NativeView, TextAlignment};
 use crate::{Prop, apple_view_props};
 use objc2::MainThreadMarker;
@@ -10,17 +11,20 @@ pub type Label = NativeView<Retained<NSView>, Retained<NSTextField>>;
 
 apple_view_props! {
     Label on NSTextField {
-        stringValue: String;
         alignment: NSTextAlignment;
     }
 }
 
+pub static PROP_STRINGVALUE: Prop<Label, Retained<NSTextField>, String> =
+    Prop::new(|view, text| {
+        view.setStringValue(&NSString::from_str(&text));
+        invalidate_layout(view);
+    });
+
 pub static PROP_FONT_SIZE: Prop<Label, Retained<NSTextField>, f64> = Prop::new(|view, size| {
     let font = NSFont::systemFontOfSize(size);
     view.setFont(Some(&font));
-    if let Some(parent) = unsafe { view.superview() } {
-        parent.setNeedsLayout(true);
-    }
+    invalidate_layout(view);
 });
 
 impl crate::widgets::Label for Label {

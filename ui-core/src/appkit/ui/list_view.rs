@@ -1,108 +1,247 @@
-//! `List` on AppKit: a single-column, view-based `NSTableView` in an
-//! `NSScrollView`. Each cell owns a [`ListRow`]; when the table recycles a
-//! cell, the row receives its new item through the row's signal.
+//! `List` on AppKit: an `NSCollectionView` with a one-item-wide compositional
+//! layout, vertical or horizontal, in an `NSScrollView`. It follows the UIKit
+//! backend (`uikit/ui/list.rs`) closely.
 //!
-//! Rows are sized by Auto Layout from the row Flex's intrinsic content size,
-//! which is measured at max-content width, so text that should wrap within a
-//! row measures as one line for now.
+//! Each item's view owns a [`ListRow`]. An item's first use sets its row up; a
+//! reused item hands the row its new item and ticks at once, so it never shows
+//! the old item. Items size themselves: `preferredLayoutAttributesFittingAttributes:`
+//! measures the row's Flex at the width (or, horizontally, the height) the
+//! layout gives it, so text in a row wraps. A row whose content changes size
+//! reaches its item view through `invalidate_layout`; unlike UIKit, AppKit
+//! doesn't re-query self-sizing items on its own, so the item view invalidates
+//! the collection view's layout itself when its row no longer fits.
+//!
+//! List changes go through the shared diff into `performBatchUpdates:` on the
+//! collection view's animator, so inserts, removes and moves animate and the
+//! items of entries that stay are kept. Content changes reach visible rows
+//! through their signals.
 
 use super::VIEW_REGISTRY_KEY;
-use super::flex::Flex;
+use super::flex::{Flex, measure_view};
+use crate::apple::app_loop::{TICK_WAKER, tick_now};
 use crate::widgets::{
-    self, ListComparator, ListData, ListOrientation, ListRow, Modifier, NativeView, RowFactory,
-    WithModifier, row_content, row_factory, snapshot_items,
+    self, DiffOp, ListComparator, ListData, ListOrientation, ListRow, Modifier, NativeView,
+    RowFactory, WithModifier, diff, row_content, row_factory, snapshot_items,
 };
-use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, ProtocolObject};
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use block2::RcBlock;
+use objc2::rc::{Retained, Weak};
+use objc2::runtime::{Bool, ProtocolObject};
+use objc2::{ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
-    NSControlTextEditingDelegate, NSScrollView, NSTableColumn, NSTableView,
-    NSTableViewColumnAutoresizingStyle, NSTableViewDataSource, NSTableViewDelegate,
-    NSTableViewSelectionHighlightStyle, NSUserInterfaceItemIdentification, NSView,
+    NSCollectionLayoutDimension, NSCollectionLayoutGroup, NSCollectionLayoutItem,
+    NSCollectionLayoutSection, NSCollectionLayoutSize, NSCollectionView,
+    NSCollectionViewCompositionalLayout, NSCollectionViewCompositionalLayoutConfiguration,
+    NSCollectionViewDataSource, NSCollectionViewItem, NSCollectionViewLayoutAttributes,
+    NSCollectionViewScrollDirection, NSColor, NSIndexPathNSCollectionViewAdditions, NSScrollView,
+    NSView,
 };
-use objc2_foundation::{NSInteger, NSObject, NSObjectProtocol, NSSize, NSString};
-use reactive_core::{Component, ComponentId, ReadStoredSignal, SetupContext, Signal};
+use objc2_foundation::{
+    NSArray, NSIndexPath, NSInteger, NSObject, NSObjectProtocol, NSSet, NSSize, NSString,
+};
+use reactive_core::{
+    Component, ComponentId, ReadStoredSignal, SetupContext, Signal, WeakReactiveScope,
+};
 use std::any::Any;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::task::Waker;
+use taffy::{AvailableSpace, Size};
 
-const CELL_IDENTIFIER: &str = "ReactiveListCell";
+const ITEM_IDENTIFIER: &str = "ReactiveListItem";
+
+/// A first guess at a row's extent along the scroll axis, before it measures.
+const ESTIMATED_EXTENT: f64 = 44.0;
 
 // ---------------------------------------------------------------------------
-// ReactiveListCellView: a table cell that owns its row
+// ReactiveListItemView: the item's view, which owns its row
 // ---------------------------------------------------------------------------
 
 #[derive(Default)]
-struct CellViewIvars {
-    /// A `ListRow<Retained<NSView>, I>`; dropped, and so disposed, with the cell.
+struct ItemViewIvars {
+    /// A `ListRow<Retained<NSView>, I>`; dropped, and so disposed, with the view.
     row: RefCell<Option<Box<dyn Any>>>,
+    /// The row's view, the only subview.
+    view: RefCell<Option<Retained<NSView>>>,
+    horizontal: Cell<bool>,
 }
 
 define_class!(
+    // SAFETY: NSView has no subclassing requirements and this class does not
+    // implement Drop.
     #[unsafe(super(NSView))]
     #[thread_kind = MainThreadOnly]
-    #[name = "ReactiveListCellView"]
-    #[ivars = CellViewIvars]
-    struct ReactiveListCellView;
+    #[name = "ReactiveListItemView"]
+    #[ivars = ItemViewIvars]
+    struct ReactiveListItemView;
 
-    unsafe impl NSObjectProtocol for ReactiveListCellView {}
+    unsafe impl NSObjectProtocol for ReactiveListItemView {}
 
-    impl ReactiveListCellView {
+    impl ReactiveListItemView {
         #[unsafe(method(isFlipped))]
         fn is_flipped(&self) -> bool {
             true
         }
+
+        #[unsafe(method(layout))]
+        fn layout(&self) {
+            unsafe {
+                let _: () = msg_send![super(self), layout];
+            }
+            if let Some(view) = self.ivars().view.borrow().as_ref() {
+                view.setFrame(self.bounds());
+            }
+        }
+
+        /// `invalidate_layout` ends here when the row's content changes size.
+        #[unsafe(method(invalidateIntrinsicContentSize))]
+        fn invalidate_intrinsic_content_size(&self) {
+            unsafe {
+                let _: () = msg_send![super(self), invalidateIntrinsicContentSize];
+            }
+            self.resize_if_needed();
+        }
     }
 );
 
-impl ReactiveListCellView {
+impl ReactiveListItemView {
     fn new(mtm: MainThreadMarker) -> Retained<Self> {
-        let this = Self::alloc(mtm).set_ivars(CellViewIvars::default());
-        let this: Retained<Self> = unsafe { msg_send![super(this), init] };
-        this.setIdentifier(Some(&NSString::from_str(CELL_IDENTIFIER)));
-        this
+        let this = Self::alloc(mtm).set_ivars(ItemViewIvars::default());
+        unsafe { msg_send![super(this), init] }
     }
 
-    /// Puts the row in the cell and pins its view to the cell's edges.
+    /// The row's size with its cross-axis extent fixed to `proposed`'s.
+    fn fitting_size(&self, proposed: NSSize) -> Option<NSSize> {
+        let view = self.ivars().view.borrow().clone()?;
+        let size = if self.ivars().horizontal.get() {
+            let height = proposed.height as f32;
+            let measured = measure_view(
+                &view,
+                Size {
+                    width: None,
+                    height: Some(height),
+                },
+                Size {
+                    width: AvailableSpace::MaxContent,
+                    height: AvailableSpace::Definite(height),
+                },
+            );
+            NSSize::new(measured.width.ceil() as f64, proposed.height)
+        } else {
+            let width = proposed.width as f32;
+            let measured = measure_view(
+                &view,
+                Size {
+                    width: Some(width),
+                    height: None,
+                },
+                Size {
+                    width: AvailableSpace::Definite(width),
+                    height: AvailableSpace::MaxContent,
+                },
+            );
+            NSSize::new(proposed.width, measured.height.ceil() as f64)
+        };
+        Some(size)
+    }
+
+    /// Asks the collection view to lay out again if the row no longer fits
+    /// this view, which happens when its content changes size.
+    fn resize_if_needed(&self) {
+        let size = self.frame().size;
+        let Some(fitting) = self.fitting_size(size) else {
+            return;
+        };
+        if fitting == size {
+            return;
+        }
+        let mut current = unsafe { self.superview() };
+        while let Some(view) = current {
+            if let Some(collection_view) = view.downcast_ref::<NSCollectionView>() {
+                resize_visible_items(collection_view);
+                return;
+            }
+            current = unsafe { view.superview() };
+        }
+    }
+
+    /// Puts the row in this view.
     fn set_row<I: 'static>(&self, row: ListRow<Retained<NSView>, I>) {
         if let Some(view) = row.view() {
-            view.setTranslatesAutoresizingMaskIntoConstraints(false);
+            // The row's Flex turns this off; its frame is set by `layout`.
+            view.setTranslatesAutoresizingMaskIntoConstraints(true);
+            view.setFrame(self.bounds());
             self.addSubview(&view);
-            for constraint in [
-                view.leadingAnchor()
-                    .constraintEqualToAnchor(&self.leadingAnchor()),
-                view.trailingAnchor()
-                    .constraintEqualToAnchor(&self.trailingAnchor()),
-                view.topAnchor().constraintEqualToAnchor(&self.topAnchor()),
-                view.bottomAnchor()
-                    .constraintEqualToAnchor(&self.bottomAnchor()),
-            ] {
-                constraint.setActive(true);
-            }
+            self.ivars().view.replace(Some(view));
         }
         self.ivars().row.replace(Some(Box::new(row)));
     }
 
-    fn with_row<I: 'static>(&self, f: impl FnOnce(&ListRow<Retained<NSView>, I>)) {
-        if let Some(row) = self
-            .ivars()
-            .row
-            .borrow()
-            .as_ref()
-            .and_then(|row| row.downcast_ref())
-        {
-            f(row);
+    /// Runs `f` on the view's row; `false` if it has none yet.
+    fn with_row<I: 'static>(&self, f: impl FnOnce(&ListRow<Retained<NSView>, I>)) -> bool {
+        let row = self.ivars().row.borrow();
+        match row.as_ref().and_then(|row| row.downcast_ref()) {
+            Some(row) => {
+                f(row);
+                true
+            }
+            None => false,
         }
     }
 }
 
 // ---------------------------------------------------------------------------
-// ReactiveListDataSource: the table's data source and delegate
+// ReactiveListItem: the collection view item, a thin view controller
+// ---------------------------------------------------------------------------
+
+define_class!(
+    // SAFETY: NSCollectionViewItem has no subclassing requirements and this
+    // class does not implement Drop.
+    #[unsafe(super(NSCollectionViewItem))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "ReactiveListItem"]
+    struct ReactiveListItem;
+
+    unsafe impl NSObjectProtocol for ReactiveListItem {}
+
+    impl ReactiveListItem {
+        #[unsafe(method(loadView))]
+        fn load_view(&self) {
+            self.setView(&ReactiveListItemView::new(self.mtm()));
+        }
+
+        /// Overrides `NSCollectionViewElement`'s method, which
+        /// NSCollectionViewItem implements.
+        #[unsafe(method_id(preferredLayoutAttributesFittingAttributes:))]
+        fn preferred_layout_attributes(
+            &self,
+            attributes: &NSCollectionViewLayoutAttributes,
+        ) -> Retained<NSCollectionViewLayoutAttributes> {
+            let attributes: Retained<NSCollectionViewLayoutAttributes> =
+                unsafe { msg_send![attributes, copy] };
+            if let Some(size) = self
+                .item_view()
+                .and_then(|view| view.fitting_size(attributes.size()))
+            {
+                attributes.setSize(size);
+            }
+            attributes
+        }
+    }
+);
+
+impl ReactiveListItem {
+    fn item_view(&self) -> Option<Retained<ReactiveListItemView>> {
+        self.view().downcast::<ReactiveListItemView>().ok()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// ReactiveListDataSource
 // ---------------------------------------------------------------------------
 
 struct DataSourceIvars {
-    row_count: Box<dyn Fn() -> usize>,
-    view_for_row: Box<dyn Fn(&NSTableView, usize) -> Retained<NSView>>,
+    item_count: Box<dyn Fn() -> usize>,
+    configure_item: Box<dyn Fn(&ReactiveListItemView, usize)>,
 }
 
 define_class!(
@@ -114,24 +253,29 @@ define_class!(
 
     unsafe impl NSObjectProtocol for ReactiveListDataSource {}
 
-    unsafe impl NSTableViewDataSource for ReactiveListDataSource {
-        #[unsafe(method(numberOfRowsInTableView:))]
-        fn number_of_rows(&self, _table_view: &NSTableView) -> NSInteger {
-            (self.ivars().row_count)() as NSInteger
+    unsafe impl NSCollectionViewDataSource for ReactiveListDataSource {
+        #[unsafe(method(collectionView:numberOfItemsInSection:))]
+        fn number_of_items(&self, _view: &NSCollectionView, _section: NSInteger) -> NSInteger {
+            (self.ivars().item_count)() as NSInteger
         }
-    }
 
-    unsafe impl NSControlTextEditingDelegate for ReactiveListDataSource {}
-
-    unsafe impl NSTableViewDelegate for ReactiveListDataSource {
-        #[unsafe(method_id(tableView:viewForTableColumn:row:))]
-        fn view_for_row(
+        #[unsafe(method_id(collectionView:itemForRepresentedObjectAtIndexPath:))]
+        fn item_for_index_path(
             &self,
-            table_view: &NSTableView,
-            _column: Option<&NSTableColumn>,
-            row: NSInteger,
-        ) -> Option<Retained<NSView>> {
-            Some((self.ivars().view_for_row)(table_view, row as usize))
+            view: &NSCollectionView,
+            index_path: &NSIndexPath,
+        ) -> Retained<NSCollectionViewItem> {
+            let item = view.makeItemWithIdentifier_forIndexPath(
+                &NSString::from_str(ITEM_IDENTIFIER),
+                index_path,
+            );
+            if let Some(view) = item
+                .downcast_ref::<ReactiveListItem>()
+                .and_then(|item| item.item_view())
+            {
+                (self.ivars().configure_item)(&view, index_path.item() as usize);
+            }
+            item
         }
     }
 );
@@ -203,6 +347,95 @@ impl widgets::List for ListView {
     }
 }
 
+/// One item per line along the scroll axis, filling the cross axis, with an
+/// estimated extent the items then correct.
+fn new_layout(
+    mtm: MainThreadMarker,
+    horizontal: bool,
+) -> Retained<NSCollectionViewCompositionalLayout> {
+    let (width, height) = if horizontal {
+        (
+            NSCollectionLayoutDimension::estimatedDimension(ESTIMATED_EXTENT, mtm),
+            NSCollectionLayoutDimension::fractionalHeightDimension(1.0, mtm),
+        )
+    } else {
+        (
+            NSCollectionLayoutDimension::fractionalWidthDimension(1.0, mtm),
+            NSCollectionLayoutDimension::estimatedDimension(ESTIMATED_EXTENT, mtm),
+        )
+    };
+    let size = NSCollectionLayoutSize::sizeWithWidthDimension_heightDimension(&width, &height);
+    let item = NSCollectionLayoutItem::itemWithLayoutSize(&size);
+    let subitems = NSArray::from_retained_slice(&[item]);
+    let group = if horizontal {
+        NSCollectionLayoutGroup::verticalGroupWithLayoutSize_subitems(&size, &subitems)
+    } else {
+        NSCollectionLayoutGroup::horizontalGroupWithLayoutSize_subitems(&size, &subitems)
+    };
+    let section = NSCollectionLayoutSection::sectionWithGroup(&group);
+
+    let configuration = NSCollectionViewCompositionalLayoutConfiguration::new(mtm);
+    configuration.setScrollDirection(if horizontal {
+        NSCollectionViewScrollDirection::Horizontal
+    } else {
+        NSCollectionViewScrollDirection::Vertical
+    });
+    NSCollectionViewCompositionalLayout::initWithSection_configuration(
+        NSCollectionViewCompositionalLayout::alloc(mtm),
+        &section,
+        &configuration,
+    )
+}
+
+/// Runs AppKit's self-sizing for each visible item whose row doesn't fit it,
+/// as the collection view does for the items it sizes itself: the item's
+/// preferred attributes go back to the layout as an invalidation.
+fn resize_visible_items(collection_view: &NSCollectionView) {
+    let Some(layout) = collection_view.collectionViewLayout() else {
+        return;
+    };
+    for item in collection_view.visibleItems() {
+        let (Some(list_item), Some(path)) = (
+            item.downcast_ref::<ReactiveListItem>(),
+            collection_view.indexPathForItem(&item),
+        ) else {
+            continue;
+        };
+        let Some(view) = list_item.item_view() else {
+            continue;
+        };
+        let frame = view.frame();
+        if view.fitting_size(frame.size) == Some(frame.size) {
+            continue;
+        }
+        let Some(original) = layout.layoutAttributesForItemAtIndexPath(&path) else {
+            continue;
+        };
+        // What is on screen, which the layout's own record may not match.
+        original.setFrame(frame);
+        let preferred: Retained<NSCollectionViewLayoutAttributes> =
+            unsafe { msg_send![list_item, preferredLayoutAttributesFittingAttributes: &*original] };
+        if layout.shouldInvalidateLayoutForPreferredLayoutAttributes_withOriginalAttributes(
+            &preferred, &original,
+        ) {
+            let context = layout
+                .invalidationContextForPreferredLayoutAttributes_withOriginalAttributes(
+                    &preferred, &original,
+                );
+            layout.invalidateLayoutWithContext(&context);
+        }
+    }
+}
+
+fn index_path(index: usize) -> Retained<NSIndexPath> {
+    NSIndexPath::indexPathForItem_inSection(index as NSInteger, 0)
+}
+
+fn index_paths(indices: impl IntoIterator<Item = usize>) -> Retained<NSSet<NSIndexPath>> {
+    let paths: Vec<_> = indices.into_iter().map(index_path).collect();
+    NSSet::from_retained_slice(&paths)
+}
+
 fn setup_list<I, L, Comp>(
     ctx: &mut SetupContext,
     orientation: ListOrientation,
@@ -215,60 +448,81 @@ fn setup_list<I, L, Comp>(
     L: ListData<I> + 'static,
     Comp: ListComparator<I> + 'static,
 {
-    if orientation == ListOrientation::Horizontal {
-        tracing::warn!("Horizontal lists are not implemented on AppKit yet; laying out vertically");
+    let mtm = MainThreadMarker::new().expect("List must be set up on the main thread");
+    let horizontal = orientation == ListOrientation::Horizontal;
+    let waker = ctx
+        .use_context(&TICK_WAKER)
+        .expect("List must be set up under an AppKit app")
+        .read();
+
+    let collection_view = NSCollectionView::new(mtm);
+    collection_view.setCollectionViewLayout(Some(&new_layout(mtm, horizontal)));
+    collection_view.setBackgroundColors(Some(&NSArray::from_retained_slice(&[
+        NSColor::clearColor(),
+    ])));
+    // SAFETY: ReactiveListItem is an NSCollectionViewItem subclass.
+    unsafe {
+        collection_view.registerClass_forItemWithIdentifier(
+            Some(ReactiveListItem::class()),
+            &NSString::from_str(ITEM_IDENTIFIER),
+        );
     }
 
-    let mtm = MainThreadMarker::new().expect("List must be set up on the main thread");
-    let table_view = new_table_view(mtm);
-
-    // Snapshot of the items: written by the effect below and read by the data
-    // source, which AppKit calls outside of any effect.
+    // The items the collection view shows: written by the effect below and
+    // read by the data source, which AppKit calls outside of any effect.
     let items: Rc<RefCell<Vec<I>>> = Default::default();
+    // Set while the data source ticks, so the list's update waits.
+    let in_callback = Rc::new(Cell::new(false));
 
     let data_source = ReactiveListDataSource::new(
         mtm,
         DataSourceIvars {
-            row_count: {
+            item_count: {
                 let items = items.clone();
                 Box::new(move || items.borrow().len())
             },
-            view_for_row: Box::new(view_for_row(
+            configure_item: Box::new(configure_item(
                 ctx.scope().downgrade(),
                 ctx.component_id(),
+                waker,
+                horizontal,
                 items.clone(),
                 factory,
-                comparator,
+                comparator.clone(),
+                in_callback.clone(),
             )),
         },
     );
-    // SAFETY: the data source outlives its registration: the cleanup below
-    // detaches it before releasing it.
-    unsafe {
-        table_view.setDataSource(Some(ProtocolObject::from_ref(&*data_source)));
-        table_view.setDelegate(Some(ProtocolObject::from_ref(&*data_source)));
-    }
+    // The collection view holds its data source weakly: the cleanup below
+    // keeps it alive with the component and detaches it before it goes.
+    collection_view.setDataSource(Some(ProtocolObject::from_ref(&*data_source)));
 
+    // Bumped to run the update again when it had to wait.
+    let retry = ctx.create_signal(());
     ctx.create_effect({
-        let table_view = table_view.clone();
+        let collection_view = collection_view.clone();
         move |_, _: Option<()>| {
-            *items.borrow_mut() = snapshot_items(&list_data.read());
-            // Visible cells are recycled, and each recycled row gets its new
-            // item, so only rows whose content changed re-run.
-            table_view.reloadData();
+            retry.read();
+            let data = list_data.read();
+            if in_callback.get() {
+                // The data source ticked: changing the collection view now
+                // would reenter AppKit. Try again on the next tick.
+                retry.update(());
+                return;
+            }
+            update(
+                &collection_view,
+                &items,
+                snapshot_items(&data),
+                comparator.as_ref(),
+            );
         }
     });
 
-    // The table holds its data source and delegate weakly: keep the data
-    // source alive with the component, and detach it before it goes.
     ctx.on_cleanup({
-        let table_view = table_view.clone();
+        let collection_view = collection_view.clone();
         move || {
-            // SAFETY: clearing the table's unretained references.
-            unsafe {
-                table_view.setDelegate(None);
-                table_view.setDataSource(None);
-            }
+            collection_view.setDataSource(None);
             drop(data_source);
         }
     });
@@ -276,8 +530,11 @@ fn setup_list<I, L, Comp>(
     NativeView::from_parts(
         move |_| {
             let scroll_view = NSScrollView::new(mtm);
-            scroll_view.setDocumentView(Some(&table_view));
-            scroll_view.setHasVerticalScroller(true);
+            scroll_view.setDocumentView(Some(&collection_view));
+            scroll_view.setDrawsBackground(false);
+            scroll_view.setHasVerticalScroller(!horizontal);
+            scroll_view.setHasHorizontalScroller(horizontal);
+            scroll_view.setAutohidesScrollers(true);
             scroll_view
         },
         |scroll_view| scroll_view.into_super(),
@@ -288,66 +545,119 @@ fn setup_list<I, L, Comp>(
     .setup_in_component(ctx);
 }
 
-/// A plain list look: one column filling the width, no header, no selection
-/// highlight, no spacing between rows.
-fn new_table_view(mtm: MainThreadMarker) -> Retained<NSTableView> {
-    let table_view = NSTableView::new(mtm);
-    unsafe {
-        let _: () = msg_send![&*table_view, setHeaderView: std::ptr::null::<AnyObject>()];
+/// Moves the collection view to `next`: a reload before it is on screen, an
+/// animated batch of inserts, removes and moves after. Rows of items whose
+/// content changed take it through their signals.
+fn update<I: Clone + 'static, Comp: ListComparator<I>>(
+    collection_view: &NSCollectionView,
+    items: &RefCell<Vec<I>>,
+    next: Vec<I>,
+    comparator: &Comp,
+) {
+    if collection_view.window().is_none() {
+        *items.borrow_mut() = next;
+        collection_view.reloadData();
+        return;
     }
-    table_view.setSelectionHighlightStyle(NSTableViewSelectionHighlightStyle::None);
-    table_view.setUsesAutomaticRowHeights(true);
-    table_view.setIntercellSpacing(NSSize::new(0.0, 0.0));
 
-    let column =
-        NSTableColumn::initWithIdentifier(NSTableColumn::alloc(mtm), &NSString::from_str("main"));
-    column.setMinWidth(0.0);
-    column.setMaxWidth(f64::MAX);
-    table_view.addTableColumn(&column);
-    table_view.setColumnAutoresizingStyle(
-        NSTableViewColumnAutoresizingStyle::LastColumnOnlyAutoresizingStyle,
-    );
-    table_view
+    let ops = diff(&items.borrow().as_slice(), &next.as_slice(), comparator).ops;
+    let next = RefCell::new(Some(next));
+    let batch = RcBlock::new(|| {
+        // AppKit asks for the new count when the batch ends: swap the items in
+        // within the batch, as it expects.
+        if let Some(next) = next.borrow_mut().take() {
+            *items.borrow_mut() = next;
+        }
+        for op in &ops {
+            match *op {
+                DiffOp::Remove { index, count } => {
+                    collection_view.deleteItemsAtIndexPaths(&index_paths(index..index + count))
+                }
+                DiffOp::Insert { index, count } => {
+                    collection_view.insertItemsAtIndexPaths(&index_paths(index..index + count))
+                }
+                DiffOp::Move {
+                    old_index,
+                    new_index,
+                    ..
+                } => collection_view.moveItemAtIndexPath_toIndexPath(
+                    &index_path(old_index),
+                    &index_path(new_index),
+                ),
+                DiffOp::Change { .. } => {}
+            }
+        }
+    });
+    // Items an animated batch moves in from off screen keep their estimated
+    // size: AppKit doesn't ask them to size themselves. Size them once it ends.
+    let weak = Weak::new(collection_view);
+    let completion = RcBlock::new(move |_finished: Bool| {
+        if let Some(collection_view) = weak.load() {
+            resize_visible_items(&collection_view);
+        }
+    });
+    // Batch updates animate only when sent through the animator proxy.
+    let animator: Retained<NSCollectionView> = unsafe { msg_send![collection_view, animator] };
+    animator.performBatchUpdates_completionHandler(Some(&batch), Some(&completion));
+
+    // Visible items keep their rows through the batch; hand each the item now
+    // at its position. Unchanged rows stay quiet.
+    let items = items.borrow();
+    for item in collection_view.visibleItems() {
+        let (Some(view), Some(path)) = (
+            item.downcast_ref::<ReactiveListItem>()
+                .and_then(|item| item.item_view()),
+            collection_view.indexPathForItem(&item),
+        ) else {
+            continue;
+        };
+        if let Some(entry) = items.get(path.item() as usize) {
+            view.with_row::<I>(|row| {
+                row.set_item(entry, comparator);
+            });
+        }
+    }
 }
 
-fn view_for_row<I, Comp>(
-    scope: reactive_core::WeakReactiveScope,
+fn configure_item<I, Comp>(
+    scope: WeakReactiveScope,
     list_id: ComponentId,
+    waker: Waker,
+    horizontal: bool,
     items: Rc<RefCell<Vec<I>>>,
     factory: RowFactory<I>,
     comparator: Rc<Comp>,
-) -> impl Fn(&NSTableView, usize) -> Retained<NSView>
+    in_callback: Rc<Cell<bool>>,
+) -> impl Fn(&ReactiveListItemView, usize)
 where
     I: Clone + 'static,
     Comp: ListComparator<I> + 'static,
 {
-    move |table_view, index| {
-        let mtm = MainThreadMarker::from(table_view);
-        let identifier = NSString::from_str(CELL_IDENTIFIER);
-        let item = items.borrow().get(index).cloned();
-
-        let recycled = unsafe { table_view.makeViewWithIdentifier_owner(&identifier, None) }
-            .and_then(|view| view.downcast::<ReactiveListCellView>().ok());
-
-        let (Some(item), Some(scope)) = (item, scope.upgrade()) else {
-            return NSView::new(mtm);
+    move |view, index| {
+        let (Some(scope), Some(item)) = (scope.upgrade(), items.borrow().get(index).cloned())
+        else {
+            return;
         };
+        view.ivars().horizontal.set(horizontal);
 
-        if let Some(cell) = recycled {
-            cell.with_row::<I>(|row| {
-                row.set_item(&item, comparator.as_ref());
-            });
-            return cell.into_super();
+        let mut changed = false;
+        let reused = view.with_row::<I>(|row| changed = row.set_item(&item, comparator.as_ref()));
+        if reused {
+            if changed {
+                // Bring the row up to date before the item is measured and drawn.
+                let was = in_callback.replace(true);
+                tick_now(&scope, &waker);
+                in_callback.set(was);
+            }
+            return;
         }
 
-        let cell = ReactiveListCellView::new(mtm);
-        cell.set_row(ListRow::new(
+        view.set_row(ListRow::new(
             &scope,
             list_id,
             &VIEW_REGISTRY_KEY,
             item,
             |item| row_content::<Flex>(factory.borrow_mut()(item)),
         ));
-        cell.into_super()
     }
 }

@@ -166,6 +166,7 @@ Effects are physically moved out of `ComponentScope.active_effects` via `extract
 - Maintains child order by comparing component positions in `ReactiveScope`
 - Uses `compute_flexbox_layout` for the root and `compute_leaf_layout` for native leaves
 - Delegates leaf measurement to the platform backend via `child_measurer`
+- A nested Flex is a leaf of its parent's tree, and both trees apply its padding. Measure it with `measure_as_leaf` (inside its padding), as the Apple backends do. A container that isn't a Flex, such as a list cell, measures the row's whole size instead (`measure_view` on Apple)
 - Modifiers are read during layout, not bound to effects: each backend's Flex wraps measure/layout in a `FunctionTracker` and invalidates its native layout when a read signal changes
 
 ### Apple Helpers (`ui-core/src/apple/`)
@@ -177,7 +178,8 @@ Effects are physically moved out of `ComponentScope.active_effects` via `extract
 - **`apple/app_loop.rs`** — GCD `dispatch_async_f()` integration. `AppState` holds `ReactiveScope` + `AtomicBool tick_scheduled`; custom `Waker` routes signals to the macOS main queue.
 - **`ReactiveFlexView`** (`appkit/ui/flex.rs`) — Owns a Taffy view tree and performs layout by setting native child frames directly. Implements `intrinsicContentSize` and `sizeThatFits:` by running Taffy measurements.
 - **Leaf measurement** — AppKit controls use `sizeThatFits(NSSize)`, other views use `fittingSize()`.
-- **Widgets** — `Window`, `Button`, `Label`, `TextView`, `Flex`, `ImageView`, `ProgressIndicator`, `Slider`, and `ListView` (`list_view.rs`: single-column view-based `NSTableView` in an `NSScrollView`; each `ReactiveListCellView` owns a `ListRow`, rows sized by Auto Layout; vertical only). `Stack` is a placeholder that renders an empty view and logs a warning.
+- **Size changes** — a prop that changes a view's natural size (label text, font, button title) calls `flex::invalidate_layout`, which dirties every enclosing Flex up to and including the first non-Flex view (a list item, say).
+- **Widgets** — `Window`, `Button`, `Label`, `TextView`, `Flex`, `ImageView`, `ProgressIndicator`, `Slider`, and `ListView` (`list_view.rs`: an `NSCollectionView` with a one-item-wide compositional layout, vertical or horizontal, in an `NSScrollView`; it follows the UIKit list). Each `ReactiveListItemView` owns a `ListRow` and sizes itself in `preferredLayoutAttributesFittingAttributes:` by measuring the row Flex at the layout's cross-axis extent. Updates are the shared `diff` ops in `performBatchUpdates:` on the collection view's animator. AppKit doesn't re-size items itself after an animated batch or a content change, so the list feeds mis-sized visible items back through the layout's `invalidationContextForPreferredLayoutAttributes:`. `Stack` is a placeholder that renders an empty view and logs a warning.
 - **View registry** — AppKit `Flex` provides a `NativeViewRegistry<Retained<NSView>>` context so child `NativeView`s can insert/remove themselves from the flex tree.
 
 ### UIKit Backend (`ui-core/src/uikit/`)
