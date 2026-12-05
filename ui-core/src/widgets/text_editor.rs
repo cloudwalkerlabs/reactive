@@ -399,7 +399,8 @@ impl TextEditor {
     /// The IME committed or cancelled its marked text. The edit filter now
     /// sees the composition's net edit. Returns a correction to apply to the
     /// native text (already applied to the model) if the filter did not
-    /// accept it.
+    /// accept it. Ending a composition is a change either way: the revision
+    /// moves and observers are notified.
     pub fn end_composition(&self) -> Option<Edit> {
         let (composition, original) = {
             let mut inner = self.inner.borrow_mut();
@@ -421,8 +422,15 @@ impl TextEditor {
             (before, net)
         };
 
+        // The composition ended with nothing to correct: only it changed.
+        let cleared = || {
+            self.inner.borrow_mut().state.revision += 1;
+            self.notify();
+            None
+        };
+
         if net.is_noop(&before) {
-            return None;
+            return cleared();
         }
 
         let decision = {
@@ -444,7 +452,7 @@ impl TextEditor {
         };
 
         let wanted = match decision {
-            EditDecision::Accept => return None,
+            EditDecision::Accept => return cleared(),
             EditDecision::Reject => before,
             EditDecision::Replace(other) => {
                 let other = other.clamped_to(&before);
@@ -653,6 +661,25 @@ mod tests {
         editor.propose_edit(Edit::new(1..2, "か"), EditOrigin::Composition);
         assert_eq!(editor.end_composition(), None);
         assert_eq!(text(&editor), "aか");
+    }
+
+    #[test]
+    fn ending_a_composition_notifies_without_a_correction() {
+        let (_scope, editor) = editor("ab");
+        editor.propose_edit(Edit::new(1..2, "k"), EditOrigin::Composition);
+        let composing = editor.revision();
+        assert_eq!(editor.end_composition(), None);
+        assert_eq!(editor.composition(), None);
+        assert!(editor.revision() > composing);
+        assert_eq!(editor.changed.read(), editor.revision());
+
+        // Cancelled: the net edit is a no-op, but the composition still ends.
+        editor.propose_edit(Edit::new(1..2, "x"), EditOrigin::Composition);
+        editor.propose_edit(Edit::new(1..2, "k"), EditOrigin::Composition);
+        let composing = editor.revision();
+        assert_eq!(editor.end_composition(), None);
+        assert!(editor.revision() > composing);
+        assert_eq!(editor.changed.read(), editor.revision());
     }
 
     #[test]
