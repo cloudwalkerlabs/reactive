@@ -71,6 +71,7 @@ pub mod ui {
     pub type ImageCodec = <DefaultPlatform as Platform>::ImageCodec;
     pub type Label = <DefaultPlatform as Platform>::Label;
     pub type List = <DefaultPlatform as Platform>::List;
+    pub type LazyList = ui_core::widgets::LazyList<List>;
     pub type ProgressIndicator = <DefaultPlatform as Platform>::ProgressIndicator;
     pub type Slider = <DefaultPlatform as Platform>::Slider;
     pub type Stack = <DefaultPlatform as Platform>::Stack;
@@ -90,8 +91,9 @@ pub mod prelude {
     };
     pub use ui_core::widgets::{
         AlignContent, AlignItems, CommonModifiers, EdgeInsets, Edit, EditDecision, EditorState,
-        FlexDirection, FlexProps, FlexUnit, FlexWrap, JustifyContent, ListComparator, ListData,
-        ListOrientation, Modifier, Platform, Selection, TextAlignment, TextEditor, WithModifier,
+        FlexDirection, FlexProps, FlexUnit, FlexWrap, JustifyContent, LazyListBuilder,
+        ListComparator, ListData, ListOrientation, Modifier, Platform, Selection, TextAlignment,
+        TextEditor, WithModifier,
     };
     pub use ui_core::widgets::{
         Button as _, Flex as _, Image as _, ImageCodec as _, Label as _, List as _,

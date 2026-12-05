@@ -43,7 +43,7 @@ pub trait ListComparator<T> {
     fn is_same_item(&self, a: &T, b: &T) -> bool;
 }
 
-struct EqualComparator;
+pub(crate) struct EqualComparator;
 
 impl<T: PartialEq> ListComparator<T> for EqualComparator {
     fn are_content_the_same(&self, a: &T, b: &T) -> bool {

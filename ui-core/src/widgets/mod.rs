@@ -4,6 +4,7 @@ mod flex;
 mod image;
 mod image_codec;
 mod label;
+mod lazy_list;
 mod list;
 mod list_diff;
 mod modifier;
@@ -26,6 +27,7 @@ pub use flex::*;
 pub use image::Image;
 pub use image_codec::ImageCodec;
 pub use label::*;
+pub use lazy_list::{LazyList, LazyListBuilder};
 pub use list::{
     List, ListComparator, ListData, ListItems, ListOrientation, ListRow, RowFactory, row_content,
     row_factory,
