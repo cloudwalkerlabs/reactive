@@ -16,6 +16,7 @@ pub mod taffy;
 mod taffy_modifier;
 #[cfg(test)]
 mod taffy_tests;
+mod text_editor;
 mod text_input;
 mod window;
 
@@ -36,5 +37,6 @@ pub use platform::Platform;
 pub use progress_indicator::ProgressIndicator;
 pub use slider::Slider;
 pub use stack::*;
+pub use text_editor::*;
 pub use text_input::*;
 pub use window::*;

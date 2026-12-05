@@ -1,151 +1,180 @@
+//! `TextInput` on GTK: a `GtkTextView` that projects a [`TextEditor`].
+//!
+//! `GtkTextBuffer` can't take our own storage, so the buffer's `insert-text`
+//! and `delete-range` signals are handled before their default handlers: the
+//! editor accepts the edit (the default handler then applies it), rejects it
+//! (emission stops), or replaces it (emission stops and we apply the
+//! replacement). The IME's preedit stays out of the buffer until it is
+//! committed, so there is never a composition in the model.
+//!
+//! Selection changes are only reported after they happen (`mark-set`), so a
+//! selection the editor changes is corrected straight away.
+//!
+//! Changes the app makes to the editor are replayed into the buffer as range
+//! edits by an effect. Native undo is off.
+
+use crate::encoding::{byte_to_codepoint, codepoint_to_byte};
 use crate::widgets::{
-    Modifier, NativeView, PlatformTextType, TextCommand, TextInput, WithModifier,
+    Edit, EditOrigin, Modifier, NativeView, Selection, TextEditor, TextInput, WithModifier,
 };
-use futures::StreamExt;
-use futures::channel::mpsc::Receiver;
 use gtk4::prelude::*;
 use reactive_core::{Component, SetupContext, Signal};
-use std::cell::{Cell, RefCell};
-use std::fmt;
-use std::ops::Range;
+use std::cell::Cell;
 use std::rc::Rc;
 
 pub struct GtkTextInputWidget {
-    rx: Option<Receiver<TextCommand<GtkTextType>>>,
-    on_text_changed: Option<Box<dyn FnMut(&str)>>,
-    on_selection_changed: Option<Box<dyn FnMut(Range<usize>)>>,
+    editor: TextEditor,
     font_size: Option<Box<dyn Signal<Value = f64>>>,
     modifier: Modifier,
 }
 
-/// GTK's native text type: a UTF-8 `String` with codepoint-indexed offsets,
-/// matching GTK4's `GtkTextIter` offset semantics.
-#[derive(Clone, PartialEq, Eq)]
-pub struct GtkTextType(pub String);
+struct Shared {
+    editor: TextEditor,
+    view: gtk4::TextView,
+    /// The editor revision the buffer shows. `None` until the first sync.
+    synced: Cell<Option<u64>>,
+    /// Set while we change the buffer ourselves, so its signals stay quiet.
+    applying: Cell<bool>,
+}
 
-impl fmt::Display for GtkTextType {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+impl Shared {
+    fn buffer(&self) -> gtk4::TextBuffer {
+        self.view.buffer()
+    }
+
+    /// Run `f` with the buffer's signals ignored.
+    fn applying<R>(&self, f: impl FnOnce() -> R) -> R {
+        let was = self.applying.replace(true);
+        let r = f();
+        self.applying.set(was);
+        r
+    }
+
+    /// Show the editor's changes since the last sync. Returns whether there
+    /// were any.
+    fn sync(&self) -> bool {
+        let revision = self.editor.revision();
+        if self.synced.get() == Some(revision) {
+            return false;
+        }
+
+        self.applying(|| {
+            // Drop any preedit: it was typed against the old text.
+            self.view.reset_im_context();
+            let buffer = self.buffer();
+            match self.synced.get().and_then(|s| self.editor.changes_since(s)) {
+                Some(edits) => {
+                    let mut text = buffer_text(&buffer);
+                    for edit in edits {
+                        apply(&buffer, &text, &edit);
+                        text.replace_range(edit.range.clone(), &edit.text);
+                    }
+                }
+                None => {
+                    self.editor
+                        .with_state_untracked(|state| buffer.set_text(&state.text));
+                }
+            }
+        });
+        self.synced.set(Some(revision));
+        self.show_selection();
+        true
+    }
+
+    fn show_selection(&self) {
+        let buffer = self.buffer();
+        let (anchor, focus) = self.editor.with_state_untracked(|state| {
+            (
+                byte_to_codepoint(&state.text, state.selection.anchor),
+                byte_to_codepoint(&state.text, state.selection.focus),
+            )
+        });
+        let native = (
+            buffer.iter_at_mark(&buffer.selection_bound()).offset(),
+            buffer.iter_at_mark(&buffer.get_insert()).offset(),
+        );
+        if native != (anchor as i32, focus as i32) {
+            self.applying(|| {
+                buffer.select_range(
+                    &buffer.iter_at_offset(focus as i32),
+                    &buffer.iter_at_offset(anchor as i32),
+                );
+            });
+        }
+    }
+
+    /// Propose the buffer's selection to the editor, and show its answer.
+    fn propose_native_selection(&self) {
+        let buffer = self.buffer();
+        let anchor = buffer.iter_at_mark(&buffer.selection_bound()).offset();
+        let focus = buffer.iter_at_mark(&buffer.get_insert()).offset();
+        let proposed = self.editor.with_state_untracked(|state| {
+            Selection::new(
+                codepoint_to_byte(&state.text, anchor as usize),
+                codepoint_to_byte(&state.text, focus as usize),
+            )
+        });
+        self.editor.propose_selection(proposed);
+        self.synced.set(Some(self.editor.revision()));
+        self.show_selection();
+    }
+
+    /// Propose an edit whose range is in codepoints. Returns whether the
+    /// default handler should apply it.
+    fn propose(&self, start: i32, end: i32, text: &str) -> bool {
+        let proposed = self.editor.with_state_untracked(|state| {
+            Edit::new(
+                codepoint_to_byte(&state.text, start as usize)
+                    ..codepoint_to_byte(&state.text, end as usize),
+                text,
+            )
+        });
+        let before = buffer_text(&self.buffer());
+        let decided = self.editor.propose_edit(proposed.clone(), EditOrigin::User);
+        self.synced.set(Some(self.editor.revision()));
+        match decided {
+            Some(edit) if edit == proposed => true,
+            None => false,
+            Some(edit) => {
+                self.applying(|| apply(&self.buffer(), &before, &edit));
+                self.show_selection();
+                false
+            }
+        }
     }
 }
 
-impl From<&str> for GtkTextType {
-    fn from(s: &str) -> Self {
-        GtkTextType(s.to_owned())
-    }
+fn buffer_text(buffer: &gtk4::TextBuffer) -> String {
+    buffer
+        .text(&buffer.start_iter(), &buffer.end_iter(), true)
+        .into()
 }
 
-impl PlatformTextType for GtkTextType {
-    type RefType<'a> = &'a str;
-
-    fn len(&self) -> usize {
-        self.0.chars().count()
+/// Apply `edit`, whose range is in bytes of `text`, to a buffer reading `text`.
+fn apply(buffer: &gtk4::TextBuffer, text: &str, edit: &Edit) {
+    let start = byte_to_codepoint(text, edit.range.start) as i32;
+    let end = byte_to_codepoint(text, edit.range.end) as i32;
+    if start != end {
+        buffer.delete(
+            &mut buffer.iter_at_offset(start),
+            &mut buffer.iter_at_offset(end),
+        );
     }
-
-    fn replace(&self, range: Range<usize>, with: &Self::RefType<'_>) -> Self {
-        let byte_start = self
-            .0
-            .char_indices()
-            .nth(range.start)
-            .map(|(i, _)| i)
-            .unwrap_or(self.0.len());
-        let byte_end = self
-            .0
-            .char_indices()
-            .nth(range.end)
-            .map(|(i, _)| i)
-            .unwrap_or(self.0.len());
-        let mut s = self.0.clone();
-        s.replace_range(byte_start..byte_end, *with);
-        GtkTextType(s)
-    }
-
-    fn as_str(&self) -> Option<&str> {
-        Some(&self.0)
+    if !edit.text.is_empty() {
+        buffer.insert(&mut buffer.iter_at_offset(start), &edit.text);
     }
 }
 
 impl Component for GtkTextInputWidget {
     fn setup(self: Box<Self>, ctx: &mut SetupContext) {
         let Self {
-            rx,
-            on_text_changed,
-            on_selection_changed,
+            editor,
             font_size,
             modifier,
         } = *self;
 
-        let updating = Rc::new(Cell::new(false));
-        let on_text_changed = Rc::new(RefCell::new(on_text_changed));
-        let on_selection_changed = Rc::new(RefCell::new(on_selection_changed));
-
         let text_view = NativeView::from_parts(
-            {
-                let updating = updating.clone();
-                let on_text_changed = on_text_changed.clone();
-                let on_selection_changed = on_selection_changed.clone();
-
-                move |_| {
-                    let text_view = gtk4::TextView::new();
-                    let buffer = text_view.buffer();
-
-                    buffer.connect_changed({
-                        let updating = updating.clone();
-                        let on_text_changed = on_text_changed.clone();
-                        move |buffer| {
-                            if updating.get() {
-                                return;
-                            }
-
-                            let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), true);
-                            if let Some(on_text_changed) = &mut *on_text_changed.borrow_mut() {
-                                on_text_changed(text.as_str());
-                            }
-                        }
-                    });
-
-                    buffer.connect_mark_set({
-                        let updating = updating.clone();
-                        let on_selection_changed = on_selection_changed.clone();
-                        let last_selection = Rc::new(Cell::new(None::<(usize, usize)>));
-
-                        move |buffer, _, mark| {
-                            if updating.get() {
-                                return;
-                            }
-
-                            let Some(name) = mark.name() else {
-                                return;
-                            };
-                            if name != "insert" && name != "selection_bound" {
-                                return;
-                            }
-
-                            let selection = buffer
-                                .selection_bounds()
-                                .map(|(start, end)| {
-                                    (start.offset() as usize, end.offset() as usize)
-                                })
-                                .unwrap_or_else(|| {
-                                    let cursor = buffer.cursor_position() as usize;
-                                    (cursor, cursor)
-                                });
-
-                            if last_selection.replace(Some(selection)) == Some(selection) {
-                                return;
-                            }
-
-                            if let Some(on_selection_changed) =
-                                &mut *on_selection_changed.borrow_mut()
-                            {
-                                on_selection_changed(selection.0..selection.1);
-                            }
-                        }
-                    });
-
-                    text_view
-                }
-            },
+            |_| gtk4::TextView::new(),
             |view| view.upcast(),
             |_, _| {},
             modifier,
@@ -153,36 +182,82 @@ impl Component for GtkTextInputWidget {
         )
         .setup_in_component(ctx);
 
-        if let Some(rx) = rx {
-            let mut rx = Some(rx);
-            let command = ctx.create_stream(
-                None::<GtkTextType>,
-                || (),
-                move |_| {
-                    rx.take()
-                        .expect("text command stream should only be created once")
-                        .map(|command| match command {
-                            TextCommand::SetText(text) => text,
-                        })
-                        .map(Some)
-                },
-            );
-            let text_view = text_view.clone();
-            let updating = updating.clone();
-            ctx.create_effect(move |_, _| {
-                let Some(text) = command.read() else {
-                    return;
-                };
+        let shared = Rc::new(Shared {
+            editor,
+            view: text_view.clone(),
+            synced: Cell::new(None),
+            applying: Cell::new(false),
+        });
+        let buffer = text_view.buffer();
+        buffer.set_enable_undo(false);
 
-                let buffer = text_view.buffer();
-                let current = buffer.text(&buffer.start_iter(), &buffer.end_iter(), true);
-                if current.as_str() != text.0 {
-                    updating.set(true);
-                    buffer.set_text(&text.0);
-                    updating.set(false);
+        // Both signals run their default handler last, so these handlers
+        // see each edit before it lands.
+        buffer.connect_insert_text({
+            let shared = shared.clone();
+            move |buffer, location, text| {
+                if shared.applying.get() {
+                    return;
                 }
-            });
-        }
+                let at = location.offset();
+                let accepted = !shared.sync() && shared.propose(at, at, text);
+                if !accepted {
+                    buffer.stop_signal_emission_by_name("insert-text");
+                    // The buffer may have changed under `location`.
+                    *location = buffer.iter_at_mark(&buffer.get_insert());
+                }
+            }
+        });
+
+        buffer.connect_delete_range({
+            let shared = shared.clone();
+            move |buffer, start, end| {
+                if shared.applying.get() {
+                    return;
+                }
+                let range = (start.offset(), end.offset());
+                let accepted = !shared.sync() && shared.propose(range.0, range.1, "");
+                if !accepted {
+                    buffer.stop_signal_emission_by_name("delete-range");
+                }
+            }
+        });
+
+        buffer.connect_mark_set({
+            let shared = shared.clone();
+            move |buffer, _, mark| {
+                if shared.applying.get() {
+                    return;
+                }
+                if mark != &buffer.get_insert() && mark != &buffer.selection_bound() {
+                    return;
+                }
+                if !shared.sync() {
+                    shared.propose_native_selection();
+                }
+            }
+        });
+
+        // An accepted edit lands in the default handler, which moves the
+        // marks by their gravity; that is not always a caret after the
+        // edit, as the editor assumes (inserting at the end of a selection
+        // keeps its anchor). Once the edit is in, the marks are the truth.
+        buffer.connect_changed({
+            let shared = shared.clone();
+            move |_| {
+                if !shared.applying.get() {
+                    shared.propose_native_selection();
+                }
+            }
+        });
+
+        ctx.create_effect({
+            let shared = shared.clone();
+            move |_, _| {
+                shared.editor.with_state(|_| ());
+                shared.sync();
+            }
+        });
 
         if let Some(font_size) = font_size {
             let provider = gtk4::CssProvider::new();
@@ -199,25 +274,6 @@ impl Component for GtkTextInputWidget {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::GtkTextType;
-    use crate::widgets::PlatformTextType;
-
-    #[test]
-    fn text_type_uses_codepoint_offsets() {
-        let text = GtkTextType::from("aé🦀z");
-        assert_eq!(text.len(), 4);
-        assert_eq!(text.replace(1..3, &"X").0, "aXz");
-    }
-
-    #[test]
-    fn text_type_supports_insertion_at_end() {
-        let text = GtkTextType::from("hé");
-        assert_eq!(text.replace(2..2, &"llo").0, "héllo");
-    }
-}
-
 impl WithModifier for GtkTextInputWidget {
     fn modifier(mut self, modifier: Modifier) -> Self {
         self.modifier = modifier;
@@ -226,37 +282,12 @@ impl WithModifier for GtkTextInputWidget {
 }
 
 impl TextInput for GtkTextInputWidget {
-    type PlatformTextType = GtkTextType;
-
-    fn new() -> Self {
+    fn new(editor: TextEditor) -> Self {
         Self {
-            rx: None,
-            on_text_changed: None,
-            on_selection_changed: None,
+            editor,
             font_size: None,
             modifier: Modifier::default(),
         }
-    }
-
-    fn with_commander(mut self, rx: Receiver<TextCommand<Self::PlatformTextType>>) -> Self {
-        self.rx = Some(rx);
-        self
-    }
-
-    fn with_on_text_changed(
-        mut self,
-        on_change: impl FnMut(<Self::PlatformTextType as PlatformTextType>::RefType<'_>) + 'static,
-    ) -> Self {
-        self.on_text_changed = Some(Box::new(on_change));
-        self
-    }
-
-    fn with_on_selection_changed(
-        mut self,
-        on_selection_changed: impl FnMut(Range<usize>) + 'static,
-    ) -> Self {
-        self.on_selection_changed = Some(Box::new(on_selection_changed));
-        self
     }
 
     fn font_size(mut self, size: impl Signal<Value = f64> + 'static) -> Self {

@@ -5,11 +5,9 @@ use super::{PlaceholderView, VIEW_REGISTRY_KEY};
 use crate::android::JavaObject;
 use crate::widgets::{
     Alignment, List, ListComparator, ListData, ListOrientation, Modifier, NativeView,
-    PlatformTextType, ProgressIndicator, Slider, Stack, TextCommand, TextInput, WithModifier,
+    ProgressIndicator, Slider, Stack, TextEditor, TextInput, WithModifier,
 };
-use futures::channel::mpsc;
 use reactive_core::{Component, ReadStoredSignal, SetupContext, Signal};
-use std::fmt;
 use std::ops::Range;
 
 pub struct Unsupported {
@@ -104,59 +102,28 @@ impl Stack for Unsupported {
     }
 }
 
-impl TextInput for Unsupported {
-    type PlatformTextType = UnsupportedText;
+/// The `TextInput` placeholder. A type of its own, so `TextInput::new` in app
+/// code doesn't clash with the other traits `Unsupported` implements.
+pub struct UnsupportedTextInput(Unsupported);
 
-    fn new() -> Self {
-        Self::new("TextInput")
+impl WithModifier for UnsupportedTextInput {
+    fn modifier(self, modifier: Modifier) -> Self {
+        Self(self.0.modifier(modifier))
     }
+}
 
-    fn with_commander(self, _rx: mpsc::Receiver<TextCommand<UnsupportedText>>) -> Self {
-        self
+impl Component for UnsupportedTextInput {
+    fn setup(self: Box<Self>, ctx: &mut SetupContext) {
+        Box::new(self.0).setup(ctx)
     }
+}
 
-    fn with_on_text_changed(self, _on_change: impl FnMut(&str) + 'static) -> Self {
-        self
-    }
-
-    fn with_on_selection_changed(self, _on_change: impl FnMut(Range<usize>) + 'static) -> Self {
-        self
+impl TextInput for UnsupportedTextInput {
+    fn new(_editor: TextEditor) -> Self {
+        Self(Unsupported::new("TextInput"))
     }
 
     fn font_size(self, _size: impl Signal<Value = f64> + 'static) -> Self {
         self
-    }
-}
-
-#[derive(Clone, PartialEq, Eq)]
-pub struct UnsupportedText(String);
-
-impl fmt::Display for UnsupportedText {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl From<&str> for UnsupportedText {
-    fn from(s: &str) -> Self {
-        Self(s.to_owned())
-    }
-}
-
-impl PlatformTextType for UnsupportedText {
-    type RefType<'a> = &'a str;
-
-    fn len(&self) -> usize {
-        self.0.len()
-    }
-
-    fn replace(&self, range: Range<usize>, with: &&str) -> Self {
-        let mut s = self.0.clone();
-        s.replace_range(range, with);
-        Self(s)
-    }
-
-    fn as_str(&self) -> Option<&str> {
-        Some(&self.0)
     }
 }

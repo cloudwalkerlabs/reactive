@@ -1,155 +1,322 @@
-use crate::widgets::{Modifier, NativeView, PlatformTextType, TextCommand, WithModifier};
-use derive_more::Display;
-use futures::channel::mpsc::Receiver;
+//! `TextInput` on AppKit: an `NSTextView` that projects a [`TextEditor`].
+//!
+//! The view is its own delegate. Every edit reaches
+//! `textView:shouldChangeTextInRange:replacementString:` before it lands, where
+//! the editor accepts, rejects or replaces it; every selection change reaches
+//! `textView:willChangeSelectionFromCharacterRange:toCharacterRange:`, where
+//! the editor picks the selection to show. Marked text is proposed as a
+//! composition (the `setMarkedText:` override flags it), and the editor's
+//! verdict on the whole composition is applied once it is committed.
+//!
+//! Changes the app makes to the editor are replayed into the view as range
+//! edits by an effect. Native undo is off.
+
+use super::flex::invalidate_layout;
+use crate::encoding::{byte_to_utf16_offset, utf16_to_byte_offset};
+use crate::widgets::{Edit, EditOrigin, Modifier, NativeView, Selection, TextEditor, WithModifier};
 use objc2::rc::Retained;
-use objc2::runtime::ProtocolObject;
+use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
-use objc2_app_kit::{NSTextDelegate, NSTextView, NSTextViewDelegate};
-use objc2_foundation::{
-    NSMutableCopying, NSNotification, NSObject, NSObjectProtocol, NSRange, NSString,
-};
+use objc2_app_kit::{NSFont, NSTextDelegate, NSTextInputClient, NSTextView, NSTextViewDelegate};
+use objc2_foundation::{NSNotification, NSObjectProtocol, NSRange, NSString};
 use reactive_core::{Component, SetupContext, Signal};
-use std::cell::RefCell;
+use std::cell::{Cell, OnceCell};
 use std::ops::Range;
 
-#[derive(Default)]
 pub struct TextInput {
-    on_text_changed: Option<Box<dyn FnMut(&NSString)>>,
-    on_selection_changed: Option<Box<dyn FnMut(Range<usize>)>>,
-    commander: Option<Receiver<TextCommand<AppkitString>>>,
+    editor: TextEditor,
     font_size: Option<Box<dyn Signal<Value = f64>>>,
     modifier: Modifier,
 }
 
 pub type TextView = TextInput;
 
-struct TextViewDelegateIvars {
-    on_text_changed: RefCell<Option<Box<dyn FnMut(&NSString)>>>,
-    on_selection_changed: RefCell<Option<Box<dyn FnMut(Range<usize>)>>>,
+struct Shared {
+    editor: TextEditor,
+    /// The editor revision the view shows. `None` until the first sync.
+    synced: Cell<Option<u64>>,
+    /// Set while we change the view ourselves, so its callbacks stay quiet.
+    applying: Cell<bool>,
+    /// Set while the input method is setting marked text.
+    marking: Cell<bool>,
+}
+
+#[derive(Default)]
+struct Ivars {
+    shared: OnceCell<Shared>,
 }
 
 define_class!(
-    #[unsafe(super(NSObject))]
+    #[unsafe(super(NSTextView))]
     #[thread_kind = MainThreadOnly]
-    #[ivars = TextViewDelegateIvars]
-    #[name = "ReactiveTextViewDelegate"]
-    struct TextViewDelegate;
+    #[ivars = Ivars]
+    #[name = "ReactiveTextView"]
+    struct ReactiveTextView;
 
-    unsafe impl NSObjectProtocol for TextViewDelegate {}
+    unsafe impl NSObjectProtocol for ReactiveTextView {}
 
-    unsafe impl NSTextDelegate for TextViewDelegate {
+    impl ReactiveTextView {
+        #[unsafe(method(setMarkedText:selectedRange:replacementRange:))]
+        unsafe fn set_marked_text(
+            &self,
+            string: &AnyObject,
+            selected: NSRange,
+            replacement: NSRange,
+        ) {
+            let shared = self.shared();
+            let was_marking = shared.marking.replace(true);
+            unsafe {
+                let _: () = msg_send![
+                    super(self),
+                    setMarkedText: string,
+                    selectedRange: selected,
+                    replacementRange: replacement
+                ];
+            }
+            shared.marking.set(was_marking);
+            // Setting empty marked text cancels the composition without a
+            // text change, so there is no `textDidChange:` to end it.
+            if !self.hasMarkedText() {
+                self.end_composition();
+            }
+        }
+
+        #[unsafe(method(unmarkText))]
+        fn unmark_text(&self) {
+            unsafe {
+                let _: () = msg_send![super(self), unmarkText];
+            }
+            self.end_composition();
+        }
+    }
+
+    unsafe impl NSTextDelegate for ReactiveTextView {
         #[unsafe(method(textDidChange:))]
-        fn text_did_change(&self, notification: &NSNotification) {
-            let Some(text_view) = notification
-                .object()
-                .and_then(|object| object.downcast::<NSTextView>().ok())
-            else {
-                return;
-            };
-
-            let string = text_view.string();
-            if let Some(on_text_changed) = &mut *self.ivars().on_text_changed.borrow_mut() {
-                on_text_changed(&string);
+        fn text_did_change(&self, _notification: &NSNotification) {
+            if !self.hasMarkedText() {
+                self.end_composition();
             }
         }
     }
 
-    unsafe impl NSTextViewDelegate for TextViewDelegate {
-        #[unsafe(method(textViewDidChangeSelection:))]
-        fn text_view_did_change_selection(&self, notification: &NSNotification) {
-            let Some(text_view) = notification
-                .object()
-                .and_then(|object| object.downcast::<NSTextView>().ok())
-            else {
-                return;
-            };
+    unsafe impl NSTextViewDelegate for ReactiveTextView {
+        #[unsafe(method(textView:shouldChangeTextInRange:replacementString:))]
+        fn should_change_text(
+            &self,
+            _text_view: &NSTextView,
+            range: NSRange,
+            replacement: Option<&NSString>,
+        ) -> bool {
+            self.propose_edit(range, replacement)
+        }
 
-            let selected_range = text_view.selectedRange();
-            if let Some(on_selection_changed) = &mut *self.ivars().on_selection_changed.borrow_mut()
-            {
-                on_selection_changed(
-                    selected_range.location..selected_range.location + selected_range.length,
-                );
+        #[unsafe(method(textView:willChangeSelectionFromCharacterRange:toCharacterRange:))]
+        fn will_change_selection(
+            &self,
+            _text_view: &NSTextView,
+            _old: NSRange,
+            new: NSRange,
+        ) -> NSRange {
+            let shared = self.shared();
+            if shared.applying.get() {
+                return new;
             }
+            if self.sync() {
+                return self.model_selection();
+            }
+            let editor = &shared.editor;
+            let proposed = editor.with_state_untracked(|state| {
+                let range = byte_range(&state.text, new);
+                Selection::new(range.start, range.end)
+            });
+            let decided = editor.propose_selection(proposed);
+            shared.synced.set(Some(editor.revision()));
+            editor.with_state_untracked(|state| utf16_range(&state.text, decided.range()))
         }
     }
 );
 
-impl TextViewDelegate {
-    fn new(
-        mtm: MainThreadMarker,
-        on_text_changed: Option<Box<dyn FnMut(&NSString)>>,
-        on_selection_changed: Option<Box<dyn FnMut(Range<usize>)>>,
-    ) -> Retained<Self> {
-        let this = Self::alloc(mtm).set_ivars(TextViewDelegateIvars {
-            on_text_changed: RefCell::new(on_text_changed),
-            on_selection_changed: RefCell::new(on_selection_changed),
+impl ReactiveTextView {
+    fn new(mtm: MainThreadMarker, editor: TextEditor) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(Ivars::default());
+        let this: Retained<Self> = unsafe { msg_send![super(this), init] };
+        let _ = this.ivars().shared.set(Shared {
+            editor,
+            synced: Cell::new(None),
+            applying: Cell::new(false),
+            marking: Cell::new(false),
         });
-        unsafe { msg_send![super(this), init] }
+        this.setRichText(false);
+        this.setAllowsUndo(false);
+        this.setDelegate(Some(ProtocolObject::from_ref(&*this)));
+        this
+    }
+
+    fn propose_edit(&self, range: NSRange, replacement: Option<&NSString>) -> bool {
+        let shared = self.shared();
+        if shared.applying.get() {
+            return true;
+        }
+        // Attribute-only changes have no replacement string.
+        let Some(replacement) = replacement else {
+            return true;
+        };
+        // An app edit the effect has not shown yet: show it, and drop
+        // this edit, whose range refers to the old text.
+        if self.sync() {
+            return false;
+        }
+
+        let editor = &shared.editor;
+        let proposed = editor.with_state_untracked(|state| {
+            Edit::new(byte_range(&state.text, range), replacement.to_string())
+        });
+        let origin = if shared.marking.get() || self.hasMarkedText() {
+            EditOrigin::Composition
+        } else {
+            EditOrigin::User
+        };
+
+        // The text before the edit, in case we apply a different one.
+        let before = self.string().to_string();
+        let decided = editor.propose_edit(proposed.clone(), origin);
+        shared.synced.set(Some(editor.revision()));
+
+        match decided {
+            Some(edit) if edit == proposed => true,
+            None => false,
+            Some(edit) => {
+                self.apply_edits(before, [edit]);
+                self.show_selection();
+                false
+            }
+        }
+    }
+
+    fn shared(&self) -> &Shared {
+        self.ivars().shared.get().expect("set in new")
+    }
+
+    /// Show the editor's changes since the last sync. Returns whether there
+    /// were any.
+    fn sync(&self) -> bool {
+        let shared = self.shared();
+        let editor = &shared.editor;
+        let revision = editor.revision();
+        if shared.synced.get() == Some(revision) {
+            return false;
+        }
+
+        let applying = shared.applying.replace(true);
+        if self.hasMarkedText() {
+            // The app changed the text under a composition: tell the input
+            // method before the marked text moves.
+            if let Some(context) = self.inputContext() {
+                context.discardMarkedText();
+            }
+            unsafe {
+                let _: () = msg_send![super(self), unmarkText];
+            }
+        }
+
+        match shared.synced.get().and_then(|s| editor.changes_since(s)) {
+            Some(edits) => self.apply_edits(self.string().to_string(), edits),
+            None => {
+                let text = editor.with_state_untracked(|state| state.text.clone());
+                self.setString(&NSString::from_str(&text));
+            }
+        }
+        shared.applying.set(applying);
+        shared.synced.set(Some(revision));
+        self.show_selection();
+        invalidate_layout(self);
+        true
+    }
+
+    /// Apply `edits`, whose ranges are byte offsets into `text` as each finds
+    /// it, to the native text, which currently reads `text`.
+    fn apply_edits(&self, mut text: String, edits: impl IntoIterator<Item = Edit>) {
+        let shared = self.shared();
+        let applying = shared.applying.replace(true);
+        for edit in edits {
+            let range = utf16_range(&text, edit.range.clone());
+            self.replaceCharactersInRange_withString(range, &NSString::from_str(&edit.text));
+            text.replace_range(edit.range, &edit.text);
+        }
+        shared.applying.set(applying);
+    }
+
+    fn model_selection(&self) -> NSRange {
+        self.shared()
+            .editor
+            .with_state_untracked(|state| utf16_range(&state.text, state.selection.range()))
+    }
+
+    fn show_selection(&self) {
+        let shared = self.shared();
+        let range = self.model_selection();
+        let applying = shared.applying.replace(true);
+        self.setSelectedRange(range);
+        shared.applying.set(applying);
+    }
+
+    fn end_composition(&self) {
+        let shared = self.shared();
+        if shared.applying.get() {
+            return;
+        }
+        let editor = &shared.editor;
+        let before = self.string().to_string();
+        if let Some(correction) = editor.end_composition() {
+            self.apply_edits(before, [correction]);
+            self.show_selection();
+        }
+        shared.synced.set(Some(editor.revision()));
     }
 }
 
-#[derive(Clone, Display, PartialEq, Eq, Hash)]
-pub struct AppkitString(Retained<NSString>);
-
-impl<'a> From<&'a str> for AppkitString {
-    fn from(value: &'a str) -> Self {
-        Self(NSString::from_str(value))
-    }
+fn byte_range(text: &str, range: NSRange) -> Range<usize> {
+    utf16_to_byte_offset(text, range.location)
+        ..utf16_to_byte_offset(text, range.location + range.length)
 }
 
-unsafe impl Send for AppkitString {}
-unsafe impl Sync for AppkitString {}
-
-impl PlatformTextType for AppkitString {
-    type RefType<'a> = &'a NSString;
-
-    fn len(&self) -> usize {
-        self.0.len()
-    }
-
-    fn replace(&self, range: Range<usize>, with: &Self::RefType<'_>) -> Self {
-        let s = self.0.mutableCopy();
-        s.replaceCharactersInRange_withString(NSRange::new(range.start, range.end), with);
-        Self(s.into_super())
-    }
-
-    fn as_str(&self) -> Option<&str> {
-        None
-    }
+fn utf16_range(text: &str, range: Range<usize>) -> NSRange {
+    let start = byte_to_utf16_offset(text, range.start);
+    NSRange::new(start, byte_to_utf16_offset(text, range.end) - start)
 }
 
 impl Component for TextInput {
     fn setup(self: Box<Self>, ctx: &mut SetupContext) {
         let Self {
-            on_text_changed,
-            on_selection_changed,
-            commander: _,
-            font_size: _,
+            editor,
+            font_size,
             modifier,
         } = *self;
 
         let text_view = NativeView::from_parts(
-            |_| NSTextView::new(MainThreadMarker::new().unwrap()),
-            |v| v.into_super().into_super(),
+            move |_| ReactiveTextView::new(MainThreadMarker::new().unwrap(), editor),
+            |v| v.into_super().into_super().into_super(),
             |_, _| {},
             modifier,
             &super::VIEW_REGISTRY_KEY,
         )
         .setup_in_component(ctx);
 
-        if on_text_changed.is_some() || on_selection_changed.is_some() {
-            let delegate = TextViewDelegate::new(
-                MainThreadMarker::new().expect("must be on main thread"),
-                on_text_changed,
-                on_selection_changed,
-            );
-            text_view.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
-            ctx.on_cleanup(move || {
-                text_view.setDelegate(None);
-                drop(delegate);
+        if let Some(font_size) = font_size {
+            let text_view = text_view.clone();
+            ctx.create_effect(move |_, _| {
+                text_view.setFont(Some(&NSFont::systemFontOfSize(font_size.read())));
+                invalidate_layout(&text_view);
             });
         }
+
+        let view = text_view.clone();
+        ctx.create_effect(move |_, _| {
+            view.shared().editor.with_state(|_| ());
+            view.sync();
+        });
+
+        ctx.on_cleanup(move || text_view.setDelegate(None));
     }
 }
 
@@ -161,32 +328,12 @@ impl WithModifier for TextInput {
 }
 
 impl crate::widgets::TextInput for TextInput {
-    type PlatformTextType = AppkitString;
-
-    fn new() -> Self {
-        Self::default()
-    }
-
-    fn with_commander(mut self, rx: Receiver<TextCommand<Self::PlatformTextType>>) -> Self {
-        self.commander.replace(rx);
-        self
-    }
-
-    fn with_on_text_changed(
-        mut self,
-        on_change: impl FnMut(<Self::PlatformTextType as PlatformTextType>::RefType<'_>) + 'static,
-    ) -> Self {
-        self.on_text_changed.replace(Box::new(on_change));
-        self
-    }
-
-    fn with_on_selection_changed(
-        mut self,
-        on_selection_changed: impl FnMut(Range<usize>) + 'static,
-    ) -> Self {
-        self.on_selection_changed
-            .replace(Box::new(on_selection_changed));
-        self
+    fn new(editor: TextEditor) -> Self {
+        Self {
+            editor,
+            font_size: None,
+            modifier: Modifier::default(),
+        }
     }
 
     fn font_size(mut self, size: impl Signal<Value = f64> + 'static) -> Self {
