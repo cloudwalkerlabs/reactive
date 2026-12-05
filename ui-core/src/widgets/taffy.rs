@@ -200,15 +200,7 @@ impl<N: 'static> FlexTaffyContainer<N> {
         known_dimensions: Size<Option<f32>>,
         available_space: Size<AvailableSpace>,
     ) -> Size<f32> {
-        let inset = self
-            .root
-            .as_ref()
-            .and_then(|root| root.modifier.get_paddings().read())
-            .map(|paddings| Size {
-                width: (paddings.left + paddings.right) as f32,
-                height: (paddings.top + paddings.bottom) as f32,
-            })
-            .unwrap_or(Size::ZERO);
+        let inset = self.root_padding();
         let output = self.compute_layout(
             RunMode::ComputeSize,
             known_dimensions,
@@ -226,6 +218,18 @@ impl<N: 'static> FlexTaffyContainer<N> {
             width: (output.size.width - inset.width).max(0.0),
             height: (output.size.height - inset.height).max(0.0),
         }
+    }
+
+    /// The root modifier's padding, summed per axis.
+    pub fn root_padding(&self) -> Size<f32> {
+        self.root
+            .as_ref()
+            .and_then(|root| root.modifier.get_paddings().read())
+            .map(|paddings| Size {
+                width: (paddings.left + paddings.right) as f32,
+                height: (paddings.top + paddings.bottom) as f32,
+            })
+            .unwrap_or(Size::ZERO)
     }
 
     pub fn new(
