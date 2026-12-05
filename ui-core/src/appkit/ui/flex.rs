@@ -21,9 +21,13 @@ struct ViewRegistry {
 
 impl NativeViewRegistry<Retained<NSView>> for ViewRegistry {
     fn update_view(&self, component_id: ComponentId, view: Retained<NSView>, modifier: Modifier) {
-        let mut tree = self.tree.borrow_mut();
-        let next = tree.insert_child(view.clone(), modifier, component_id);
-        let root_view = tree.root_view().unwrap();
+        // Release the tree before calling AppKit: invalidating may measure this
+        // Flex again synchronously, which borrows the tree.
+        let (next, root_view) = {
+            let mut tree = self.tree.borrow_mut();
+            let next = tree.insert_child(view.clone(), modifier, component_id);
+            (next, tree.root_view().unwrap().clone())
+        };
         // Subview order is z-order and accessibility order: keep it in
         // component order by placing the view below its next sibling, or on
         // top when it is last. `.Below` relative to nil would put it below
@@ -39,19 +43,21 @@ impl NativeViewRegistry<Retained<NSView>> for ViewRegistry {
         root_view.setNeedsLayout(true);
         root_view.setNeedsUpdateConstraints(true);
         root_view.invalidateIntrinsicContentSize();
-        invalidate_layout(root_view);
+        invalidate_layout(&root_view);
     }
 
     fn clear_view(&self, _component_id: ComponentId, view: Retained<NSView>) {
-        let mut tree = self.tree.borrow_mut();
-        tree.remove_child(&view);
-
-        let root_view = tree.root_view().unwrap();
+        // See `update_view`: no tree borrow across AppKit calls.
+        let root_view = {
+            let mut tree = self.tree.borrow_mut();
+            tree.remove_child(&view);
+            tree.root_view().unwrap().clone()
+        };
         view.removeFromSuperview();
         root_view.setNeedsLayout(true);
         root_view.setNeedsUpdateConstraints(true);
         root_view.invalidateIntrinsicContentSize();
-        invalidate_layout(root_view);
+        invalidate_layout(&root_view);
     }
 }
 
