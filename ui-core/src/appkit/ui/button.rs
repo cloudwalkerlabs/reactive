@@ -1,6 +1,7 @@
+use super::flex::invalidate_layout;
 use crate::apple::action_target::ActionTarget;
 use crate::widgets::NativeView;
-use crate::{apple_view_props, widgets};
+use crate::{Prop, apple_view_props, widgets};
 use objc2::rc::Retained;
 use objc2::{ClassType, sel};
 use objc2_app_kit::{NSButton, NSView};
@@ -11,11 +12,15 @@ pub type Button = NativeView<Retained<NSView>, Retained<NSButton>>;
 
 apple_view_props! {
     Button on NSButton {
-        title: String;
         pub enabled: bool;
         pub highlighted: bool;
     }
 }
+
+pub static PROP_TITLE: Prop<Button, Retained<NSButton>, String> = Prop::new(|view, title| {
+    view.setTitle(&NSString::from_str(&title));
+    invalidate_layout(view);
+});
 
 impl widgets::Button for Button {
     fn new(title: impl Signal<Value = String> + 'static, on_click: impl Fn() + 'static) -> Self {

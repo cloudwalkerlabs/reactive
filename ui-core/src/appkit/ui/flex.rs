@@ -39,6 +39,7 @@ impl NativeViewRegistry<Retained<NSView>> for ViewRegistry {
         root_view.setNeedsLayout(true);
         root_view.setNeedsUpdateConstraints(true);
         root_view.invalidateIntrinsicContentSize();
+        invalidate_layout(root_view);
     }
 
     fn clear_view(&self, _component_id: ComponentId, view: Retained<NSView>) {
@@ -50,6 +51,7 @@ impl NativeViewRegistry<Retained<NSView>> for ViewRegistry {
         root_view.setNeedsLayout(true);
         root_view.setNeedsUpdateConstraints(true);
         root_view.invalidateIntrinsicContentSize();
+        invalidate_layout(root_view);
     }
 }
 
@@ -220,6 +222,7 @@ impl ReactiveFlexView {
         }
     }
 
+    /// This view's size, padding included.
     fn measure(
         &self,
         known_dimensions: Size<Option<f32>>,
@@ -235,21 +238,38 @@ impl ReactiveFlexView {
             )
         })
     }
+
+    /// This view's size inside its padding, as a leaf of a parent Flex.
+    fn measure_as_leaf(
+        &self,
+        known_dimensions: Size<Option<f32>>,
+        available_space: Size<AvailableSpace>,
+    ) -> Size<f32> {
+        let mut tree = self.ivars().tree.borrow_mut();
+        self.run_tracking(|| tree.measure_as_leaf(known_dimensions, available_space))
+    }
 }
 
 pub type Flex = CommonFlex<Retained<NSView>>;
 
-/// A nested flex's size feeds its parent flex's layout, which AppKit doesn't
-/// redo by itself: dirty every enclosing flex view as well.
-fn invalidate_ancestors(view: &NSView) {
+/// Dirties every view up to and including the first one that is not a Flex,
+/// since a Flex's size can depend on `view`'s. Call it when a prop changes a
+/// view's natural size: the frames Flex sets are not recomputed by
+/// `invalidateIntrinsicContentSize` alone. A list cell is the usual non-Flex
+/// end, and it resizes itself when its intrinsic size is invalidated.
+pub(crate) fn invalidate_layout(view: &NSView) {
     // SAFETY: called on the main thread; `superview` returns a retained
     // reference, so it stays valid while we walk up.
     let mut current = unsafe { view.superview() };
     while let Some(parent) = current {
-        let Some(flex) = parent.downcast_ref::<ReactiveFlexView>() else {
-            break;
-        };
-        flex.mark_layout_dirty();
+        match parent.downcast_ref::<ReactiveFlexView>() {
+            Some(flex) => flex.mark_layout_dirty(),
+            None => {
+                parent.invalidateIntrinsicContentSize();
+                parent.setNeedsLayout(true);
+                break;
+            }
+        }
         current = unsafe { parent.superview() };
     }
 }
@@ -276,9 +296,10 @@ fn measure_native_view(
     known_dimensions: Size<Option<f32>>,
     available_space: Size<AvailableSpace>,
 ) -> Size<f32> {
-    // If we are measuring our own, just use measure
+    // A nested Flex applies its own padding, which taffy also adds around a
+    // leaf: measure it inside its padding.
     if let Some(v) = v.downcast_ref::<ReactiveFlexView>() {
-        return v.measure(known_dimensions, available_space).size;
+        return v.measure_as_leaf(known_dimensions, available_space);
     }
 
     match (
@@ -307,6 +328,19 @@ fn measure_native_view(
             let width = size_that_fits(v, CGFloat::INFINITY, height.into()).width;
             Size { width, height }
         }
+    }
+}
+
+/// `view`'s whole size, padding included, for a container that isn't a Flex
+/// (a list item, say).
+pub(crate) fn measure_view(
+    view: &Retained<NSView>,
+    known_dimensions: Size<Option<f32>>,
+    available_space: Size<AvailableSpace>,
+) -> Size<f32> {
+    match view.downcast_ref::<ReactiveFlexView>() {
+        Some(flex) => flex.measure(known_dimensions, available_space).size,
+        None => measure_native_view(view, known_dimensions, available_space),
     }
 }
 
@@ -368,7 +402,7 @@ impl Component for Flex {
         let tracker = ctx.create_fn_tracking(move || {
             if let Some(my_view) = my_view_weak.load() {
                 my_view.mark_layout_dirty();
-                invalidate_ancestors(&my_view);
+                invalidate_layout(&my_view);
             }
         });
         my_view.set_layout_tracker(tracker);

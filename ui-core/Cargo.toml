@@ -70,6 +70,8 @@ objc2-app-kit = { version = "0.3", optional = true, features = [
     "NSSlider",
     "NSCollectionView",
     "NSCollectionViewFlowLayout",
+    "NSCollectionViewCompositionalLayout",
+    "NSColor",
     "NSCollectionViewLayout",
     "NSTableView",
     "NSTableColumn",
