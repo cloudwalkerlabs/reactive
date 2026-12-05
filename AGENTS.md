@@ -35,6 +35,7 @@ resources-build/          — Build-time resource utilities
 reactive/                 — App-facing facade: re-exports, DefaultPlatform, prelude, `app!` entry macro
 cargo-reactive/           — `cargo reactive` CLI: new/run/build/eject; Gradle and Xcode project templates
 examples/flex-demo/       — Shared flex demo app (desktop, Android, iOS) built with `cargo reactive`
+examples/list-demo/       — Shared list demo app: vertical and horizontal lists with inserts, removes, moves and content changes
 android-lib/              — Java support classes for the Android backend
 reactive-gradle-plugin/   — `com.reactive.android` Gradle plugin: cargo-ndk per variant, adds android-lib
 ```
@@ -155,7 +156,7 @@ Effects are physically moved out of `ComponentScope.active_effects` via `extract
 - **`Prop<FrameworkType, Target, ValueType>`** (`prop.rs`) — Static prop descriptor wrapping a setter function. `bind()` creates an effect that applies the signal value to the native target.
 - **Modifiers** — `Modifier` / `ModifierKey` plus common size and padding modifiers. `SizeSpec::Fixed` maps to Taffy `Dimension::length`; unspecified maps to `auto`.
 - **Flex layout** — Shared `FlexProps` and item modifier keys (`flex_grow`, `flex_shrink`, `flex_basis`, `align_self`) feed into the Taffy-backed layout bridge.
-- **Lists** (`list.rs`, `list_diff.rs`) — the `List` trait (data signal + per-item factory taking a `ReadStoredSignal<I>`, optional `ListComparator`). Backends share `ListRow` (sets up one row component under the list, captures its native view through a private registry, disposes on drop, and takes recycled items through `set_item`) and `row_content::<Flex>` (wraps a row in a column Flex so it has exactly one view). `diff()` returns `DiffOp`s; `DiffResult::old_index_for_new` maps each new item to the old one it continues.
+- **Lists** (`list.rs`, `list_diff.rs`) — the `List` trait (data signal + per-item factory taking a `ReadStoredSignal<I>`, optional `ListComparator`). Backends share `ListRow` (sets up one row component under the list, captures its native view through a private registry, disposes on drop, and takes recycled items through `set_item`) and `row_content::<Flex>` (wraps a row in a column Flex so it has exactly one view). `diff()` returns `DiffOp`s; `DiffResult::old_index_for_new` maps each new item to the old one it continues, and `sequential_updates()` turns that into in-order remove/insert/move/change steps (what `RecyclerView` notifications need).
 - **Encoding** (`encoding.rs`) — Helpers for platform text offset conversions: Apple/Android use UTF-16 code units; GTK uses Unicode codepoints.
 
 ### Taffy Layout (`ui-core/src/widgets/taffy.rs`)
@@ -194,10 +195,11 @@ Classic `android.view.View` backend; Rust owns real views via JNI (`jni` crate, 
 - **Entry point** — `ui_core::android_main!(setup_fn)` expands to `JNI_OnLoad`, which registers native methods and stores the setup fn. `com.reactive.ReactiveActivity` (named by `com.reactive.lib_name` manifest meta-data) calls `nativeCreate`/`nativeDestroy`; the activity is provided via the `ACTIVITY` context key.
 - **Tick loop** (`app.rs`) — a pipe registered on the main thread's `ALooper`; wakers (any thread) write one byte, the looper callback ticks the scope inside a JNI local frame.
 - **`java.rs`** — `JavaObject` (`GlobalRef` wrapper) and call helpers; Java exceptions are described and cleared before panicking. Panics are logged to logcat (tag `reactive`).
-- **Widgets** (`ui/`) — `Label` (TextView), `Image` (ImageView, `BitmapCodec` via `BitmapFactory`), `Button` (click via `NativeCallback`), `Flex`, `Window` (activity content `FrameLayout` with `fitsSystemWindows`, title). ProgressIndicator/Slider/Stack/TextInput/List are `Unsupported` placeholders.
+- **Widgets** (`ui/`) — `Label` (TextView), `Image` (ImageView, `BitmapCodec` via `BitmapFactory`), `Button` (click via `NativeCallback`), `Flex`, `List` (see below), `Window` (activity content `FrameLayout` with `fitsSystemWindows`, title). ProgressIndicator/Slider/Stack/TextInput are `Unsupported` placeholders.
+- **List** (`ui/list.rs`) — a `RecyclerView` whose `com.reactive.ReactiveListAdapter` hosts one shared `ListRow` per view holder. List changes become `notifyItem*` calls via `sequential_updates`. A recycled row ticks at once through `app::tick_now`, and the adapter's pool reports dropped holders so their rows are disposed.
 - **Custom layouts** — `com.reactive.ReactiveLayout` (ViewGroup) forwards `onMeasure`/`onLayout` to any Rust `ViewGroupLayout` installed with `layout::attach` (`ui-core/src/android/ui/layout.rs`).
 - **Flex** — a `ViewGroupLayout` that runs `FlexTaffyContainer` in dp and measures children with `View.measure` (min-content approximated as `AT_MOST 0`).
-- **`android-lib/`** — Java only (`ReactiveActivity`, `ReactiveLayout`, `NativeCallback`); no Kotlin plugin needed.
+- **`android-lib/`** — Java only (`ReactiveActivity`, `ReactiveLayout`, `ReactiveListAdapter`, `NativeCallback`); no Kotlin plugin needed. Its one dependency, `androidx.recyclerview`, is `api`, so apps get it too.
 - **Demo** — `cargo reactive run --target android -p flex-demo`; requires `cargo-ndk`. See docs/getting-started.md.
 
 ### GTK Backend (`ui-core/src/gtk/`)

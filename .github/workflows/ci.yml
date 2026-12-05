@@ -65,6 +65,12 @@ jobs:
           - name: flex-demo android
             target: aarch64-linux-android
             args: -p flex-demo
+          - name: list-demo macos
+            target: aarch64-apple-darwin
+            args: -p list-demo
+          - name: list-demo android
+            target: aarch64-linux-android
+            args: -p list-demo
     steps:
       - uses: actions/checkout@v4
       - name: Install GTK 4

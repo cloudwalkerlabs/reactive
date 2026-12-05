@@ -27,6 +27,11 @@ android {
     }
 }
 
+dependencies {
+    // `List` is a RecyclerView; apps get it through this library.
+    api("androidx.recyclerview:recyclerview:1.4.0")
+}
+
 // `./gradlew publishToMavenLocal` publishes com.reactive:android-lib:0.1.0.
 publishing {
     publications {

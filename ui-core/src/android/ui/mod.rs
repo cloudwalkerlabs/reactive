@@ -8,6 +8,7 @@ pub mod flex;
 pub mod image;
 pub mod label;
 pub mod layout;
+pub mod list;
 pub mod platform;
 pub mod unsupported;
 pub mod window;
@@ -17,6 +18,9 @@ pub(crate) static VIEW_REGISTRY_KEY: ContextKey<Rc<dyn NativeViewRegistry<JavaOb
 
 /// The hosting `android.app.Activity`, provided at the root of the tree.
 pub static ACTIVITY: ContextKey<JavaObject> = ContextKey::new();
+
+/// Wakes the activity's tick loop; provided at the root next to [`ACTIVITY`].
+pub(crate) static TICK_WAKER: ContextKey<std::task::Waker> = ContextKey::new();
 
 pub(crate) fn activity(ctx: &SetupContext) -> JavaObject {
     ctx.use_context(&ACTIVITY)
@@ -68,6 +72,8 @@ java_view_types! {
     FlexLayout,
     /// `android.widget.FrameLayout` hosting the activity content.
     ContentFrame,
+    /// `androidx.recyclerview.widget.RecyclerView` showing a [`list::ListView`].
+    RecyclerView,
     /// A plain `android.view.View` standing in for unimplemented widgets.
     PlaceholderView,
 }

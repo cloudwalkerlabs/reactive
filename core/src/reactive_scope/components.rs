@@ -21,7 +21,23 @@ impl ReactiveScope {
         // Remove the component in a short borrow, then drop the borrow before
         // recursing or calling cleanup fns (which are user code and may call
         // back into the scope).
-        let component = { self.0.borrow_mut().components.remove(id) };
+        let component = {
+            let mut data = self.0.borrow_mut();
+            let component = data.components.remove(id);
+            // Unlink from the parent, unless the parent is going too. Without
+            // this, a parent that outlives many children (a list recycling
+            // rows) keeps their ids forever.
+            match component.as_ref().map(|c| c.parent) {
+                Some(Some(parent)) => {
+                    if let Some(parent) = data.components.get_mut(parent) {
+                        parent.children.retain(|&child| child != id);
+                    }
+                }
+                Some(None) => data.root.retain(|&root| root != id),
+                None => {}
+            }
+            component
+        };
         let Some(component) = component else {
             return;
         };
@@ -160,6 +176,21 @@ mod tests {
         count.update_if_changes(10);
         scope.tick(&mut Context::from_waker(noop_waker_ref()));
         assert_eq!(*result.lock().unwrap(), 5); // unchanged
+    }
+
+    #[test]
+    fn test_dispose_unlinks_from_parent() {
+        let scope = ReactiveScope::default();
+        let root = scope.create_child_component(None);
+        let first = scope.create_child_component(Some(root));
+        let second = scope.create_child_component(Some(root));
+        let other_root = scope.create_child_component(None);
+
+        scope.dispose_component(first);
+        assert_eq!(scope.0.borrow().components[root].children, [second]);
+
+        scope.dispose_component(other_root);
+        assert_eq!(scope.0.borrow().root, [root]);
     }
 
     #[test]
