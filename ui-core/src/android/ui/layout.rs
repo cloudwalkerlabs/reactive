@@ -8,17 +8,22 @@
 
 use crate::android::JavaObject;
 use crate::android::app::register;
+use crate::android::java::{check, env};
 use jni::JNIEnv;
 use jni::objects::{JClass, JValue};
 use jni::sys::{jint, jlong};
 use reactive_core::SetupContext;
+use std::any::Any;
 use std::ffi::c_void;
 use std::rc::Rc;
 
 const CLASS: &str = "com/reactive/ReactiveLayout";
 
 /// Measure and layout passes of a `ReactiveLayout`, all values in pixels.
-pub trait ViewGroupLayout {
+///
+/// It is `Any` so a parent can tell which layout a child runs (see
+/// [`attached_layout`]).
+pub trait ViewGroupLayout: Any {
     /// `onMeasure`: returns the measured `(width, height)`. The result should
     /// honour both specs, e.g. through [`resolve_size`].
     fn measure(&self, width_spec: i32, height_spec: i32) -> (i32, i32);
@@ -47,6 +52,23 @@ pub fn attach(ctx: &SetupContext, view: &JavaObject, layout: Rc<dyn ViewGroupLay
             drop(unsafe { Box::from_raw(handle) });
         }
     });
+}
+
+/// The layout [`attach`]ed to `view`, if `view` is a `ReactiveLayout` with one.
+pub fn attached_layout(view: &JavaObject) -> Option<Rc<dyn ViewGroupLayout>> {
+    let mut env = env();
+    let is_layout = env.is_instance_of(view.as_obj(), CLASS);
+    if !check(&env, is_layout, "is_instance_of") {
+        return None;
+    }
+    let handle = env
+        .get_field(view.as_obj(), "nativeHandle", "J")
+        .and_then(|value| value.j());
+    match check(&env, handle, "nativeHandle") {
+        0 => None,
+        // Non-zero, so attached and not yet cleaned up.
+        handle => Some(unsafe { &*(handle as *const Rc<dyn ViewGroupLayout>) }.clone()),
+    }
 }
 
 pub(crate) fn register_natives(env: &mut JNIEnv) {

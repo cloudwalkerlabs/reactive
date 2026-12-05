@@ -166,7 +166,7 @@ Effects are physically moved out of `ComponentScope.active_effects` via `extract
 - Maintains child order by comparing component positions in `ReactiveScope`
 - Uses `compute_flexbox_layout` for the root and `compute_leaf_layout` for native leaves
 - Delegates leaf measurement to the platform backend via `child_measurer`
-- A nested Flex is a leaf of its parent's tree, and both trees apply its padding. Measure it with `measure_as_leaf` (inside its padding), as the Apple backends do. A container that isn't a Flex, such as a list cell, measures the row's whole size instead (`measure_view` on Apple)
+- A nested Flex is a leaf of its parent's tree, and both trees apply its padding. Measure it with `measure_as_leaf` (inside its padding), as every backend's child measurer does. A container that isn't a Flex, such as a list cell, measures the row's whole size instead (`measure_view` on Apple)
 - Modifiers are read during layout, not bound to effects: each backend's Flex wraps measure/layout in a `FunctionTracker` and invalidates its native layout when a read signal changes
 
 ### Apple Helpers (`ui-core/src/apple/`)

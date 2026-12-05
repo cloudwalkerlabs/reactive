@@ -130,6 +130,30 @@ impl ReactiveFlexLayout {
         layout
     }
 
+    /// This Flex's size inside its padding, as a leaf of a parent Flex, at
+    /// least `size_request` (the widget's whole size, -1 where unset) less
+    /// the padding.
+    fn measure_as_leaf(
+        &self,
+        known_dimensions: Size<Option<f32>>,
+        available_space: Size<AvailableSpace>,
+        size_request: (i32, i32),
+    ) -> Size<f32> {
+        let Some(tree) = self.imp().tree.borrow().clone() else {
+            return Size::ZERO;
+        };
+        let (size, padding) = self.imp().run_tracking(|| {
+            let mut tree = tree.borrow_mut();
+            let size = tree.measure_as_leaf(known_dimensions, available_space);
+            (size, tree.root_padding())
+        });
+        let floor = |request: i32, padding: f32| (request as f32 - padding).max(0.0);
+        Size {
+            width: size.width.max(floor(size_request.0, padding.width)),
+            height: size.height.max(floor(size_request.1, padding.height)),
+        }
+    }
+
     fn with_tree(&self, f: impl FnOnce(&Rc<RefCell<ViewTree>>)) {
         if let Some(tree) = self.imp().tree.borrow().as_ref() {
             f(tree);
@@ -325,12 +349,25 @@ fn measure_axis(
     }
 }
 
+/// Measures a child. A nested Flex runs Taffy directly, inside its padding,
+/// which taffy adds around a leaf: `gtk_widget_measure` would return its whole
+/// size, padding included, so the padding would count twice. It still keeps
+/// its `set_size_request`, which `gtk_widget_measure` would have applied. Any
+/// other widget is asked through `gtk_widget_measure`.
 #[instrument(skip(view), ret, level = "debug")]
 fn measure_native_view(
     view: &Widget,
     known_dimensions: Size<Option<f32>>,
     available_space: Size<AvailableSpace>,
 ) -> Size<f32> {
+    if let Some(layout) = view
+        .downcast_ref::<ReactiveFlexView>()
+        .and_then(|flex| flex.layout_manager())
+        .and_then(|layout| layout.downcast::<ReactiveFlexLayout>().ok())
+    {
+        return layout.measure_as_leaf(known_dimensions, available_space, view.size_request());
+    }
+
     let width = known_dimensions.width.unwrap_or_else(|| {
         measure_axis(
             view,

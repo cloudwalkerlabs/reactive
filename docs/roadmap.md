@@ -2,7 +2,7 @@
 
 Where the project stands and what comes next, in priority order. Tick items off as they land, and add new findings to the right phase. Backend-specific detail lives in the backend docs: [android.md](./android.md) and [text-editing-research.md](./text-editing-research.md).
 
-_Last reviewed: 2026-12-05, after the AppKit `List` rework._
+_Last reviewed: 2026-12-05, after the nested-Flex padding fix on Android and GTK._
 
 ## Where we are
 
@@ -32,7 +32,7 @@ _Last reviewed: 2026-12-05, after the AppKit `List` rework._
 |---|---|
 | Android | Run on a Samsung A52, a Samsung A32 (lists) and an API 36 emulator (see android.md) |
 | AppKit | `list-demo` runs on macOS 27, driven in-process (button presses, scrolling, window resizes) with each step checked against a model. Other widgets haven't been checked at runtime yet. |
-| GTK | Builds on Linux |
+| GTK | Builds on Linux. `list-demo` runs on macOS with the `gtk` feature, checked in-process (widget sizes and an offscreen render). |
 | UIKit | `flex-demo` and `list-demo` run on the iOS 26.4 simulator (iPhone 17). Not run on a device. |
 
 Every backend type-checks from a Linux host, Apple targets included (`cargo check --target aarch64-apple-darwin` / `aarch64-apple-ios`), so CI can cover all four from one Linux runner.
@@ -61,7 +61,7 @@ The layout model is the heart of the framework, so it comes before widget breadt
 - [x] **Lists, part 2: Android.** `RecyclerView` on top of `ListRow`. List changes reach it as `notifyItem*` calls from the new shared `sequential_updates`, so it animates them and keeps the rows of items that stay. A recycled row ticks at once, so it never shows its old item for a frame. Rows wrap text at the list's width. Run on a Samsung A32 with the new `list-demo` example. Found and fixed along the way: a disposed component stayed in its parent's `children`, so a list recycling rows kept growing that `Vec`.
 - [x] **Lists, part 3: UIKit.** A `UICollectionView` with a one-item-wide compositional layout, vertical or horizontal, whose cells own `ListRow`s. Cells size themselves by measuring the row Flex at the layout's width (or height), so text in a row wraps. List changes go through the shared diff into `performBatchUpdates:`, so inserts, removes and moves animate and cells of items that stay are kept. A reused cell ticks at once (the new Apple `tick_now`) so it never shows its old item. Run on the iOS simulator with `list-demo`; CI now type-checks `list-demo` for iOS.
 - [x] **Lists, part 4: AppKit.** The `NSTableView` is replaced by an `NSCollectionView` with the UIKit list's compositional layout, so lists can be horizontal too. Items size themselves at the list's width (or height), so text in a row wraps and re-wraps when the window resizes. List changes go through the shared diff into an animated `performBatchUpdates:`. Two AppKit gaps needed handling by hand: it doesn't re-size items after an animated batch or a content change, so the list passes mis-sized visible items back through the layout's self-sizing invalidation; and label, font and button-title changes now relayout their enclosing Flexes (`invalidate_layout`, as on UIKit). Found and fixed along the way: a nested Flex counted its padding twice when its parent measured it, so list rows were 20pt too tall on AppKit and UIKit. `FlexTaffyContainer::measure_as_leaf` now measures inside the padding.
-- [ ] Check Android and GTK for the same nested-Flex double padding: both measure a nested Flex through the native measure call, which returns its whole size, padding included.
+- [x] Fix the same nested-Flex double padding on Android and GTK. Both measured a nested Flex through the native measure call (`View.measure`, `gtk_widget_measure`), which returns its whole size, padding included, and taffy added the padding again. Their child measurers now recognise a nested Flex (`attached_layout` on Android finds the Rust layout behind a `ReactiveLayout`) and measure it with `measure_as_leaf`. `list-demo` task rows were 20dp too tall on both. Checked on an API 36 emulator and with GTK on macOS.
 - [ ] **TextInput.** Follow [text-editing-research.md](./text-editing-research.md): replace the `on_text_changed(&str)` / `SetText` trait with the `EditorState` + `propose_edit` / `propose_selection` contract first. Then implement UIKit and Android against that contract, and move AppKit and GTK over to it.
 - [ ] **Android:** Slider (`SeekBar`), ProgressIndicator (`ProgressBar`), Stack (`FrameLayout` with gravity).
 - [ ] **Stack:**
