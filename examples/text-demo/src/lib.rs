@@ -1,0 +1,116 @@
+//! A text input whose text and selection live in a `TextEditor`. The editor's
+//! filter rejects digits and, with "Shout" on, turns typed letters upper
+//! case. The buttons change the text from the app, and the labels below show
+//! the model, so what the view shows can be compared with what the app has.
+
+use reactive::prelude::*;
+
+reactive::app!(app);
+
+fn app(ctx: &mut SetupContext) {
+    ctx.child(Window::new("Text demo", text_demo, 480.0, 420.0));
+}
+
+fn text_demo(ctx: &mut SetupContext) {
+    let shout = ctx.create_signal(false);
+    let editor = TextEditor::new(ctx, "Hello, editor").with_edit_filter({
+        let shout = shout.clone();
+        move |_, edit| {
+            if edit.text.chars().any(|c| c.is_ascii_digit()) {
+                EditDecision::Reject
+            } else if shout.read() && edit.text.chars().any(char::is_lowercase) {
+                EditDecision::Replace(Edit::new(edit.range.clone(), edit.text.to_uppercase()))
+            } else {
+                EditDecision::Accept
+            }
+        }
+    });
+
+    let column = FlexProps {
+        direction: FlexDirection::Column,
+        align_items: AlignItems::Stretch,
+        gap: FlexUnit::Absolute(8),
+        ..Default::default()
+    };
+    let toolbar = FlexProps {
+        direction: FlexDirection::Row,
+        wrap: FlexWrap::Wrap,
+        gap: FlexUnit::Absolute(8),
+        ..Default::default()
+    };
+
+    ctx.child(
+        Flex::new(column.into_signal())
+            .modifier(Modifier::new().paddings(EdgeInsets::all(12)))
+            .with_child(|_| {
+                Label::new("Digits are rejected. With Shout on, letters are upper-cased.")
+                    .font_size(13.0)
+            })
+            .with_child({
+                let editor = editor.clone();
+                move |flex| {
+                    TextInput::new(editor).font_size(16.0).modifier(
+                        Modifier::new()
+                            .height(140usize)
+                            .with(flex.flex_shrink(), 0.0_f32),
+                    )
+                }
+            })
+            .with_child({
+                let editor = editor.clone();
+                let shout = shout.clone();
+                move |_| {
+                    let insert = {
+                        let editor = editor.clone();
+                        move || {
+                            let at = editor.selection().range();
+                            editor.edit(Edit::new(at, " [inserted] "));
+                        }
+                    };
+                    let select_all = {
+                        let editor = editor.clone();
+                        move || {
+                            let len = editor.text().len();
+                            editor.set_selection(Selection::new(0, len));
+                        }
+                    };
+                    let clear = {
+                        let editor = editor.clone();
+                        move || editor.set_text("")
+                    };
+                    let toggle = shout.clone();
+                    Flex::new(toolbar.into_signal())
+                        .with_child(move |_| Button::new("Insert at caret", insert))
+                        .with_child(move |_| Button::new("Select all", select_all))
+                        .with_child(move |_| Button::new("Clear", clear))
+                        .with_child(move |_| {
+                            Button::new(
+                                shout.map_value(|on| {
+                                    if on { "Shout: on" } else { "Shout: off" }.to_string()
+                                }),
+                                move || toggle.update(!toggle.read()),
+                            )
+                        })
+                }
+            })
+            .with_child({
+                let editor = editor.clone();
+                move |_| {
+                    Label::new(move || editor.with_state(|s| format!("Model text: {:?}", s.text)))
+                        .font_size(13.0)
+                }
+            })
+            .with_child(move |_| {
+                Label::new(move || {
+                    editor.with_state(|s| {
+                        let selection = s.selection.range();
+                        format!(
+                            "Selection {}..{} · composition {:?} · revision {}",
+                            selection.start, selection.end, s.composition, s.revision
+                        )
+                    })
+                })
+                .font_size(13.0)
+            }),
+    );
+}

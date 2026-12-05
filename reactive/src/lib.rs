@@ -89,9 +89,9 @@ pub mod prelude {
         SetupContext, Show, Signal, SignalExt, StoredSignal, Switch,
     };
     pub use ui_core::widgets::{
-        AlignContent, AlignItems, CommonModifiers, EdgeInsets, FlexDirection, FlexProps, FlexUnit,
-        FlexWrap, JustifyContent, ListComparator, ListData, ListOrientation, Modifier, Platform,
-        TextAlignment, WithModifier,
+        AlignContent, AlignItems, CommonModifiers, EdgeInsets, Edit, EditDecision, EditorState,
+        FlexDirection, FlexProps, FlexUnit, FlexWrap, JustifyContent, ListComparator, ListData,
+        ListOrientation, Modifier, Platform, Selection, TextAlignment, TextEditor, WithModifier,
     };
     pub use ui_core::widgets::{
         Button as _, Flex as _, Image as _, ImageCodec as _, Label as _, List as _,

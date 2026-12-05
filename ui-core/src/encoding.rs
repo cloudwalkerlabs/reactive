@@ -46,6 +46,79 @@ pub fn codepoint_to_utf16_offset(s: &str, codepoint_index: usize) -> usize {
         .sum()
 }
 
+/// Convert a UTF-8 byte offset within `s` into a UTF-16 code unit offset.
+///
+/// An offset inside a character counts that character as passed.
+///
+/// # Examples
+/// ```
+/// use ui_core::encoding::byte_to_utf16_offset;
+/// let s = "aé🦀";
+/// assert_eq!(byte_to_utf16_offset(s, 1), 1); // after 'a'
+/// assert_eq!(byte_to_utf16_offset(s, 3), 2); // after 'é' (2 bytes, 1 unit)
+/// assert_eq!(byte_to_utf16_offset(s, 7), 4); // after 🦀 (4 bytes, 2 units)
+/// ```
+pub fn byte_to_utf16_offset(s: &str, byte_offset: usize) -> usize {
+    s.char_indices()
+        .take_while(|(i, _)| *i < byte_offset)
+        .map(|(_, ch)| ch.len_utf16())
+        .sum()
+}
+
+/// Convert a UTF-16 code unit offset into a UTF-8 byte offset within `s`.
+///
+/// An offset between the two halves of a surrogate pair rounds up past the
+/// character, as [`utf16_offset_to_codepoint`] does. Offsets past the end
+/// clamp to `s.len()`.
+///
+/// # Examples
+/// ```
+/// use ui_core::encoding::utf16_to_byte_offset;
+/// let s = "aé🦀";
+/// assert_eq!(utf16_to_byte_offset(s, 2), 3);
+/// assert_eq!(utf16_to_byte_offset(s, 3), 7); // mid-surrogate rounds up
+/// assert_eq!(utf16_to_byte_offset(s, 4), 7);
+/// ```
+pub fn utf16_to_byte_offset(s: &str, utf16_offset: usize) -> usize {
+    let mut units = 0;
+    for (i, ch) in s.char_indices() {
+        if units >= utf16_offset {
+            return i;
+        }
+        units += ch.len_utf16();
+    }
+    s.len()
+}
+
+/// Convert a UTF-8 byte offset within `s` into a codepoint index.
+///
+/// # Examples
+/// ```
+/// use ui_core::encoding::byte_to_codepoint;
+/// assert_eq!(byte_to_codepoint("aé🦀", 7), 3);
+/// ```
+pub fn byte_to_codepoint(s: &str, byte_offset: usize) -> usize {
+    s.char_indices()
+        .take_while(|(i, _)| *i < byte_offset)
+        .count()
+}
+
+/// Convert a codepoint index into a UTF-8 byte offset within `s`, clamped to
+/// `s.len()`.
+///
+/// # Examples
+/// ```
+/// use ui_core::encoding::codepoint_to_byte;
+/// assert_eq!(codepoint_to_byte("aé🦀", 2), 3);
+/// assert_eq!(codepoint_to_byte("aé🦀", 9), 7);
+/// ```
+pub fn codepoint_to_byte(s: &str, codepoint_index: usize) -> usize {
+    s.char_indices()
+        .nth(codepoint_index)
+        .map(|(i, _)| i)
+        .unwrap_or(s.len())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
