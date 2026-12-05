@@ -14,6 +14,8 @@ mod slider;
 mod stack;
 pub mod taffy;
 mod taffy_modifier;
+#[cfg(test)]
+mod taffy_tests;
 mod text_input;
 mod window;
 
