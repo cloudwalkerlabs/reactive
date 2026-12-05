@@ -5,7 +5,8 @@
 //! conversion to and from pixels happens only at this boundary.
 
 use super::layout::{
-    ViewGroupLayout, attach, layout_view, measure_spec, measure_view, new_layout_view, resolve_size,
+    ViewGroupLayout, attach, attached_layout, layout_view, measure_spec, measure_view,
+    new_layout_view, resolve_size,
 };
 use super::{FlexLayout, VIEW_REGISTRY_KEY};
 use crate::android::JavaObject;
@@ -15,6 +16,7 @@ use crate::widgets::{
 };
 use jni::objects::JValue;
 use reactive_core::{Component, ComponentId, FunctionTracker, SetupContext, Signal};
+use std::any::Any;
 use std::cell::RefCell;
 use std::rc::Rc;
 use taffy::{AvailableSpace, RequestedAxis, RunMode, Size};
@@ -44,7 +46,10 @@ impl FlexState {
 
 // --- Measuring children ------------------------------------------------------
 
-/// Measures a child view through `View.measure`, all values in dp.
+/// Measures a child, all values in dp. A nested Flex runs Taffy directly,
+/// inside its padding, which taffy adds around a leaf: `View.measure` would
+/// return its whole size, padding included, so the padding would count twice.
+/// Any other view is asked through `View.measure`.
 ///
 /// The View system has no min-content query, so min-content is approximated
 /// by offering zero width (`AT_MOST 0`): views then report their minimum,
@@ -55,6 +60,12 @@ fn measure_child(
     known: Size<Option<f32>>,
     available: Size<AvailableSpace>,
 ) -> Size<f32> {
+    if let Some(flex) = attached_layout(view)
+        .and_then(|layout| (layout as Rc<dyn Any>).downcast::<FlexState>().ok())
+    {
+        return flex.measure_as_leaf(known, available);
+    }
+
     use measure_spec::{AT_MOST, EXACTLY, UNSPECIFIED};
     let spec = |known: Option<f32>, available: AvailableSpace| match (known, available) {
         (Some(size), _) => measure_spec::make((size * density).round() as i32, EXACTLY),
@@ -129,6 +140,16 @@ impl ViewGroupLayout for FlexState {
 }
 
 impl FlexState {
+    /// This Flex's size inside its padding, as a leaf of a parent Flex.
+    fn measure_as_leaf(
+        &self,
+        known: Size<Option<f32>>,
+        available: Size<AvailableSpace>,
+    ) -> Size<f32> {
+        self.tracker
+            .run_tracking(|| self.tree.borrow_mut().measure_as_leaf(known, available))
+    }
+
     fn measure_tracked(&self, width_spec: i32, height_spec: i32) -> (i32, i32) {
         let mut tree = self.tree.borrow_mut();
 

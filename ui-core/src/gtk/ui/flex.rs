@@ -130,6 +130,21 @@ impl ReactiveFlexLayout {
         layout
     }
 
+    /// This Flex's size inside its padding, as a leaf of a parent Flex.
+    fn measure_as_leaf(
+        &self,
+        known_dimensions: Size<Option<f32>>,
+        available_space: Size<AvailableSpace>,
+    ) -> Size<f32> {
+        let Some(tree) = self.imp().tree.borrow().clone() else {
+            return Size::ZERO;
+        };
+        self.imp().run_tracking(|| {
+            tree.borrow_mut()
+                .measure_as_leaf(known_dimensions, available_space)
+        })
+    }
+
     fn with_tree(&self, f: impl FnOnce(&Rc<RefCell<ViewTree>>)) {
         if let Some(tree) = self.imp().tree.borrow().as_ref() {
             f(tree);
@@ -325,12 +340,24 @@ fn measure_axis(
     }
 }
 
+/// Measures a child. A nested Flex runs Taffy directly, inside its padding,
+/// which taffy adds around a leaf: `gtk_widget_measure` would return its whole
+/// size, padding included, so the padding would count twice. Any other widget
+/// is asked through `gtk_widget_measure`.
 #[instrument(skip(view), ret, level = "debug")]
 fn measure_native_view(
     view: &Widget,
     known_dimensions: Size<Option<f32>>,
     available_space: Size<AvailableSpace>,
 ) -> Size<f32> {
+    if let Some(layout) = view
+        .downcast_ref::<ReactiveFlexView>()
+        .and_then(|flex| flex.layout_manager())
+        .and_then(|layout| layout.downcast::<ReactiveFlexLayout>().ok())
+    {
+        return layout.measure_as_leaf(known_dimensions, available_space);
+    }
+
     let width = known_dimensions.width.unwrap_or_else(|| {
         measure_axis(
             view,
