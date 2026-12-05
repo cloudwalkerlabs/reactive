@@ -2,7 +2,7 @@
 
 Where the project stands and what comes next, in priority order. Tick items off as they land, and add new findings to the right phase. Backend-specific detail lives in the backend docs: [android.md](./android.md) and [text-editing-research.md](./text-editing-research.md).
 
-_Last reviewed: 2026-12-05, after `List` joined the `Platform` trait._
+_Last reviewed: 2026-12-05, after the Android `List`._
 
 ## Where we are
 
@@ -20,7 +20,7 @@ _Last reviewed: 2026-12-05, after `List` joined the `Platform` trait._
 | Slider, ProgressIndicator | ✅ | ✅ | ✅ | placeholder |
 | TextInput | ✅ | ✅ | placeholder | placeholder |
 | Stack | placeholder¹ | ✅² | placeholder | placeholder |
-| List | ✅³ | ✅ | placeholder | placeholder |
+| List | ✅³ | ✅ | placeholder | ✅ |
 | Back handler | n/a¹ | n/a | n/a | no-op |
 
 1. Before #6 these called `todo!()` and panicked.
@@ -31,7 +31,7 @@ _Last reviewed: 2026-12-05, after `List` joined the `Platform` trait._
 
 | Backend | Verified |
 |---|---|
-| Android | Run on a Samsung A52 and an API 36 emulator (see android.md) |
+| Android | Run on a Samsung A52, a Samsung A32 (lists) and an API 36 emulator (see android.md) |
 | AppKit | Type-checks from Linux. Runtime checks aren't recorded yet; add them here. |
 | GTK | Builds on Linux |
 | UIKit | Type-checked only. Never run on a simulator or device. |
@@ -59,7 +59,8 @@ The layout model is the heart of the framework, so it comes before widget breadt
 ## Phase 2: Widget parity
 
 - [x] **Lists, part 1.** `List` is in the `Platform` trait and takes modifiers. Backends share `ListRow`, which sets up a row component under the list, captures its native view and disposes it on drop, and `DiffResult::old_index_for_new`. GTK `ListView` keeps a store object per item across moves and content changes, so rows survive both; run under Xvfb (insert, remove, content change, reverse, truncate, hide/show). AppKit `ListView` is an `NSTableView` whose cells own their rows; type-checked only. UIKit and Android get placeholders.
-- [ ] **Lists, part 2.** UIKit (`UICollectionView` with a list layout) and Android (`RecyclerView`) on top of `ListRow` and the diff. AppKit: horizontal lists, height-for-width rows, and animated inserts/removes instead of `reloadData`.
+- [x] **Lists, part 2: Android.** `RecyclerView` on top of `ListRow`. List changes reach it as `notifyItem*` calls from the new shared `sequential_updates`, so it animates them and keeps the rows of items that stay. A recycled row ticks at once, so it never shows its old item for a frame. Rows wrap text at the list's width. Run on a Samsung A32 with the new `list-demo` example. Found and fixed along the way: a disposed component stayed in its parent's `children`, so a list recycling rows kept growing that `Vec`.
+- [ ] **Lists, part 3.** UIKit (`UICollectionView` with a list layout) on top of `ListRow` and `sequential_updates`. AppKit: horizontal lists, height-for-width rows, and animated inserts/removes instead of `reloadData`.
 - [ ] **TextInput.** Follow [text-editing-research.md](./text-editing-research.md): replace the `on_text_changed(&str)` / `SetText` trait with the `EditorState` + `propose_edit` / `propose_selection` contract first. Then implement UIKit and Android against that contract, and move AppKit and GTK over to it.
 - [ ] **Android:** Slider (`SeekBar`), ProgressIndicator (`ProgressBar`), Stack (`FrameLayout` with gravity).
 - [ ] **Stack:**
@@ -79,5 +80,5 @@ The layout model is the heart of the framework, so it comes before widget breadt
 
 - [ ] Publish `android-lib` and the Gradle plugin to Maven Central and the Gradle Plugin Portal.
 - [ ] Publish the crates to crates.io, settling names and versioning (`core` → `reactive-core`?).
-- [ ] A second example app that exercises lists, text input and async resources. The flex demo no longer covers async resources after #6.
+- [ ] A second example app that exercises lists, text input and async resources. The flex demo no longer covers async resources after #6. `list-demo` covers lists.
 - [ ] Expand `getting-started.md` into a short guide covering signals → components → layout → native escape hatch.
