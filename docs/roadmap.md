@@ -2,7 +2,7 @@
 
 Where the project stands and what comes next, in priority order. Tick items off as they land, and add new findings to the right phase. Backend-specific detail lives in the backend docs: [android.md](./android.md) and [text-editing-research.md](./text-editing-research.md).
 
-_Last reviewed: 2026-12-05, after the nested-Flex padding fix on Android and GTK._
+_Last reviewed: 2026-12-05, after the TextInput editor contract (AppKit and GTK)._
 
 ## Where we are
 
@@ -31,8 +31,8 @@ _Last reviewed: 2026-12-05, after the nested-Flex padding fix on Android and GTK
 | Backend | Verified |
 |---|---|
 | Android | Run on a Samsung A52, a Samsung A32 (lists) and an API 36 emulator (see android.md) |
-| AppKit | `list-demo` runs on macOS 27, driven in-process (button presses, scrolling, window resizes) with each step checked against a model. Other widgets haven't been checked at runtime yet. |
-| GTK | Builds on Linux. `list-demo` runs on macOS with the `gtk` feature, checked in-process (widget sizes and an offscreen render). |
+| AppKit | `list-demo` and `text-demo` run on macOS 27, driven in-process (button presses, scrolling, window resizes, typing and marked text) with each step checked against a model. Other widgets haven't been checked at runtime yet. |
+| GTK | Builds on Linux. `list-demo` and `text-demo` run on macOS with the `gtk` feature, checked in-process (widget sizes, buffer edits and an offscreen render). |
 | UIKit | `flex-demo` and `list-demo` run on the iOS 26.4 simulator (iPhone 17). Not run on a device. |
 
 Every backend type-checks from a Linux host, Apple targets included (`cargo check --target aarch64-apple-darwin` / `aarch64-apple-ios`), so CI can cover all four from one Linux runner.
@@ -62,7 +62,9 @@ The layout model is the heart of the framework, so it comes before widget breadt
 - [x] **Lists, part 3: UIKit.** A `UICollectionView` with a one-item-wide compositional layout, vertical or horizontal, whose cells own `ListRow`s. Cells size themselves by measuring the row Flex at the layout's width (or height), so text in a row wraps. List changes go through the shared diff into `performBatchUpdates:`, so inserts, removes and moves animate and cells of items that stay are kept. A reused cell ticks at once (the new Apple `tick_now`) so it never shows its old item. Run on the iOS simulator with `list-demo`; CI now type-checks `list-demo` for iOS.
 - [x] **Lists, part 4: AppKit.** The `NSTableView` is replaced by an `NSCollectionView` with the UIKit list's compositional layout, so lists can be horizontal too. Items size themselves at the list's width (or height), so text in a row wraps and re-wraps when the window resizes. List changes go through the shared diff into an animated `performBatchUpdates:`. Two AppKit gaps needed handling by hand: it doesn't re-size items after an animated batch or a content change, so the list passes mis-sized visible items back through the layout's self-sizing invalidation; and label, font and button-title changes now relayout their enclosing Flexes (`invalidate_layout`, as on UIKit). Found and fixed along the way: a nested Flex counted its padding twice when its parent measured it, so list rows were 20pt too tall on AppKit and UIKit. `FlexTaffyContainer::measure_as_leaf` now measures inside the padding.
 - [x] Fix the same nested-Flex double padding on Android and GTK. Both measured a nested Flex through the native measure call (`View.measure`, `gtk_widget_measure`), which returns its whole size, padding included, and taffy added the padding again. Their child measurers now recognise a nested Flex (`attached_layout` on Android finds the Rust layout behind a `ReactiveLayout`) and measure it with `measure_as_leaf`. `list-demo` task rows were 20dp too tall on both. Checked on an API 36 emulator and with GTK on macOS.
-- [ ] **TextInput.** Follow [text-editing-research.md](./text-editing-research.md): replace the `on_text_changed(&str)` / `SetText` trait with the `EditorState` + `propose_edit` / `propose_selection` contract first. Then implement UIKit and Android against that contract, and move AppKit and GTK over to it.
+- [x] **TextInput, part 1: the editor contract, on AppKit and GTK.** Following [text-editing-research.md](./text-editing-research.md), `TextInput::new` takes a `TextEditor`, a Rust model that owns the text, the selection and the IME composition (UTF-8 byte offsets). Native edits are proposed to it synchronously, and its edit filter accepts, rejects or replaces each one; selection changes go through a selection filter. App changes reach the views as range edits replayed from a revision log, never as whole-string sets. Marked text is accepted while it is being composed, and the filter judges the composition's net edit when it is committed. Native undo is off. AppKit vetoes edits in `textView:shouldChangeTextInRange:replacementString:` and transforms selections before they apply; GTK handles `insert-text` / `delete-range` before their default handlers and corrects selections after `mark-set`. The new `text-demo` example (digits rejected, "Shout" upper-cases) runs on macOS with AppKit and with GTK, driven in-process: typing, rejection, replacement, composition (accepted, rejected on commit, cancelled), app edits at the caret, typing over a selection, select all and clear all keep the view and the model equal. On GTK, typing over a selection reaches the editor as a deletion and then an insertion, so the filter can reject the insertion alone.
+- [ ] **TextInput, part 2: UIKit.** `UITextView` with the same contract: `textView:shouldChangeTextInRange:replacementText:` for edits, `textViewDidChangeSelection:` corrected straight after, `inputDelegate` told about app edits during a composition.
+- [ ] **TextInput, part 3: Android.** `EditText` with an `Editable` from `setEditableFactory` that forwards each `replace()` to Rust synchronously (a Java-side copy of the text, so the text system doesn't call into Rust per character).
 - [ ] **Android:** Slider (`SeekBar`), ProgressIndicator (`ProgressBar`), Stack (`FrameLayout` with gravity).
 - [ ] **Stack:**
   - AppKit and UIKit: a plain container view whose layout aligns its children.
@@ -81,5 +83,5 @@ The layout model is the heart of the framework, so it comes before widget breadt
 
 - [ ] Publish `android-lib` and the Gradle plugin to Maven Central and the Gradle Plugin Portal.
 - [ ] Publish the crates to crates.io, settling names and versioning (`core` → `reactive-core`?).
-- [ ] A second example app that exercises lists, text input and async resources. The flex demo no longer covers async resources after #6. `list-demo` covers lists.
+- [ ] A second example app that exercises lists, text input and async resources. The flex demo no longer covers async resources after #6. `list-demo` covers lists and `text-demo` text input.
 - [ ] Expand `getting-started.md` into a short guide covering signals → components → layout → native escape hatch.
