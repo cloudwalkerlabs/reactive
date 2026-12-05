@@ -25,12 +25,17 @@ impl NativeViewRegistry<Retained<NSView>> for ViewRegistry {
         let next = tree.insert_child(view.clone(), modifier, component_id);
         let root_view = tree.root_view().unwrap();
         // Subview order is z-order and accessibility order: keep it in
-        // component order by placing the view below its next sibling.
-        root_view.addSubview_positioned_relativeTo(
-            &view,
-            NSWindowOrderingMode::Below,
-            next.as_deref(),
-        );
+        // component order by placing the view below its next sibling, or on
+        // top when it is last. `.Below` relative to nil would put it below
+        // every subview instead. Both calls move an existing subview.
+        match next {
+            Some(next) => root_view.addSubview_positioned_relativeTo(
+                &view,
+                NSWindowOrderingMode::Below,
+                Some(&next),
+            ),
+            None => root_view.addSubview(&view),
+        }
         root_view.setNeedsLayout(true);
         root_view.setNeedsUpdateConstraints(true);
         root_view.invalidateIntrinsicContentSize();
