@@ -675,3 +675,79 @@ fn changing_props_changes_the_next_layout() {
         ]
     );
 }
+
+// Nesting
+
+/// A Flex nested in another is a leaf of the outer tree, measured by running
+/// its own tree. Both trees see its padding: the inner one lays children out
+/// inside it, and taffy adds it around the leaf. `measure_as_leaf` measures
+/// inside the padding so it counts once.
+#[test]
+fn a_nested_container_counts_its_padding_once() {
+    let padding = Modifier::new().paddings(EdgeInsets::all(10));
+
+    // The inner container: a column (so the text is as wide as it) holding
+    // wrapping text that takes 200 on one line.
+    let mut inner = Harness::with_root_modifier(column(), padding.clone());
+    let text = inner.new_component();
+    inner.insert(&text, FakeView::text(1, 20.0, 200.0, 20.0), Modifier::new());
+    let inner = Rc::new(RefCell::new(inner.tree));
+
+    // The outer container holds it as a leaf whose measurer runs it.
+    let scope = ReactiveScope::new();
+    let root = SetupContext::new_root(&scope);
+    let mut outer = FlexTaffyContainer::new(scope, column(), {
+        let inner = Rc::clone(&inner);
+        move |_: &FakeView, known, available| inner.borrow_mut().measure_as_leaf(known, available)
+    });
+    outer.set_root(
+        FakeView::fixed(0, 0.0, 0.0),
+        Modifier::new(),
+        root.component_id(),
+    );
+    outer.insert_child(
+        FakeView::fixed(9, 0.0, 0.0),
+        padding,
+        root.new_child().component_id(),
+    );
+
+    // At 120 wide the text gets 100, so it wraps onto two lines: 40 high,
+    // plus 10 of padding above and below.
+    let size = outer.compute_layout(
+        RunMode::ComputeSize,
+        Size {
+            width: Some(120.0),
+            height: None,
+        },
+        Size {
+            width: AvailableSpace::Definite(120.0),
+            height: AvailableSpace::MaxContent,
+        },
+        RequestedAxis::Both,
+    );
+    assert_eq!(
+        size.size,
+        Size {
+            width: 120.0,
+            height: 60.0
+        }
+    );
+
+    // Unconstrained, it is one line: 200 + 20 by 20 + 20.
+    let size = outer.compute_layout(
+        RunMode::ComputeSize,
+        unconstrained(),
+        Size {
+            width: AvailableSpace::MaxContent,
+            height: AvailableSpace::MaxContent,
+        },
+        RequestedAxis::Both,
+    );
+    assert_eq!(
+        size.size,
+        Size {
+            width: 220.0,
+            height: 40.0
+        }
+    );
+}

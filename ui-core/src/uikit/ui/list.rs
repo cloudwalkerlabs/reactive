@@ -19,7 +19,7 @@
 //! inside one of its callbacks, so the update waits for the next tick then.
 
 use super::VIEW_REGISTRY_KEY;
-use super::flex::{Flex, measure_child};
+use super::flex::{Flex, measure_view};
 use crate::apple::app_loop::{TICK_WAKER, tick_now};
 use crate::widgets::{
     self, DiffOp, ListComparator, ListData, ListOrientation, ListRow, Modifier, NativeView,
@@ -118,7 +118,7 @@ impl ReactiveListCell {
         let view = self.ivars().view.borrow().clone()?;
         let size = if self.ivars().horizontal.get() {
             let height = proposed.height as f32;
-            let measured = measure_child(
+            let measured = measure_view(
                 &view,
                 Size {
                     width: None,
@@ -132,7 +132,7 @@ impl ReactiveListCell {
             CGSize::new(measured.width.ceil() as f64, proposed.height)
         } else {
             let width = proposed.width as f32;
-            let measured = measure_child(
+            let measured = measure_view(
                 &view,
                 Size {
                     width: Some(width),

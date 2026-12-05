@@ -1,6 +1,6 @@
 use crate::widgets::taffy_modifier::ModifierAndFlexProps;
-use crate::widgets::{FlexProps, Modifier};
-use reactive_core::{ComponentId, ReactiveScope};
+use crate::widgets::{CommonModifiers, FlexProps, Modifier};
+use reactive_core::{ComponentId, ReactiveScope, Signal};
 use taffy::{
     AvailableSpace, Cache, CacheTree, CoreStyle, Layout, LayoutFlexboxContainer, LayoutInput,
     LayoutOutput, LayoutPartialTree, Line, NodeId, RequestedAxis, RunMode, Size, SizingMode,
@@ -187,6 +187,45 @@ impl<N: 'static> FlexTaffyContainer<N> {
                 vertical_margins_are_collapsible: Line::FALSE,
             },
         )
+    }
+
+    /// Measures this container as a leaf of an enclosing container, which is
+    /// how a nested Flex is measured. Taffy hands a leaf's measure function
+    /// the space inside the leaf's padding and adds the padding back to the
+    /// result. This container applies that same padding (its root modifier's)
+    /// itself, so add it to the space and take it off the size, or it counts
+    /// twice: once inside, once outside.
+    pub fn measure_as_leaf(
+        &mut self,
+        known_dimensions: Size<Option<f32>>,
+        available_space: Size<AvailableSpace>,
+    ) -> Size<f32> {
+        let inset = self
+            .root
+            .as_ref()
+            .and_then(|root| root.modifier.get_paddings().read())
+            .map(|paddings| Size {
+                width: (paddings.left + paddings.right) as f32,
+                height: (paddings.top + paddings.bottom) as f32,
+            })
+            .unwrap_or(Size::ZERO);
+        let output = self.compute_layout(
+            RunMode::ComputeSize,
+            known_dimensions,
+            Size {
+                width: available_space
+                    .width
+                    .map_definite_value(|w| w + inset.width),
+                height: available_space
+                    .height
+                    .map_definite_value(|h| h + inset.height),
+            },
+            RequestedAxis::Both,
+        );
+        Size {
+            width: (output.size.width - inset.width).max(0.0),
+            height: (output.size.height - inset.height).max(0.0),
+        }
     }
 
     pub fn new(
