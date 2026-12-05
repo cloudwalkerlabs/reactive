@@ -29,7 +29,7 @@ pub use list::{
     List, ListComparator, ListData, ListOrientation, ListRow, RowFactory, row_content, row_factory,
     snapshot_items,
 };
-pub use list_diff::{DiffOp, DiffResult, diff};
+pub use list_diff::{DiffOp, DiffResult, ListUpdate, diff, sequential_updates};
 pub use modifier::*;
 pub use native::*;
 pub use platform::Platform;

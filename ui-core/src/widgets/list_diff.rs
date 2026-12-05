@@ -84,6 +84,118 @@ impl DiffResult {
     }
 }
 
+/// One step of [`sequential_updates`]. Unlike in [`DiffOp`], each index refers
+/// to the list as the steps before it left it, which is what
+/// `RecyclerView.Adapter.notifyItem*` expects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListUpdate {
+    Remove {
+        index: usize,
+        count: usize,
+    },
+    Insert {
+        index: usize,
+        count: usize,
+    },
+    Move {
+        from: usize,
+        to: usize,
+    },
+    /// The items at `index..index + count` stayed but their content changed.
+    Change {
+        index: usize,
+        count: usize,
+    },
+}
+
+/// Turns `sources` (from [`DiffResult::old_index_for_new`]) into steps that
+/// take a list of `old_len` items to the new one: removes first, then inserts
+/// and moves front to back, then content changes at their final positions.
+/// `changed(old, new)` says whether a kept item's content differs.
+///
+/// Placing each item scans the list, so a heavily reordered list costs time
+/// quadratic in its length.
+pub fn sequential_updates(
+    sources: &[Option<usize>],
+    old_len: usize,
+    mut changed: impl FnMut(usize, usize) -> bool,
+) -> Vec<ListUpdate> {
+    let mut updates = Vec::new();
+
+    let mut kept = vec![false; old_len];
+    for &old in sources.iter().flatten() {
+        kept[old] = true;
+    }
+
+    // Removes, back to front so earlier indices stay valid.
+    let mut end = old_len;
+    while end > 0 {
+        if kept[end - 1] {
+            end -= 1;
+            continue;
+        }
+        let mut start = end - 1;
+        while start > 0 && !kept[start - 1] {
+            start -= 1;
+        }
+        updates.push(ListUpdate::Remove {
+            index: start,
+            count: end - start,
+        });
+        end = start;
+    }
+
+    // What the list holds after each step: an old index, or `None` for an
+    // inserted item.
+    let mut current: Vec<Option<usize>> = (0..old_len).filter(|&i| kept[i]).map(Some).collect();
+    let mut index = 0;
+    while index < sources.len() {
+        match sources[index] {
+            None => {
+                let count = sources[index..]
+                    .iter()
+                    .take_while(|source| source.is_none())
+                    .count();
+                updates.push(ListUpdate::Insert { index, count });
+                current.splice(index..index, std::iter::repeat_n(None, count));
+                index += count;
+            }
+            Some(old) => {
+                let from = index
+                    + current[index..]
+                        .iter()
+                        .position(|&item| item == Some(old))
+                        .expect("a kept item is still in the list");
+                if from != index {
+                    updates.push(ListUpdate::Move { from, to: index });
+                    current.remove(from);
+                    current.insert(index, Some(old));
+                }
+                index += 1;
+            }
+        }
+    }
+
+    let mut is_changed = |i: usize| sources[i].is_some_and(|old| changed(old, i));
+    let mut index = 0;
+    while index < sources.len() {
+        if !is_changed(index) {
+            index += 1;
+            continue;
+        }
+        let start = index;
+        while index < sources.len() && is_changed(index) {
+            index += 1;
+        }
+        updates.push(ListUpdate::Change {
+            index: start,
+            count: index - start,
+        });
+    }
+
+    updates
+}
+
 // ---------------------------------------------------------------------------
 // Public entry point
 // ---------------------------------------------------------------------------
@@ -626,5 +738,94 @@ mod tests {
         let old = [item(1, 0), item(2, 0), item(3, 0), item(4, 0), item(5, 0)];
         let new = [item(5, 0), item(1, 1), item(6, 0), item(3, 0)];
         assert_eq!(sources(&old, &new), [Some(4), Some(0), None, Some(2)]);
+    }
+
+    // --- sequential_updates -------------------------------------------------
+
+    /// Applies the updates for `old` → `new` the way a list view would, taking
+    /// inserted and changed content from `new`, and returns them.
+    fn replay(old: &[Item], new: &[Item]) -> Vec<ListUpdate> {
+        let updates = sequential_updates(&sources(old, new), old.len(), |o, n| {
+            old[o].val != new[n].val
+        });
+        let mut list = old.to_vec();
+        for update in &updates {
+            match *update {
+                ListUpdate::Remove { index, count } => {
+                    list.drain(index..index + count);
+                }
+                ListUpdate::Insert { index, count } => {
+                    list.splice(index..index, new[index..index + count].iter().cloned());
+                }
+                ListUpdate::Move { from, to } => {
+                    let moved = list.remove(from);
+                    list.insert(to, moved);
+                }
+                ListUpdate::Change { index, count } => {
+                    list[index..index + count].clone_from_slice(&new[index..index + count]);
+                }
+            }
+        }
+        assert_eq!(list, new, "replaying {updates:?}");
+        updates
+    }
+
+    #[test]
+    fn updates_for_no_change_are_empty() {
+        let old = [item(1, 0), item(2, 0)];
+        assert_eq!(replay(&old, &old), []);
+    }
+
+    #[test]
+    fn updates_batch_removes_back_to_front() {
+        let old = [item(1, 0), item(2, 0), item(3, 0), item(4, 0), item(5, 0)];
+        let new = [item(1, 0), item(4, 0)];
+        assert_eq!(
+            replay(&old, &new),
+            [
+                ListUpdate::Remove { index: 4, count: 1 },
+                ListUpdate::Remove { index: 1, count: 2 },
+            ]
+        );
+    }
+
+    #[test]
+    fn updates_batch_inserts() {
+        let old = [item(1, 0)];
+        let new = [item(2, 0), item(3, 0), item(1, 0), item(4, 0)];
+        assert_eq!(
+            replay(&old, &new),
+            [
+                ListUpdate::Insert { index: 0, count: 2 },
+                ListUpdate::Insert { index: 3, count: 1 },
+            ]
+        );
+    }
+
+    #[test]
+    fn updates_report_changes_at_final_positions() {
+        let old = [item(1, 0), item(2, 0), item(3, 0)];
+        let new = [item(3, 1), item(1, 1), item(2, 1)];
+        assert_eq!(
+            replay(&old, &new),
+            [
+                ListUpdate::Move { from: 2, to: 0 },
+                ListUpdate::Change { index: 0, count: 3 },
+            ]
+        );
+    }
+
+    #[test]
+    fn updates_replay_reverse_and_mixed_edits() {
+        let reversed: Vec<_> = (0..6).rev().map(|id| item(id, 0)).collect();
+        let old: Vec<_> = (0..6).map(|id| item(id, 0)).collect();
+        replay(&old, &reversed);
+
+        let old = [item(1, 0), item(2, 0), item(3, 0), item(4, 0), item(5, 0)];
+        let new = [item(5, 0), item(1, 1), item(6, 0), item(3, 0), item(7, 2)];
+        replay(&old, &new);
+        replay(&new, &old);
+        replay(&old, &[]);
+        replay(&[], &new);
     }
 }
