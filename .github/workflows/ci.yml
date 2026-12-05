@@ -71,6 +71,9 @@ jobs:
           - name: list-demo android
             target: aarch64-linux-android
             args: -p list-demo
+          - name: list-demo ios
+            target: aarch64-apple-ios
+            args: -p list-demo
     steps:
       - uses: actions/checkout@v4
       - name: Install GTK 4
