@@ -265,6 +265,10 @@ impl ReactiveTextView {
         if shared.applying.get() {
             return;
         }
+        // Show any app edit the effect has not shown yet (it may have ended
+        // the composition itself), so `synced` below only covers changes the
+        // view has applied.
+        self.sync();
         let editor = &shared.editor;
         let before = self.string().to_string();
         if let Some(correction) = editor.end_composition() {
