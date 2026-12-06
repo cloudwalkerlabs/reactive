@@ -3,10 +3,10 @@ use super::button::Button;
 use super::flex::Flex;
 use super::image::{Image, WinImageCodec};
 use super::label::Label;
-use super::unsupported::{
-    UnsupportedList, UnsupportedProgressIndicator, UnsupportedSlider, UnsupportedStack,
-    UnsupportedTextInput,
-};
+use super::progress_indicator::ProgressIndicator;
+use super::slider::Slider;
+use super::stack::Stack;
+use super::unsupported::{UnsupportedList, UnsupportedTextInput};
 use super::window::Window;
 use crate::widgets::{NativeViewRegistry, Platform};
 use reactive_core::{ContextKey, SetupContext};
@@ -21,10 +21,10 @@ impl Platform for WinUI {
     type Button = Button;
     type Label = Label;
     type Image = Image;
-    type ProgressIndicator = UnsupportedProgressIndicator;
+    type ProgressIndicator = ProgressIndicator;
     type TextInput = UnsupportedTextInput;
-    type Slider = UnsupportedSlider;
-    type Stack = UnsupportedStack;
+    type Slider = Slider;
+    type Stack = Stack;
     type Window = Window;
     type List = UnsupportedList;
     type Flex = Flex;

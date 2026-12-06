@@ -1,6 +1,6 @@
 //! `Flex` as a custom WinUI [`Panel`] running [`FlexTaffyContainer`].
 
-use super::panel::{PanelLayout, attached_layout, create_panel};
+use super::panel::{PanelLayout, attached_layout, create_panel, in_arrange};
 use crate::widgets::taffy::FlexTaffyContainer;
 use crate::widgets::{
     CommonFlex, CommonModifiers, Modifier, NativeView, NativeViewRegistry, SizeSpec,
@@ -20,9 +20,6 @@ type ViewTree = FlexTaffyContainer<super::NativeViewHandle>;
 struct FlexState {
     tree: RefCell<ViewTree>,
     tracker: FunctionTracker,
-    /// XAML forbids calling `UIElement::Measure` during `ArrangeOverride`:
-    /// doing so re-dirties the layout tree and causes an infinite layout loop.
-    allow_measure: Rc<std::cell::Cell<bool>>,
 }
 
 impl FlexState {
@@ -41,7 +38,6 @@ fn measure_child(
     view: &super::NativeViewHandle,
     known: Size<Option<f32>>,
     available: Size<AvailableSpace>,
-    allow_measure: bool,
 ) -> Size<f32> {
     if let Some(flex) = attached_layout(view)
         .and_then(|layout| (layout as Rc<dyn Any>).downcast::<FlexState>().ok())
@@ -49,7 +45,7 @@ fn measure_child(
         return flex.measure_as_leaf(known, available);
     }
 
-    if allow_measure {
+    if !in_arrange() {
         let axis = |known: Option<f32>, avail: AvailableSpace| match (known, avail) {
             (Some(v), _) => v.max(0.0),
             (None, AvailableSpace::Definite(v)) => v.max(0.0),
@@ -73,8 +69,7 @@ fn measure_child(
 
 impl PanelLayout for FlexState {
     fn measure(&self, available: WinSize) -> WinSize {
-        let prev = self.allow_measure.replace(true);
-        let result = self.tracker.run_tracking(|| {
+        self.tracker.run_tracking(|| {
             let mut tree = self.tree.borrow_mut();
             let (fixed_w, fixed_h) = tree.root_modifier().unwrap().get_size().read();
 
@@ -143,15 +138,12 @@ impl PanelLayout for FlexState {
                 Width: w.max(0.0),
                 Height: h.max(0.0),
             }
-        });
-        self.allow_measure.set(prev);
-        result
+        })
     }
 
     fn arrange(&self, final_size: WinSize) -> WinSize {
         // Never call `Measure` during `ArrangeOverride` — doing so invalidates
         // XAML layout and causes an infinite Measure/Arrange loop.
-        let prev = self.allow_measure.replace(false);
         let placements: Vec<_> = self.tracker.run_tracking(|| {
             let mut tree = self.tree.borrow_mut();
             let size = Size {
@@ -180,7 +172,6 @@ impl PanelLayout for FlexState {
                 })
                 .collect()
         });
-        self.allow_measure.set(prev);
 
         for (view, rect) in placements {
             super::ignore_error(view.Arrange(rect));
@@ -256,15 +247,10 @@ impl Component for Flex {
             }
         });
 
-        let allow_measure = Rc::new(std::cell::Cell::new(true));
-        let tree = ViewTree::new(ctx.scope(), props.read(), {
-            let allow_measure = Rc::clone(&allow_measure);
-            move |view, known, available| measure_child(view, known, available, allow_measure.get())
-        });
+        let tree = ViewTree::new(ctx.scope(), props.read(), measure_child);
         let state = Rc::new(FlexState {
             tree: RefCell::new(tree),
             tracker,
-            allow_measure,
         });
 
         let panel = create_panel(ctx, state.clone());

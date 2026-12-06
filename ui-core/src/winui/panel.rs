@@ -13,7 +13,7 @@ use naui_winui3::Microsoft::UI::Xaml::{
 use naui_winui3::{ChildClass, Compose, CreateInstanceFn};
 use reactive_core::SetupContext;
 use std::any::Any;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use windows::Foundation::Size as WinSize;
@@ -29,6 +29,14 @@ pub(crate) trait PanelLayout: Any {
 thread_local! {
     static ATTACHED_LAYOUTS: RefCell<HashMap<usize, Rc<dyn PanelLayout>>> =
         RefCell::new(HashMap::new());
+    static IN_ARRANGE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Returns `true` while any custom `Panel` is inside `ArrangeOverride`.
+/// XAML forbids calling `UIElement::Measure` during `ArrangeOverride` (doing so
+/// re-dirties layout and triggers a XAML layout cycle crash).
+pub(crate) fn in_arrange() -> bool {
+    IN_ARRANGE.get()
 }
 
 #[implement(IFrameworkElementOverrides)]
@@ -63,7 +71,10 @@ impl IFrameworkElementOverrides_Impl for ReactivePanelImpl_Impl {
     }
 
     fn ArrangeOverride(&self, final_size: &WinSize) -> Result<WinSize> {
-        Ok(self.layout.arrange(*final_size))
+        let prev = IN_ARRANGE.replace(true);
+        let result = self.layout.arrange(*final_size);
+        IN_ARRANGE.set(prev);
+        Ok(result)
     }
 
     fn OnApplyTemplate(&self) -> Result<()> {

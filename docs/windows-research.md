@@ -8,7 +8,7 @@ Status: in progress on `feat/windows-winui` (started 2026-12-06); see the [roadm
 - [x] `Window` (`AppWindow` DPI-aware sizing, `ApplicationPageBackgroundThemeBrush` root)
 - [x] `Flex` (custom `Panel` subclass via `Compose` + `IFrameworkElementOverrides`, `FlexTaffyContainer`, `FunctionTracker`, component-order children, `measure_as_leaf` for nested Flexes)
 - [x] `Label` (`TextBlock`), `Button` (`Button`), `Image` + `ImageCodec` (`BitmapImage` via `InMemoryRandomAccessStream`) — verified with `flex-demo`
-- [ ] `Stack` (custom `Panel` running shared `StackLayout`), `Slider`, `ProgressIndicator` — `widgets-demo`
+- [x] `Stack` (custom `Panel` running shared `StackLayout`), `Slider`, `ProgressIndicator` (`ProgressBar` / `ProgressRing`), plus `IXamlMetadataProvider` (`XamlControlsXamlMetaDataProvider`) for Fluent 2 control styles — verified with `widgets-demo`
 - [ ] `TextInput` (`TextBox` with `TextEditor` contract) — `text-demo`
 - [ ] `List` (virtualized/recycled `ListRow`, `list_diff`, `ListState`) — `list-demo`
 - [ ] `windows-latest` CI job and documentation updates

@@ -4,8 +4,11 @@ mod image;
 mod label;
 mod panel;
 pub mod platform;
+mod progress_indicator;
 #[cfg(debug_assertions)]
 mod screenshot;
+mod slider;
+mod stack;
 mod unsupported;
 mod window;
 
@@ -13,11 +16,16 @@ pub use platform::WinUI;
 
 use naui_winui3::Microsoft::UI::Dispatching::{DispatcherQueue, DispatcherQueueHandler};
 use naui_winui3::Microsoft::UI::Xaml::Controls::XamlControlsResources;
+use naui_winui3::Microsoft::UI::Xaml::Markup::{
+    IXamlMetadataProvider, IXamlMetadataProvider_Impl, IXamlType, XmlnsDefinition,
+};
+use naui_winui3::Microsoft::UI::Xaml::XamlTypeInfo::XamlControlsXamlMetaDataProvider;
 use naui_winui3::Microsoft::UI::Xaml::{
     Application, ApplicationInitializationCallback, IApplicationFactory, IApplicationFactory_Vtbl,
     IApplicationOverrides, IApplicationOverrides_Impl, LaunchActivatedEventArgs,
     ResourceDictionary, UIElement,
 };
+use naui_winui3::Windows::UI::Xaml::Interop::TypeName;
 use naui_winui3::{ApartmentType, ChildClass, Compose, CreateInstanceFn, bootstrap};
 use reactive_core::{ReactiveScope, SetupContext};
 use std::cell::{Cell, RefCell};
@@ -46,9 +54,10 @@ struct AppState {
     tick_scheduled: AtomicBool,
 }
 
-#[implement(IApplicationOverrides)]
+#[implement(IApplicationOverrides, IXamlMetadataProvider)]
 struct ReactiveApp {
     setup: RefCell<Option<Box<dyn FnOnce(&mut SetupContext)>>>,
+    metadata: XamlControlsXamlMetaDataProvider,
 }
 
 impl ChildClass for ReactiveApp {
@@ -69,6 +78,20 @@ impl ChildClass for ReactiveApp {
 
     fn into_outer(self) -> Self::Outer {
         Self::into_outer(self)
+    }
+}
+
+impl IXamlMetadataProvider_Impl for ReactiveApp_Impl {
+    fn GetXamlType(&self, r#type: &TypeName) -> Result<IXamlType> {
+        self.metadata.GetXamlType(r#type)
+    }
+
+    fn GetXamlTypeByFullName(&self, full_name: &windows_core::HSTRING) -> Result<IXamlType> {
+        self.metadata.GetXamlTypeByFullName(full_name)
+    }
+
+    fn GetXmlnsDefinitions(&self) -> Result<windows_core::Array<XmlnsDefinition>> {
+        self.metadata.GetXmlnsDefinitions()
     }
 }
 
@@ -107,7 +130,19 @@ impl IApplicationOverrides_Impl for ReactiveApp_Impl {
 }
 
 fn initialize_windows_app_sdk() -> Option<bootstrap::PackageDependency> {
-    for &version in bootstrap::Version::ALL {
+    // Prefer stable Windows App SDK 1.x releases first (1.8, 1.7, 1.6, ...),
+    // falling back to any other installed runtime version.
+    const PREFERRED: &[bootstrap::Version] = &[
+        bootstrap::Version::V1_8,
+        bootstrap::Version::Cbs1_8,
+        bootstrap::Version::V1_7,
+        bootstrap::Version::V1_6,
+        bootstrap::Version::Cbs1_6,
+        bootstrap::Version::V1_5,
+        bootstrap::Version::V2,
+        bootstrap::Version::Cbs2,
+    ];
+    for &version in PREFERRED.iter().chain(bootstrap::Version::ALL.iter()) {
         if let Ok(dep) = bootstrap::PackageDependency::initialize(version) {
             tracing::debug!(?dep, "initialized Windows App SDK package dependency");
             return Some(dep);
@@ -128,8 +163,10 @@ pub fn run_app(setup: impl FnOnce(&mut SetupContext) + 'static) {
 
     let callback = ApplicationInitializationCallback::new(|_| {
         let setup = APP_SETUP.with(|slot| slot.borrow_mut().take());
+        let metadata = XamlControlsXamlMetaDataProvider::new()?;
         let app = Compose::compose(ReactiveApp {
             setup: RefCell::new(setup),
+            metadata,
         })?;
         APP_INSTANCE.with(|slot| {
             *slot.borrow_mut() = Some(app);
