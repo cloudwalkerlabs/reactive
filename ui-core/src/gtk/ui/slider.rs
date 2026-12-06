@@ -26,7 +26,7 @@ impl widgets::Slider for Slider {
                 let scale = gtk4::Scale::new(gtk4::Orientation::Horizontal, gtk4::Adjustment::NONE);
                 scale.set_draw_value(false);
                 scale.connect_value_changed(move |s| {
-                    on_change(s.value() as usize);
+                    on_change(s.value().round().max(0.0) as usize);
                 });
                 scale
             },
@@ -35,7 +35,9 @@ impl widgets::Slider for Slider {
             Default::default(),
             &super::VIEW_REGISTRY_KEY,
         )
-        .bind(PROP_VALUE, value)
+        // Range first, so the initial value is not clamped to the empty
+        // default adjustment.
         .bind(PROP_RANGE, range)
+        .bind(PROP_VALUE, value)
     }
 }
