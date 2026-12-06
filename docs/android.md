@@ -92,13 +92,14 @@ Measured against [architecture-principles.md](./architecture-principles.md):
   - six destroy/recreate cycles in one process via `--activity-clear-task`
   - cross-thread wakes from tokio timers, tested with a temporary 300 ms timer
 - Clippy is clean for Android and GTK, and the workspace tests pass.
+- Samsung A32 (SM-A325F, Android 13), `text-demo` with the Samsung keyboard: key events, rejected digits, Shout, compositions committed (accepted, upper-cased, rejected for a digit), Insert at caret, Select all then typing over it, Clear. View text and model were compared with `uiautomator dump` after each step.
 - Samsung A32 (SM-A325F, Android 13), `list-demo`: insert, remove, reverse, content changes, flings in both directions, and the horizontal tag list. A script checked every visible row against its item after 24 mixed edits and flings, using `uiautomator dump`.
 
 ## Left to do
 
 **Widgets**
-- [ ] ProgressIndicator (`ProgressBar`), Slider (`SeekBar`) and Stack (`FrameLayout` plus alignment). These are `Unsupported` placeholders today.
-- [ ] TextInput (`EditText`) with UTF-16 selection and a `TextWatcher` through `NativeCallback`.
+- [x] ProgressIndicator (`ProgressBar`), Slider (`SeekBar`) and Stack (a `ReactiveLayout` running the shared `StackLayout`). `widgets-demo` checked on the Samsung A32: dragging the slider, the ±10 buttons, and every alignment.
+- [x] TextInput: `com.reactive.ReactiveEditText`, an `EditText` whose `Editable` (from `setEditableFactory`) asks Rust about every `replace()` before it lands. The text stays in Java, so the text system never calls into Rust per character. Selection is corrected in `onSelectionChanged`; a composition (text carrying a `SPAN_COMPOSING` span) ends when a batch edit finishes with no composing span left. App edits drop composing spans and `restartInput` first. Undo is swallowed in `onTextContextMenuItem`.
 - [x] Lists (`RecyclerView`) driven by the shared list diffing.
 - [ ] `Image` sizing: add `WithModifier` to the shared `Image` trait.
 

@@ -83,6 +83,15 @@ jobs:
           - name: text-demo ios
             target: aarch64-apple-ios
             args: -p text-demo
+          - name: widgets-demo macos
+            target: aarch64-apple-darwin
+            args: -p widgets-demo
+          - name: widgets-demo android
+            target: aarch64-linux-android
+            args: -p widgets-demo
+          - name: widgets-demo ios
+            target: aarch64-apple-ios
+            args: -p widgets-demo
     steps:
       - uses: actions/checkout@v4
       - name: Install GTK 4

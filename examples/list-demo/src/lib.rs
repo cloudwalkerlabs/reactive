@@ -1,8 +1,12 @@
-//! A vertical list of tasks and a horizontal strip of tags. The buttons insert,
-//! remove, reorder and edit tasks, so each list change the backends diff
-//! (insert, remove, move, content change) can be seen on screen.
+//! A horizontal strip of tags (a `List`) and a list of tasks (a `LazyList`)
+//! in sections: tasks to do, tasks bumped at least once, each under a header
+//! shown while it has tasks, and a footer. The buttons insert, remove,
+//! reorder and edit tasks, so each list change the backends diff (insert,
+//! remove, move, content change) can be seen on screen, and bumping a task
+//! moves it to the other section.
 
 use reactive::prelude::*;
+use std::rc::Rc;
 
 reactive::app!(app);
 
@@ -51,8 +55,22 @@ fn app(ctx: &mut SetupContext) {
 }
 
 fn list_demo(ctx: &mut SetupContext) {
-    let tasks = ctx.create_signal((1..=12).map(task).collect::<Vec<_>>());
+    // `Rc<[Task]>` makes reading the list cheap: the List reads it on every
+    // change and keeps the value to diff the next one against.
+    let tasks = ctx.create_signal((1..=12).map(task).collect::<Rc<[Task]>>());
     let next_id = ctx.create_signal(13u32);
+    let section = |bumped: bool| {
+        let tasks = tasks.clone();
+        ctx.create_memo(move || {
+            tasks
+                .read()
+                .iter()
+                .filter(|task| (task.done > 0) == bumped)
+                .cloned()
+                .collect::<Rc<[Task]>>()
+        })
+    };
+    let (to_do, bumped) = (section(false), section(true));
 
     let column = FlexProps {
         direction: FlexDirection::Column,
@@ -67,10 +85,10 @@ fn list_demo(ctx: &mut SetupContext) {
         ..Default::default()
     };
 
-    let edit = move |tasks: &StoredSignal<Vec<Task>>, f: &dyn Fn(&mut Vec<Task>)| {
-        let mut list = tasks.read();
+    let edit = move |tasks: &StoredSignal<Rc<[Task]>>, f: &dyn Fn(&mut Vec<Task>)| {
+        let mut list = tasks.read().to_vec();
         f(&mut list);
-        tasks.update(list);
+        tasks.update(Rc::<[Task]>::from(list));
     };
 
     ctx.child(
@@ -138,7 +156,18 @@ fn list_demo(ctx: &mut SetupContext) {
                 }
             })
             .with_child(move |flex| {
-                List::new_with_comparator(tasks, task_row, ById).modifier(
+                LazyList::new(move |list| {
+                    let has_any = |tasks: &ReadStoredSignal<Rc<[Task]>>| {
+                        let tasks = tasks.clone();
+                        move || !tasks.read().is_empty()
+                    };
+                    list.item_when(has_any(&to_do), || header("To do"))
+                        .items_with_comparator(to_do, ById, task_row)
+                        .item_when(has_any(&bumped), || header("Bumped"))
+                        .items_with_comparator(bumped, ById, task_row)
+                        .item(|| header("That's everything"));
+                })
+                .modifier(
                     Modifier::new()
                         .with(flex.flex_grow(), 1.0_f32)
                         .with(flex.flex_shrink(), 1.0_f32)
@@ -146,6 +175,12 @@ fn list_demo(ctx: &mut SetupContext) {
                 )
             }),
     );
+}
+
+fn header(title: &'static str) -> impl Component {
+    Flex::new(FlexProps::default().into_signal())
+        .modifier(Modifier::new().paddings(EdgeInsets::all(10)))
+        .with_child(move |_| Label::new(title).font_size(13.0))
 }
 
 fn task_row(task: ReadStoredSignal<Task>) -> impl Component {

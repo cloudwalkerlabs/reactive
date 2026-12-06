@@ -27,7 +27,6 @@ type ALooperCallback = unsafe extern "C" fn(fd: c_int, events: c_int, data: *mut
 
 const ALOOPER_POLL_CALLBACK: c_int = -2;
 const ALOOPER_EVENT_INPUT: c_int = 1;
-const ANDROID_LOG_WARN: c_int = 5;
 const ANDROID_LOG_ERROR: c_int = 6;
 
 #[link(name = "android")]
@@ -107,6 +106,7 @@ pub unsafe fn on_load(vm: *mut jni::sys::JavaVM, setup: fn(&mut SetupContext)) -
     super::ui::layout::register_natives(&mut env);
     super::callback::register_natives(&mut env);
     super::ui::list::register_natives(&mut env);
+    super::ui::text_input::register_natives(&mut env);
 
     java::init_vm(vm);
     let _ = SETUP.set(setup);
@@ -228,10 +228,6 @@ fn log(priority: c_int, message: &str) {
     if let Ok(text) = CString::new(message) {
         unsafe { __android_log_write(priority, c"reactive".as_ptr(), text.as_ptr()) };
     }
-}
-
-pub(crate) fn log_warn(message: &str) {
-    log(ANDROID_LOG_WARN, message);
 }
 
 /// Panics would otherwise only reach stderr, which Android discards.

@@ -1,0 +1,118 @@
+//! The smaller widgets: a slider driving a progress bar, a spinner, and a
+//! stack whose badge moves through every alignment. The labels show the
+//! values the app holds, so they can be compared with what the views show.
+
+use reactive::prelude::*;
+
+reactive::app!(app);
+
+const ALIGNMENTS: [Alignment; 9] = [
+    Alignment::TopLeading,
+    Alignment::Top,
+    Alignment::TopTrailing,
+    Alignment::Leading,
+    Alignment::Center,
+    Alignment::Trailing,
+    Alignment::BottomLeading,
+    Alignment::Bottom,
+    Alignment::BottomTrailing,
+];
+
+fn app(ctx: &mut SetupContext) {
+    ctx.child(Window::new("Widgets demo", widgets_demo, 420.0, 480.0));
+}
+
+fn widgets_demo(ctx: &mut SetupContext) {
+    let value = ctx.create_signal(30usize);
+    let alignment = ctx.create_signal(4usize);
+
+    let column = FlexProps {
+        direction: FlexDirection::Column,
+        align_items: AlignItems::Stretch,
+        gap: FlexUnit::Absolute(12),
+        ..Default::default()
+    };
+    let row = FlexProps {
+        direction: FlexDirection::Row,
+        align_items: AlignItems::Center,
+        gap: FlexUnit::Absolute(12),
+        ..Default::default()
+    };
+
+    ctx.child(
+        Flex::new(column.into_signal())
+            .modifier(Modifier::new().paddings(EdgeInsets::all(16)))
+            .with_child({
+                let value = value.clone();
+                move |_| {
+                    Label::new(move || format!("Slider value: {}", value.read())).font_size(15.0)
+                }
+            })
+            .with_child({
+                let value = value.clone();
+                move |_| {
+                    let on_change = value.clone();
+                    Slider::new(value, (0..100).into_signal(), move |v| on_change.update(v))
+                }
+            })
+            .with_child({
+                let value = value.clone();
+                move |_| ProgressIndicator::new_bar(value)
+            })
+            .with_child({
+                let value = value.clone();
+                move |_| {
+                    Flex::new(row.into_signal())
+                        .with_child(|_| ProgressIndicator::new_spinner())
+                        .with_child({
+                            let value = value.clone();
+                            move |_| {
+                                Button::new("−10", move || {
+                                    value.update(value.read().saturating_sub(10))
+                                })
+                            }
+                        })
+                        .with_child(move |_| {
+                            Button::new("+10", move || value.update((value.read() + 10).min(100)))
+                        })
+                }
+            })
+            .with_child({
+                let alignment = alignment.clone();
+                move |_| {
+                    let next = alignment.clone();
+                    Flex::new(row.into_signal())
+                        .with_child(move |_| {
+                            Button::new("Next alignment", move || {
+                                next.update((next.read() + 1) % ALIGNMENTS.len())
+                            })
+                        })
+                        .with_child(move |_| {
+                            Label::new(move || format!("{:?}", ALIGNMENTS[alignment.read()]))
+                                .font_size(14.0)
+                        })
+                }
+            })
+            .with_child(move |_| {
+                // In a row, so the stack keeps its own size rather than
+                // stretching across the column.
+                Flex::new(row.into_signal()).with_child(move |_| {
+                    let backdrop =
+                        ImageCodec::decode_static(include_bytes!("../assets/backdrop.png"))
+                            .expect("decode backdrop");
+                    let badge = ImageCodec::decode_static(include_bytes!("../assets/badge.png"))
+                        .expect("decode badge");
+                    Stack::new()
+                        .alignment(move || ALIGNMENTS[alignment.read()])
+                        .child(
+                            Image::new(backdrop.into_signal(), Some("Backdrop"))
+                                .modifier(Modifier::new().sized(240usize, 120usize)),
+                        )
+                        .child(
+                            Image::new(badge.into_signal(), Some("Badge"))
+                                .modifier(Modifier::new().sized(40usize, 40usize)),
+                        )
+                })
+            }),
+    );
+}

@@ -21,7 +21,7 @@ type ViewTree = FlexTaffyContainer<Retained<UIView>>;
 pub type Flex = CommonFlex<Retained<UIView>>;
 
 /// Marks `view`'s parent for layout, and keeps going up through enclosing
-/// Flex views, whose own size may depend on `view`'s. Call it when a prop
+/// Flex and Stack views, whose own size may depend on `view`'s. Call it when a prop
 /// changes a view's natural size: unlike Auto Layout, the manual frames set
 /// by Flex are not recomputed on `invalidateIntrinsicContentSize`.
 pub(crate) fn invalidate_layout(view: &UIView) {
@@ -29,7 +29,11 @@ pub(crate) fn invalidate_layout(view: &UIView) {
     while let Some(parent) = current {
         parent.invalidateIntrinsicContentSize();
         parent.setNeedsLayout();
-        if parent.downcast_ref::<ReactiveFlexView>().is_none() {
+        if parent.downcast_ref::<ReactiveFlexView>().is_none()
+            && parent
+                .downcast_ref::<super::stack::ReactiveStackView>()
+                .is_none()
+        {
             break;
         }
         current = parent.superview();

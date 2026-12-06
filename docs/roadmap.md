@@ -2,7 +2,7 @@
 
 Where the project stands and what comes next, in priority order. Tick items off as they land, and add new findings to the right phase. Backend-specific detail lives in the backend docs: [android.md](./android.md) and [text-editing-research.md](./text-editing-research.md).
 
-_Last reviewed: 2026-12-05, after the TextInput editor contract (AppKit and GTK)._
+_Last reviewed: 2026-12-06, after Phase 2 (widget parity): every widget is real on every backend._
 
 ## Where we are
 
@@ -17,14 +17,14 @@ _Last reviewed: 2026-12-05, after the TextInput editor contract (AppKit and GTK)
 | Widget | AppKit | GTK | UIKit | Android |
 |---|---|---|---|---|
 | Label, Button, Image, Flex, Window | ✅ | ✅ | ✅ | ✅ |
-| Slider, ProgressIndicator | ✅ | ✅ | ✅ | placeholder |
-| TextInput | ✅ | ✅ | placeholder | placeholder |
-| Stack | placeholder¹ | ✅² | placeholder | placeholder |
+| Slider, ProgressIndicator | ✅ | ✅ | ✅ | ✅ |
+| TextInput | ✅ | ✅ | ✅¹ | ✅ |
+| Stack | ✅² | ✅ | ✅¹ | ✅ |
 | List | ✅ | ✅ | ✅ | ✅ |
-| Back handler | n/a¹ | n/a | n/a | no-op |
+| Back handler | n/a | n/a | n/a | no-op |
 
-1. Before #6 these called `todo!()` and panicked.
-2. Ignores `alignment`. Removed children are never taken out of the `Overlay`.
+1. Type-checked only; not run on the simulator yet.
+2. Type-checked only; not run on macOS yet.
 
 ### How far each backend has been verified
 
@@ -62,25 +62,52 @@ The layout model is the heart of the framework, so it comes before widget breadt
 - [x] **Lists, part 3: UIKit.** A `UICollectionView` with a one-item-wide compositional layout, vertical or horizontal, whose cells own `ListRow`s. Cells size themselves by measuring the row Flex at the layout's width (or height), so text in a row wraps. List changes go through the shared diff into `performBatchUpdates:`, so inserts, removes and moves animate and cells of items that stay are kept. A reused cell ticks at once (the new Apple `tick_now`) so it never shows its old item. Run on the iOS simulator with `list-demo`; CI now type-checks `list-demo` for iOS.
 - [x] **Lists, part 4: AppKit.** The `NSTableView` is replaced by an `NSCollectionView` with the UIKit list's compositional layout, so lists can be horizontal too. Items size themselves at the list's width (or height), so text in a row wraps and re-wraps when the window resizes. List changes go through the shared diff into an animated `performBatchUpdates:`. Two AppKit gaps needed handling by hand: it doesn't re-size items after an animated batch or a content change, so the list passes mis-sized visible items back through the layout's self-sizing invalidation; and label, font and button-title changes now relayout their enclosing Flexes (`invalidate_layout`, as on UIKit). Found and fixed along the way: a nested Flex counted its padding twice when its parent measured it, so list rows were 20pt too tall on AppKit and UIKit. `FlexTaffyContainer::measure_as_leaf` now measures inside the padding.
 - [x] Fix the same nested-Flex double padding on Android and GTK. Both measured a nested Flex through the native measure call (`View.measure`, `gtk_widget_measure`), which returns its whole size, padding included, and taffy added the padding again. Their child measurers now recognise a nested Flex (`attached_layout` on Android finds the Rust layout behind a `ReactiveLayout`) and measure it with `measure_as_leaf`. `list-demo` task rows were 20dp too tall on both. Checked on an API 36 emulator and with GTK on macOS.
+- [x] **Lists, part 5: `LazyList`.** Backends keep the data signal's value (`ListItems`) instead of copying it into a `Vec` on each change, and list data is meant to be cheap to clone (`Rc<[T]>`). On top of the `List` trait alone, `LazyList` declares a list section by section, as Compose's `LazyColumn` does: `item`, `item_when`, `items`, `items_keyed`, `items_with_comparator` and `items_count`, mixed freely. `list-demo` splits its tasks into "To do" and "Bumped" sections with headers and a footer; run on the iOS simulator, an Android emulator, AppKit and GTK. Not yet: recycle pools per section (a row reused for another section rebuilds its content), sticky headers, scroll state, and counted sections that don't need an entry per row.
+- [ ] **Lists, part 6: scroll state.** An app-owned `ListState` for `List` and `LazyList`: the first visible index, the offset within it, the visible range, scrolling and can-scroll flags as signals, and `scroll_to(index, align, animated)`; implemented on all four backends. The offset is written only once something reads it, until `core` can tell which signals have readers. Design and decisions: [list-scroll-state.md](./list-scroll-state.md).
 - [x] **TextInput, part 1: the editor contract, on AppKit and GTK.** Following [text-editing-research.md](./text-editing-research.md), `TextInput::new` takes a `TextEditor`, a Rust model that owns the text, the selection and the IME composition (UTF-8 byte offsets). Native edits are proposed to it synchronously, and its edit filter accepts, rejects or replaces each one; selection changes go through a selection filter. App changes reach the views as range edits replayed from a revision log, never as whole-string sets. Marked text is accepted while it is being composed, and the filter judges the composition's net edit when it is committed. Native undo is off. AppKit vetoes edits in `textView:shouldChangeTextInRange:replacementString:` and transforms selections before they apply; GTK handles `insert-text` / `delete-range` before their default handlers and corrects selections after `mark-set`. The new `text-demo` example (digits rejected, "Shout" upper-cases) runs on macOS with AppKit and with GTK, driven in-process: typing, rejection, replacement, composition (accepted, rejected on commit, cancelled), app edits at the caret, typing over a selection, select all and clear all keep the view and the model equal. On GTK, typing over a selection reaches the editor as a deletion and then an insertion, so the filter can reject the insertion alone.
-- [ ] **TextInput, part 2: UIKit.** `UITextView` with the same contract: `textView:shouldChangeTextInRange:replacementText:` for edits, `textViewDidChangeSelection:` corrected straight after, `inputDelegate` told about app edits during a composition.
-- [ ] **TextInput, part 3: Android.** `EditText` with an `Editable` from `setEditableFactory` that forwards each `replace()` to Rust synchronously (a Java-side copy of the text, so the text system doesn't call into Rust per character).
-- [ ] **Android:** Slider (`SeekBar`), ProgressIndicator (`ProgressBar`), Stack (`FrameLayout` with gravity).
-- [ ] **Stack:**
-  - AppKit and UIKit: a plain container view whose layout aligns its children.
-  - GTK: honour `alignment` and remove overlay children on `clear_view`.
+- [x] **TextInput, part 2: UIKit.** A `ReactiveTextView` (`UITextView` subclass, its own delegate) with the part 1 contract. Edits are proposed in `textView:shouldChangeTextInRange:replacementText:`. UIKit has no hook before a selection change, so `textViewDidChangeSelection:` proposes the new selection and puts back the editor's choice at once. Marked text is a composition. Some input methods set it without asking the delegate, so the `setMarkedText:selectedRange:` override proposes any change the delegate didn't see, found with the new `Edit::between`. App edits are replayed through `replaceRange:withText:`, inside `textWillChange:` / `textDidChange:` (and the selection pair) to the `inputDelegate`, after unmarking any marked text. The view has no undo manager. Type-checked for iOS only: no Mac was available to run `text-demo` on the simulator.
+- [x] **TextInput, part 3: Android.** `com.reactive.ReactiveEditText`, an `EditText` whose `Editable` (a `SpannableStringBuilder` from `setEditableFactory`) forwards each `replace()` to Rust synchronously and lets it land only if the editor accepts it unchanged. The text stays on the Java side. Selection changes are proposed from `onSelectionChanged` and corrected at once; after a rejected or replaced edit, the input method's caret move is overridden by the editor's. Text with a `SPAN_COMPOSING` span is a composition, which ends when a batch edit finishes without one. App edits drop composing spans and restart input first. Run on a Samsung A32 with the Samsung keyboard. Found and fixed along the way, for every backend: when the filter corrected a committed composition, the caret landed after the corrected characters rather than after the whole commit ("z " upper-cased to "Z " left it before the space).
+- [x] **Android:** Slider (`SeekBar`, user changes through `NativeCallback`, now also an `OnSeekBarChangeListener`), ProgressIndicator (a horizontal determinate `ProgressBar`, or the default spinner) and Stack. Stack is a `ReactiveLayout` running a new shared `StackLayout` rather than a `FrameLayout`, so AppKit and UIKit can share its sizing and placement: children overlap in component order, each at its fixed size or measured size (at most the stack's), placed by `Alignment`. Android has no placeholders left. A new `widgets-demo` example (slider driving a progress bar, a spinner, and a badge stepping through every stack alignment) runs on a Samsung A32. Found and fixed along the way: the AppKit progress bar never showed its value, and an inherent `new_bar(f64)` shadowed the trait's.
+- [x] **Stack** on AppKit, UIKit and GTK, all on the shared `StackLayout`. AppKit and UIKit host it in a container view subclass (`layout` / `layoutSubviews`, `sizeThatFits:`, `intrinsicContentSize`; on AppKit an `NSControl`, like Flex, so a parent Flex measures it), and `invalidate_layout` now walks up through stacks as well as Flexes. GTK replaces the `Overlay`, which sized itself to no child and never removed one, with a widget subclass whose `measure` and `size_allocate` run the layout. No backend has placeholders left. `widgets-demo` runs with GTK under Xvfb (slider dragged, ±10, alignments stepped); AppKit and UIKit are type-checked only, as no Mac was available. Found and fixed along the way: the GTK slider bound its value before its range, so it started clamped to 0.
 
 ## Phase 3: Runtime and platform hardening
 
 - [x] Run the flex demo on the iOS simulator with `cargo reactive run --target ios`. It builds, launches and lays out correctly; nothing needed fixing. Interaction (taps, rotation) is not yet checked by hand.
+- [ ] Runtime verification of recently landed widgets: run `text-demo` and `widgets-demo` on the iOS simulator (and a real iOS device) and on macOS AppKit.
 - [ ] Back handling on Android: wire `register_back_handler` to `OnBackInvokedCallback` / `OnBackPressedDispatcher`.
-- [ ] Android activity recreation: either retain the scope across configuration changes or document `configChanges` as required.
-- [ ] Logging: route `tracing` to logcat and to os_log. On Android, that also resolves the last "unused dependency `tracing`" warning.
+- [ ] App lifecycle & state survival: expose `APP_LIFECYCLE` (`Active` / `Inactive` / `Background`) on all backends, and separate app-lifetime state from scene/activity view scopes for Android Activity recreation and iOS scene reconnection. Research: [production-readiness.md](./production-readiness.md).
+- [ ] Logging & crash safety: route `tracing` to logcat and `os_log`, add an iOS panic hook, and review panic-on-JNI-exception paths. On Android, `tracing` routing also resolves the last "unused dependency `tracing`" warning.
+- [ ] Per-signal subscriber tracking in `core`: replace the full-tree tick walk with subscriber-indexed dirty scheduling so writes to unread signals cost nothing and high-frequency signals (`ListState::scroll_offset`, timers, animations) scale with large trees. Research: [list-scroll-state.md](./list-scroll-state.md), [production-readiness.md](./production-readiness.md).
 - [ ] Android performance: cache `jmethodID`s, and batch child measurement if profiling shows it matters.
 - [ ] Embedding: host a reactive tree inside an existing Activity, Fragment, `UIViewController` or `NSView`, not only as the whole app.
 
-## Phase 4: Distribution
+## Phase 4: Production app foundations
 
+Everything needed to build and ship a real multi-screen app rather than single-screen demos. Research docs capture the proposed Rust APIs, platform mappings and repo integration details.
+
+- [ ] **Forms, focus and everyday controls** ([forms-and-interaction.md](./forms-and-interaction.md)):
+  - Complete `TextInput`: placeholder, single-line vs. multi-line, secure/password entry, keyboard type, return-key submit action, and enabled/read-only state.
+  - App-owned `FocusHandle` (`is_focused`, `request_focus`, `blur`) for form navigation and dismissing mobile keyboards.
+  - Missing controls: `Toggle` (switch), `Picker` (dropdown), `Divider`, non-virtualized `ScrollView`, and tappable rows/cards (`Pressable` or custom-content `Button`).
+- [ ] **Styling, theming and mobile insets** ([styling-and-insets.md](./styling-and-insets.md)):
+  - Semantic `Color` + reactive `COLOR_SCHEME` (Light/Dark) context signal.
+  - Extend existing widgets: `Label` (`color`, `font_weight`, `max_lines`/ellipsis), `Button` (`role`), `Image` (`content_fit`), and container surface props (`background`, `corner_radius`, `border`, `opacity`) without introducing wrapper views.
+  - Reactive `WINDOW_INSETS` (`safe_area` + `ime` keyboard overlap) and opt-in edge-to-edge `Window` mode.
+- [ ] **Navigation, modals and multi-screen flows** ([navigation-and-modals.md](./navigation-and-modals.md)):
+  - Shared `HostedView` primitive (generalizing `ListRow`'s private-registry host) for mounting/disposing screen subtrees.
+  - App-owned `NavStack<R>` + `NavigationStack` (with iOS interactive swipe-back and Android back-handler integration) and `TabView`.
+  - Transient native surfaces: `Alert`, `Sheet` / bottom sheet, context menus, and desktop secondary `Window` close-request hooks.
+- [ ] **Accessibility, localization and app testing** ([production-readiness.md](./production-readiness.md)):
+  - `Accessibility` metadata (`label`, `hint`, `role`, `hidden`) on `NativeView` for VoiceOver, TalkBack and AT-SPI.
+  - `LOCALE` and `LAYOUT_DIRECTION` (RTL) signals wired into Taffy.
+  - Headless `MockPlatform` + `TestHarness` so app authors can unit-test components in `cargo test`.
+- [ ] **Windows backend (WinUI 3)** ([windows-research.md](./windows-research.md)):
+  - Native Windows backend in `ui-core/src/winui/` using WinUI 3 + `DesktopWindowXamlSource` (XAML Islands) via `windows-rs` (with a `Panel` subclass for `FlexTaffyContainer`/`StackLayout`, `DispatcherQueue` tick loop, `ItemsRepeater` list, and `TextBox` editor).
+  - Add a `windows-latest` CI job and Windows packaging support (self-contained / MSIX) in `cargo reactive`.
+
+## Phase 5: Distribution
+
+- [ ] Release packaging in `cargo reactive` ([production-readiness.md](./production-readiness.md)): Android AAB + release signing + `android-lib` R8/ProGuard keep rules, iOS archive/export + real-device run, macOS `.app` bundling, and bundling `resources/` into mobile packages.
 - [ ] Publish `android-lib` and the Gradle plugin to Maven Central and the Gradle Plugin Portal.
 - [ ] Publish the crates to crates.io, settling names and versioning (`core` → `reactive-core`?).
 - [ ] A second example app that exercises lists, text input and async resources. The flex demo no longer covers async resources after #6. `list-demo` covers lists and `text-demo` text input.

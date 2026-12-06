@@ -5,9 +5,15 @@ use reactive_core::{
     BoxedComponent, Component, ComponentId, ContextKey, IntoSignal, ReactiveScope,
     ReadStoredSignal, SetupContext, Signal, StoredSignal, WeakReactiveScope,
 };
+use std::any::Any;
 use std::cell::RefCell;
 use std::rc::Rc;
 
+/// An indexed sequence of items for a [`List`].
+///
+/// Indices must be dense: every index in `0..self.count()` must return `Some`
+/// from [`ListData::get_item`]. [`ListItems::new`] checks this before a
+/// backend uses the data.
 pub trait ListData<T> {
     fn count(&self) -> usize;
     fn get_item(&self, index: usize) -> Option<&T>;
@@ -38,7 +44,7 @@ pub trait ListComparator<T> {
     fn is_same_item(&self, a: &T, b: &T) -> bool;
 }
 
-struct EqualComparator;
+pub(crate) struct EqualComparator;
 
 impl<T: PartialEq> ListComparator<T> for EqualComparator {
     fn are_content_the_same(&self, a: &T, b: &T) -> bool {
@@ -53,6 +59,10 @@ impl<T: PartialEq> ListComparator<T> for EqualComparator {
 /// A scrolling list that builds a component per item. Only the rows a
 /// platform shows (plus whatever it keeps for reuse) are set up; a recycled
 /// row keeps its component and receives the new item through its signal.
+///
+/// The list reads its data signal on every change and keeps the value it
+/// gets, to diff the next one against, so list data should be cheap to
+/// clone: `Rc<[T]>` rather than `Vec<T>`.
 pub trait List: Component + WithModifier + Sized + 'static {
     fn new<L, I, C>(
         list_data: impl Signal<Value = L> + 'static,
@@ -120,6 +130,14 @@ impl<V: Clone> NativeViewRegistry<V> for RowRegistry<V> {
     }
 }
 
+/// Synchronous notification from [`ListRow::set_item`] to its row component,
+/// before the backend ticks. [`crate::widgets::LazyList`] uses this to update
+/// the active section's typed item signal ahead of the single synchronous tick
+/// so recycled rows settle before the native list measures them.
+pub(crate) type RowItemHook = Rc<RefCell<Option<Box<dyn Fn(&dyn Any)>>>>;
+
+pub(crate) static ROW_ITEM_HOOK: ContextKey<RowItemHook> = ContextKey::new();
+
 /// One row of a platform list: a component set up under the list, the native
 /// view it produced, and the signal that carries its item. Dropping the row
 /// disposes the component.
@@ -128,6 +146,7 @@ pub struct ListRow<V: 'static, I: 'static> {
     component_id: ComponentId,
     item: StoredSignal<I>,
     registry: Rc<RowRegistry<V>>,
+    on_item: RowItemHook,
 }
 
 impl<V: Clone + 'static, I: 'static> ListRow<V, I> {
@@ -144,10 +163,12 @@ impl<V: Clone + 'static, I: 'static> ListRow<V, I> {
         let registry = Rc::new(RowRegistry {
             view: RefCell::new(None),
         });
+        let on_item: RowItemHook = Rc::new(RefCell::new(None));
 
         let (component_id, ()) = scope.setup_child(list, |ctx| {
             let as_dyn: Rc<dyn NativeViewRegistry<V>> = registry.clone();
             ctx.set_context(registry_key, as_dyn.into_signal());
+            ctx.set_static_context(&ROW_ITEM_HOOK, on_item.clone());
             factory(item.clone().read_only()).setup(ctx);
         });
 
@@ -156,6 +177,7 @@ impl<V: Clone + 'static, I: 'static> ListRow<V, I> {
             component_id,
             item,
             registry,
+            on_item,
         }
     }
 
@@ -186,6 +208,11 @@ impl<V: Clone + 'static, I: 'static> ListRow<V, I> {
             }
             changed
         });
+        if changed {
+            if let Some(hook) = self.on_item.borrow().as_ref() {
+                hook(item);
+            }
+        }
         changed
     }
 }
@@ -212,12 +239,69 @@ pub fn row_content<F: Flex>(content: BoxedComponent) -> BoxedComponent {
     )
 }
 
-/// Reads every item out of `data` into a snapshot a platform data source can
-/// index into outside of an effect.
-pub fn snapshot_items<I: Clone, L: ListData<I>>(data: &L) -> Vec<I> {
-    (0..data.count())
-        .filter_map(|index| data.get_item(index).cloned())
-        .collect()
+/// The items a platform list shows: the value its data signal last gave, kept
+/// as is rather than copied out item by item. Backends diff the next value
+/// against it and read items from it when the native list asks for one,
+/// outside of any effect.
+///
+/// Reading the data signal clones its value, so lists should hold data that
+/// is cheap to clone, such as `Rc<[T]>`.
+pub struct ListItems<I>(Box<dyn ListData<I>>);
+
+impl<I: 'static> ListItems<I> {
+    /// Wraps `data` after checking that every index below `data.count()`
+    /// resolves, so backends and [`crate::widgets::diff`] never see a sparse
+    /// sequence whose length disagrees with its items.
+    pub fn new(data: impl ListData<I> + 'static) -> Self {
+        let count = data.count();
+        for index in 0..count {
+            assert!(
+                data.get_item(index).is_some(),
+                "ListData::get_item({index}) returned None for count {count}"
+            );
+        }
+        Self(Box::new(data))
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.count()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub fn get(&self, index: usize) -> Option<&I> {
+        self.0.get_item(index)
+    }
+
+    pub fn iter(&self) -> impl DoubleEndedIterator<Item = &I> + ExactSizeIterator + '_ {
+        (0..self.len()).map(|index| &self[index])
+    }
+}
+
+impl<I: 'static> Default for ListItems<I> {
+    fn default() -> Self {
+        Self::new([] as [I; 0])
+    }
+}
+
+impl<I: 'static> std::ops::Index<usize> for ListItems<I> {
+    type Output = I;
+
+    fn index(&self, index: usize) -> &I {
+        self.get(index).expect("list index in bounds")
+    }
+}
+
+impl<I: 'static> ListData<I> for ListItems<I> {
+    fn count(&self) -> usize {
+        self.len()
+    }
+
+    fn get_item(&self, index: usize) -> Option<&I> {
+        self.get(index)
+    }
 }
 
 #[cfg(test)]
@@ -351,5 +435,35 @@ mod tests {
         row.set_item(&entry(2), &ByLabel);
         tick(&scope);
         assert_eq!(*seen_id.borrow(), 2);
+    }
+
+    #[test]
+    fn list_items_hold_the_data_without_copying_it() {
+        let data: Rc<[String]> = ["a", "b", "c"].map(String::from).into();
+        let items = ListItems::new(data.clone());
+
+        assert_eq!(Rc::strong_count(&data), 2);
+        assert_eq!(items.len(), 3);
+        assert_eq!(items[1], "b");
+        assert_eq!(items.get(3), None);
+        assert_eq!(items.iter().len(), 3);
+        assert_eq!(items.iter().rev().collect::<Vec<_>>(), ["c", "b", "a"]);
+        assert!(ListItems::<String>::default().is_empty());
+    }
+
+    #[test]
+    #[should_panic(expected = "ListData::get_item(1) returned None for count 3")]
+    fn sparse_list_data_is_rejected() {
+        struct Sparse([Option<&'static str>; 3]);
+        impl ListData<&'static str> for Sparse {
+            fn count(&self) -> usize {
+                self.0.len()
+            }
+            fn get_item(&self, index: usize) -> Option<&&'static str> {
+                self.0.get(index).and_then(Option::as_ref)
+            }
+        }
+
+        let _ = ListItems::new(Sparse([Some("a"), None, Some("c")]));
     }
 }
