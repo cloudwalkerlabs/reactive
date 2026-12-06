@@ -2,6 +2,7 @@ package com.reactive;
 
 import android.content.Context;
 import android.text.Editable;
+import android.text.InputFilter;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.view.Gravity;
@@ -12,11 +13,14 @@ import android.widget.EditText;
 /**
  * An EditText whose text belongs to a Rust {@code TextEditor}.
  *
- * <p>Its {@link Editable} asks Rust about every {@code replace()}, the call
- * that typing, deleting, pasting and the input method all end up in, before it
+ * <p>Its {@link Editable} runs any native {@link InputFilter}s on user and IME
+ * edits first and then asks Rust about every {@code replace()}, the call that
+ * typing, deleting, pasting and the input method all end up in, before it
  * lands. Rust accepts the edit, or rejects it and possibly applies another one
- * through {@link #applyEdit}. The text stays here, so the text system reads
- * characters without crossing JNI.
+ * through {@link #applyEdit}. Edits replayed from Rust bypass native filters so
+ * the model stays the single source of truth and never diverges from the view.
+ * The text stays here, so the text system reads characters without crossing
+ * JNI.
  *
  * <p>Selection changes are proposed straight after they happen, and Rust puts
  * back its own choice if it differs. A composition ends when a batch edit
@@ -125,18 +129,53 @@ public final class ReactiveEditText extends EditText {
         return false;
     }
 
+    private static final InputFilter[] NO_FILTERS = new InputFilter[0];
+
     private final class ReactiveEditable extends SpannableStringBuilder {
+        private final boolean constructed;
+        private InputFilter[] filters = NO_FILTERS;
+
         ReactiveEditable(CharSequence source) {
             super(source);
+            constructed = true;
+        }
+
+        @Override
+        public void setFilters(InputFilter[] filters) {
+            if (filters == null) {
+                throw new IllegalArgumentException();
+            }
+            this.filters = filters;
+            // Keep the superclass filter list empty so super.replace() never
+            // mutates a replacement Rust already approved or replayed.
+            super.setFilters(NO_FILTERS);
+        }
+
+        @Override
+        public InputFilter[] getFilters() {
+            return filters != null ? filters : NO_FILTERS;
         }
 
         @Override
         public SpannableStringBuilder replace(
                 int st, int en, CharSequence source, int start, int end) {
-            // The superclass constructor runs before the outer fields are
-            // usable, and app edits are already in the model.
-            if (handle == 0 || applying) {
+            // The superclass constructor runs before the fields are usable, and
+            // app edits are already in the model.
+            if (!constructed || handle == 0 || applying) {
                 return super.replace(st, en, source, start, end);
+            }
+            // Run native InputFilters before proposing to Rust so both sides
+            // see and record the exact same replacement.
+            for (InputFilter filter : filters) {
+                CharSequence repl = filter.filter(source, start, end, this, st, en);
+                if (repl != null) {
+                    source = repl;
+                    start = 0;
+                    end = repl.length();
+                }
+            }
+            if (st == en && start == end) {
+                return this;
             }
             String text = source.subSequence(start, end).toString();
             if (nativeReplace(handle, st, en, text, isComposing(source, start, end))) {

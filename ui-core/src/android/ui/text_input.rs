@@ -136,16 +136,20 @@ impl Shared {
         if self.synced.get() == Some(revision) {
             return false;
         }
+        let changes = self.synced.get().and_then(|s| editor.changes_since(s));
+        let text_changed = !matches!(&changes, Some(edits) if edits.is_empty());
         let view = self.view();
-        view.call_void("beginAppEdits", "()V", &[]);
-        match self.synced.get().and_then(|s| editor.changes_since(s)) {
-            Some(edits) => {
-                let text = view_text(view);
-                self.apply_edits(text, edits);
-            }
-            None => {
-                let length = utf16_len(&view_text(view));
-                apply_edit(view, 0..length, &self.text());
+        if text_changed {
+            view.call_void("beginAppEdits", "()V", &[]);
+            match changes {
+                Some(edits) => {
+                    let text = view_text(view);
+                    self.apply_edits(text, edits);
+                }
+                None => {
+                    let length = utf16_len(&view_text(view));
+                    apply_edit(view, 0..length, &self.text());
+                }
             }
         }
         self.synced.set(Some(revision));
