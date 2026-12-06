@@ -92,8 +92,8 @@ pub mod prelude {
     pub use ui_core::widgets::{
         AlignContent, AlignItems, Alignment, CommonModifiers, EdgeInsets, Edit, EditDecision,
         EditorState, FlexDirection, FlexProps, FlexUnit, FlexWrap, JustifyContent, LazyListBuilder,
-        ListComparator, ListData, ListOrientation, Modifier, Platform, Selection, TextAlignment,
-        TextEditor, WithModifier,
+        ListComparator, ListData, ListOrientation, ListState, Modifier, Platform, ScrollAlign,
+        Selection, TextAlignment, TextEditor, WithModifier,
     };
     pub use ui_core::widgets::{
         Button as _, Flex as _, Image as _, ImageCodec as _, Label as _, List as _,

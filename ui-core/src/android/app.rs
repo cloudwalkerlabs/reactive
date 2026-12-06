@@ -113,7 +113,11 @@ pub unsafe fn on_load(vm: *mut jni::sys::JavaVM, setup: fn(&mut SetupContext)) -
     JNI_VERSION_1_6
 }
 
-pub(crate) fn register(env: &mut JNIEnv, class: &str, methods: &[(&str, &str, *mut c_void)]) {
+pub(crate) fn register(
+    env: &mut JNIEnv,
+    class: &'static str,
+    methods: &[(&str, &str, *mut c_void)],
+) {
     let methods: Vec<_> = methods
         .iter()
         .map(|&(name, sig, fn_ptr)| NativeMethod {
@@ -122,8 +126,11 @@ pub(crate) fn register(env: &mut JNIEnv, class: &str, methods: &[(&str, &str, *m
             fn_ptr,
         })
         .collect();
-    let result = env.register_native_methods(class, &methods);
+    let found = env.find_class(class);
+    let found = java::check(env, found, class);
+    let result = env.register_native_methods(&found, &methods);
     java::check(env, result, class);
+    java::keep_app_class(env, class, &found);
 }
 
 extern "system" fn native_create(env: JNIEnv, activity: JObject) -> jlong {

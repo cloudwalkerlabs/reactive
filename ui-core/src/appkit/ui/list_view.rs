@@ -18,10 +18,11 @@
 
 use super::VIEW_REGISTRY_KEY;
 use super::flex::{Flex, measure_view};
-use crate::apple::app_loop::{TICK_WAKER, tick_now};
+use crate::apple::app_loop::{TICK_WAKER, after_native_callback, tick_now};
+use crate::widgets::list_state::{ListScroll, ScrollRequest, VisibleRows};
 use crate::widgets::{
-    self, DiffOp, ListComparator, ListData, ListItems, ListOrientation, ListRow, Modifier,
-    NativeView, RowFactory, WithModifier, diff, row_content, row_factory,
+    self, DiffOp, ListComparator, ListData, ListItems, ListOrientation, ListRow, ListState,
+    Modifier, NativeView, RowFactory, WithModifier, diff, row_content, row_factory,
 };
 use block2::RcBlock;
 use objc2::rc::{Retained, Weak};
@@ -32,11 +33,14 @@ use objc2_app_kit::{
     NSCollectionLayoutSection, NSCollectionLayoutSize, NSCollectionView,
     NSCollectionViewCompositionalLayout, NSCollectionViewCompositionalLayoutConfiguration,
     NSCollectionViewDataSource, NSCollectionViewItem, NSCollectionViewLayoutAttributes,
-    NSCollectionViewScrollDirection, NSColor, NSIndexPathNSCollectionViewAdditions, NSScrollView,
-    NSView,
+    NSCollectionViewScrollDirection, NSCollectionViewScrollPosition, NSColor,
+    NSIndexPathNSCollectionViewAdditions, NSScrollView, NSScrollViewDidEndLiveScrollNotification,
+    NSScrollViewWillStartLiveScrollNotification, NSView, NSViewBoundsDidChangeNotification,
+    NSViewFrameDidChangeNotification,
 };
 use objc2_foundation::{
-    NSArray, NSIndexPath, NSInteger, NSObject, NSObjectProtocol, NSSet, NSSize, NSString,
+    NSArray, NSIndexPath, NSInteger, NSNotification, NSNotificationCenter, NSObject,
+    NSObjectProtocol, NSPoint, NSRect, NSSet, NSSize, NSString, NSTimer,
 };
 use reactive_core::{
     Component, ComponentId, ReadStoredSignal, SetupContext, Signal, WeakReactiveScope,
@@ -45,6 +49,7 @@ use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::task::Waker;
+use std::time::Instant;
 use taffy::{AvailableSpace, Size};
 
 const ITEM_IDENTIFIER: &str = "ReactiveListItem";
@@ -291,17 +296,18 @@ impl ReactiveListDataSource {
 // ListView
 // ---------------------------------------------------------------------------
 
-type SetupFn = Box<dyn FnOnce(ListOrientation, Modifier, &mut SetupContext)>;
+type SetupFn = Box<dyn FnOnce(ListOrientation, Modifier, Option<ListState>, &mut SetupContext)>;
 
 pub struct ListView {
     orientation: ListOrientation,
     modifier: Modifier,
+    state: Option<ListState>,
     setup_fn: SetupFn,
 }
 
 impl Component for ListView {
     fn setup(self: Box<Self>, ctx: &mut SetupContext) {
-        (self.setup_fn)(self.orientation, self.modifier, ctx);
+        (self.setup_fn)(self.orientation, self.modifier, self.state, ctx);
     }
 }
 
@@ -328,17 +334,24 @@ impl widgets::List for ListView {
         Self {
             orientation: ListOrientation::Vertical,
             modifier: Modifier::default(),
-            setup_fn: Box::new(move |orientation, modifier, ctx| {
+            state: None,
+            setup_fn: Box::new(move |orientation, modifier, state, ctx| {
                 setup_list(
                     ctx,
                     orientation,
                     modifier,
+                    state,
                     list_data,
                     factory,
                     Rc::new(list_comparator),
                 );
             }),
         }
+    }
+
+    fn state(mut self, state: ListState) -> Self {
+        self.state = Some(state);
+        self
     }
 
     fn orientation(mut self, orientation: ListOrientation) -> Self {
@@ -436,10 +449,284 @@ fn index_paths(indices: impl IntoIterator<Item = usize>) -> Retained<NSSet<NSInd
     NSSet::from_retained_slice(&paths)
 }
 
+define_class!(
+    #[unsafe(super(NSScrollView))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "ReactiveListScrollView"]
+    #[ivars = RefCell<Option<Rc<dyn Fn()>>>]
+    struct ReactiveListScrollView;
+
+    impl ReactiveListScrollView {
+        #[unsafe(method(layout))]
+        fn layout(&self) {
+            unsafe { msg_send![super(self), layout] }
+            self.schedule_scroll();
+        }
+
+        #[unsafe(method(viewDidMoveToWindow))]
+        fn moved_to_window(&self) {
+            unsafe { msg_send![super(self), viewDidMoveToWindow] }
+            self.schedule_scroll();
+        }
+    }
+);
+
+impl ReactiveListScrollView {
+    fn schedule_scroll(&self) {
+        if let Some(schedule) = &*self.ivars().borrow() {
+            schedule();
+        }
+    }
+}
+
+fn attach_scroll(
+    ctx: &SetupContext,
+    scroll: &ReactiveListScrollView,
+    view: &NSCollectionView,
+    state: Rc<ListScroll>,
+    horizontal: bool,
+    mtm: MainThreadMarker,
+) {
+    let live = Rc::new(Cell::new(false));
+    let correction = RefCell::new(None);
+    let schedule = after_native_callback(mtm, {
+        let view = Weak::new(view);
+        let state = state.clone();
+        let live = live.clone();
+        let scroll = Weak::new(scroll);
+        move || {
+            if let (Some(view), Some(scroll)) =
+                (view.load().filter(|_| state.active()), scroll.load())
+            {
+                update_scroll(&scroll, &view, &state, horizontal, live.get(), &correction);
+            }
+        }
+    });
+    *scroll.ivars().borrow_mut() = Some(schedule.clone());
+
+    let clip = scroll.contentView();
+    clip.setPostsBoundsChangedNotifications(true);
+    view.setPostsFrameChangedNotifications(true);
+    let center = NSNotificationCenter::defaultCenter();
+    let mut observers = Vec::new();
+    // These view notifications are posted on the main thread. The observers
+    // are scoped to this view and removed before the component is released.
+    unsafe {
+        for (name, object, live_value) in [
+            (
+                NSViewBoundsDidChangeNotification,
+                clip.as_ref() as &objc2::runtime::AnyObject,
+                None,
+            ),
+            (NSViewFrameDidChangeNotification, view.as_ref(), None),
+            (
+                NSScrollViewWillStartLiveScrollNotification,
+                scroll.as_ref(),
+                Some(true),
+            ),
+            (
+                NSScrollViewDidEndLiveScrollNotification,
+                scroll.as_ref(),
+                Some(false),
+            ),
+        ] {
+            let schedule = schedule.clone();
+            let live = live.clone();
+            let block = RcBlock::new(move |_: std::ptr::NonNull<NSNotification>| {
+                if let Some(value) = live_value {
+                    live.set(value);
+                }
+                schedule();
+            });
+            observers.push(center.addObserverForName_object_queue_usingBlock(
+                Some(name),
+                Some(object),
+                None,
+                &block,
+            ));
+        }
+    }
+    ctx.on_cleanup(move || {
+        for observer in observers {
+            unsafe { center.removeObserver(observer.as_ref()) };
+        }
+    });
+    ctx.create_effect(move |_, _: Option<()>| {
+        state.watch();
+        schedule();
+    });
+}
+
+struct ScrollCorrection {
+    request: ScrollRequest,
+    ready: Cell<bool>,
+    attempts: Cell<u8>,
+}
+
+fn animate_clip(
+    scroll: &ReactiveListScrollView,
+    correction: &Rc<ScrollCorrection>,
+    from: NSPoint,
+    to: NSPoint,
+) {
+    let correction = Rc::downgrade(correction);
+    let scroll = Weak::new(scroll);
+    let start = Instant::now();
+    let tick = RcBlock::new(move |timer: std::ptr::NonNull<NSTimer>| {
+        let timer = unsafe { timer.as_ref() };
+        let (Some(correction), Some(scroll)) = (correction.upgrade(), scroll.load()) else {
+            timer.invalidate();
+            return;
+        };
+        let progress = (start.elapsed().as_secs_f64() / 0.24).min(1.0);
+        let eased = 1.0 - (1.0 - progress).powi(3);
+        let clip = scroll.contentView();
+        clip.scrollToPoint(NSPoint::new(
+            from.x + (to.x - from.x) * eased,
+            from.y + (to.y - from.y) * eased,
+        ));
+        scroll.reflectScrolledClipView(&clip);
+        if progress == 1.0 {
+            timer.invalidate();
+            correction.ready.set(true);
+            scroll.schedule_scroll();
+        }
+    });
+    // This timer is created on the main run loop and invokes the block there.
+    unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(1.0 / 60.0, true, &tick) };
+}
+
+fn update_scroll(
+    scroll: &ReactiveListScrollView,
+    view: &NSCollectionView,
+    state: &ListScroll,
+    horizontal: bool,
+    live: bool,
+    pending: &RefCell<Option<Rc<ScrollCorrection>>>,
+) {
+    let viewport = view.visibleRect();
+    if view.window().is_none() || viewport.size.width <= 0.0 || viewport.size.height <= 0.0 {
+        return;
+    }
+    let axis = |rect: NSRect| {
+        if horizontal {
+            (rect.origin.x, rect.size.width)
+        } else {
+            (rect.origin.y, rect.size.height)
+        }
+    };
+    let count = view.numberOfItemsInSection(0) as usize;
+    let correction = pending.borrow().clone();
+    if let Some(request) = state.take_request(count) {
+        let paths = index_paths([request.index]);
+        let align = match (horizontal, request.align) {
+            (false, widgets::ScrollAlign::Start) => NSCollectionViewScrollPosition::Top,
+            (false, widgets::ScrollAlign::Center) => {
+                NSCollectionViewScrollPosition::CenteredVertically
+            }
+            (false, widgets::ScrollAlign::End) => NSCollectionViewScrollPosition::Bottom,
+            (true, widgets::ScrollAlign::Start) => NSCollectionViewScrollPosition::Left,
+            (true, widgets::ScrollAlign::Center) => {
+                NSCollectionViewScrollPosition::CenteredHorizontally
+            }
+            (true, widgets::ScrollAlign::End) => NSCollectionViewScrollPosition::Right,
+        };
+        let clip = scroll.contentView();
+        let (leading, extent) = axis(viewport);
+        let destination = view
+            .layoutAttributesForItemAtIndexPath(&index_path(request.index))
+            .map(|attrs| {
+                let (start, size) = axis(attrs.frame());
+                let delta = start - request.align.leading_space(extent, size) - leading;
+                let mut bounds = clip.bounds();
+                if horizontal {
+                    bounds.origin.x += delta;
+                } else {
+                    bounds.origin.y += delta;
+                }
+                clip.constrainBoundsRect(bounds).origin
+            })
+            .filter(|_| request.animated);
+        let correction = Rc::new(ScrollCorrection {
+            request,
+            ready: Cell::new(destination.is_none()),
+            attempts: Cell::new(0),
+        });
+        pending.replace(Some(correction.clone()));
+        if let Some(destination) = destination {
+            animate_clip(scroll, &correction, clip.bounds().origin, destination);
+        } else {
+            view.scrollToItemsAtIndexPaths_scrollPosition(&paths, align);
+            scroll.schedule_scroll();
+        }
+    } else if live {
+        pending.take();
+    } else if let Some(correction) = correction.filter(|correction| correction.ready.get()) {
+        // A destination reached with estimated item sizes can shift when its
+        // rows get measured. Align to the final item frame and apply the
+        // saved intra-item offset on a restore.
+        view.layoutSubtreeIfNeeded();
+        resize_visible_items(view);
+        view.layoutSubtreeIfNeeded();
+        let viewport = view.visibleRect();
+        let (leading, extent) = axis(viewport);
+        let (minimum, content) = axis(view.bounds());
+        let maximum = (minimum + content - extent).max(minimum);
+        let request = correction.request;
+        let target = view
+            .layoutAttributesForItemAtIndexPath(&index_path(request.index))
+            .map(|attrs| {
+                let (start, size) = axis(attrs.frame());
+                (start + f64::from(request.offset) - request.align.leading_space(extent, size))
+                    .clamp(minimum, maximum)
+            });
+        if let Some(target) = target.filter(|target| (target - leading).abs() > 0.25) {
+            let mut point = viewport.origin;
+            if horizontal {
+                point.x = target;
+            } else {
+                point.y = target;
+            }
+            view.scrollPoint(point);
+            correction.attempts.set(correction.attempts.get() + 1);
+            if correction.attempts.get() < 3 {
+                scroll.schedule_scroll();
+            } else {
+                pending.take();
+            }
+        } else {
+            pending.take();
+        }
+    }
+
+    let (leading, extent) = axis(view.visibleRect());
+    let trailing = leading + extent;
+    let (content_start, content_size) = axis(view.bounds());
+    let mut rows = VisibleRows::default();
+    for path in view.indexPathsForVisibleItems() {
+        if let Some(attrs) = view.layoutAttributesForItemAtIndexPath(&path) {
+            let (start, size) = axis(attrs.frame());
+            rows.add(path.item() as usize, start, start + size, leading, trailing);
+        }
+    }
+    let (range, offset) = rows.finish();
+    state.report(
+        range,
+        offset,
+        live || pending
+            .borrow()
+            .as_ref()
+            .is_some_and(|correction| !correction.ready.get()),
+        leading > content_start + 0.5,
+        trailing < content_start + content_size - 0.5,
+    );
+}
+
 fn setup_list<I, L, Comp>(
     ctx: &mut SetupContext,
     orientation: ListOrientation,
     modifier: Modifier,
+    state: Option<ListState>,
     list_data: impl Signal<Value = L> + 'static,
     factory: RowFactory<I>,
     comparator: Rc<Comp>,
@@ -527,17 +814,20 @@ fn setup_list<I, L, Comp>(
         }
     });
 
+    let scroll = ReactiveListScrollView::alloc(mtm).set_ivars(RefCell::new(None));
+    let scroll: Retained<ReactiveListScrollView> = unsafe { msg_send![super(scroll), init] };
+    scroll.setDocumentView(Some(&collection_view));
+    scroll.setDrawsBackground(false);
+    scroll.setHasVerticalScroller(!horizontal);
+    scroll.setHasHorizontalScroller(horizontal);
+    scroll.setAutohidesScrollers(true);
+    if let Some(state) = state.and_then(|state| state.bind(ctx)) {
+        attach_scroll(ctx, &scroll, &collection_view, state, horizontal, mtm);
+    }
+
     NativeView::from_parts(
-        move |_| {
-            let scroll_view = NSScrollView::new(mtm);
-            scroll_view.setDocumentView(Some(&collection_view));
-            scroll_view.setDrawsBackground(false);
-            scroll_view.setHasVerticalScroller(!horizontal);
-            scroll_view.setHasHorizontalScroller(horizontal);
-            scroll_view.setAutohidesScrollers(true);
-            scroll_view
-        },
-        |scroll_view| scroll_view.into_super(),
+        move |_| scroll,
+        |scroll| scroll.into_super().into_super(),
         |_, _| {},
         modifier,
         &VIEW_REGISTRY_KEY,

@@ -6,6 +6,7 @@ import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.LinearSmoothScroller;
 import androidx.recyclerview.widget.RecyclerView;
 
 /**
@@ -25,6 +26,77 @@ public final class ReactiveListAdapter extends RecyclerView.Adapter<ReactiveList
     int itemCount;
 
     private final boolean horizontal;
+    private RecyclerView view;
+    private LinearLayoutManager layout;
+    boolean reportScroll;
+    private int alignPosition = RecyclerView.NO_POSITION;
+    private int alignment;
+    private final Runnable scrollReport = this::publishScroll;
+
+    void scheduleScrollReport() {
+        if (reportScroll) {
+            view.removeCallbacks(scrollReport);
+            view.post(scrollReport);
+        }
+    }
+
+    private void publishScroll() {
+        if (nativeHandle == 0 || !view.isAttachedToWindow()
+                || view.getWidth() == 0 || view.getHeight() == 0
+                || view.isLayoutRequested() || view.hasPendingAdapterUpdates()) {
+            return;
+        }
+        if (alignPosition != RecyclerView.NO_POSITION) {
+            View target = layout.findViewByPosition(alignPosition);
+            alignPosition = RecyclerView.NO_POSITION;
+            if (target != null) {
+                int delta = horizontal
+                        ? -distanceToFit(layout.getDecoratedLeft(target), layout.getDecoratedRight(target),
+                                view.getPaddingLeft(), view.getWidth() - view.getPaddingRight(), alignment)
+                        : -distanceToFit(layout.getDecoratedTop(target), layout.getDecoratedBottom(target),
+                                view.getPaddingTop(), view.getHeight() - view.getPaddingBottom(), alignment);
+                view.scrollBy(horizontal ? delta : 0, horizontal ? 0 : delta);
+            }
+        }
+        int first = layout.findFirstVisibleItemPosition();
+        int last = layout.findLastVisibleItemPosition();
+        View child = layout.findViewByPosition(first);
+        int offset = child == null ? 0 : horizontal
+                ? view.getPaddingLeft() - layout.getDecoratedLeft(child)
+                : view.getPaddingTop() - layout.getDecoratedTop(child);
+        nativeScroll(nativeHandle, itemCount, first, last,
+                Math.max(offset, 0) / view.getResources().getDisplayMetrics().density,
+                view.getScrollState() != RecyclerView.SCROLL_STATE_IDLE,
+                horizontal ? view.canScrollHorizontally(-1) : view.canScrollVertically(-1),
+                horizontal ? view.canScrollHorizontally(1) : view.canScrollVertically(1));
+    }
+
+    void scrollTo(int position, int align, boolean animated, float offset) {
+        alignPosition = RecyclerView.NO_POSITION;
+        view.stopScroll();
+        if (animated) {
+            LinearSmoothScroller scroller = new LinearSmoothScroller(view.getContext()) {
+                @Override
+                public int calculateDtToFit(int start, int end, int leading, int trailing, int snap) {
+                    return distanceToFit(start, end, leading, trailing, align);
+                }
+            };
+            scroller.setTargetPosition(position);
+            layout.startSmoothScroll(scroller);
+        } else {
+            if (align != 0) {
+                alignPosition = position;
+                alignment = align;
+            }
+            layout.scrollToPositionWithOffset(position,
+                    -Math.round(offset * view.getResources().getDisplayMetrics().density));
+        }
+    }
+
+    private static int distanceToFit(int start, int end, int leading, int trailing, int align) {
+        int space = (trailing - leading) - (end - start);
+        return leading - start + (align == 1 ? space / 2 : align == 2 ? space : 0);
+    }
 
     public ReactiveListAdapter(boolean horizontal) {
         this.horizontal = horizontal;
@@ -32,11 +104,29 @@ public final class ReactiveListAdapter extends RecyclerView.Adapter<ReactiveList
 
     /** Creates a RecyclerView with a linear layout showing this adapter. */
     public RecyclerView createView(Context context) {
-        RecyclerView view = new RecyclerView(context);
-        view.setLayoutManager(new LinearLayoutManager(
+        view = new RecyclerView(context) {
+            @Override
+            protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+                super.onLayout(changed, left, top, right, bottom);
+                scheduleScrollReport();
+            }
+        };
+        layout = new LinearLayoutManager(
                 context,
                 horizontal ? RecyclerView.HORIZONTAL : RecyclerView.VERTICAL,
-                false));
+                false);
+        view.setLayoutManager(layout);
+        view.addOnScrollListener(new RecyclerView.OnScrollListener() {
+            @Override
+            public void onScrolled(@NonNull RecyclerView recycler, int dx, int dy) {
+                scheduleScrollReport();
+            }
+
+            @Override
+            public void onScrollStateChanged(@NonNull RecyclerView recycler, int state) {
+                scheduleScrollReport();
+            }
+        });
         view.setRecycledViewPool(new Pool(this));
         view.setAdapter(this);
         return view;
@@ -143,6 +233,9 @@ public final class ReactiveListAdapter extends RecyclerView.Adapter<ReactiveList
 
     /** Binds the item at {@code position}, creating the row if {@code row} is zero; returns the row. */
     private static native long nativeBind(long handle, long row, View frame, int position);
+
+    private static native void nativeScroll(long handle, int count, int first, int last,
+            float offset, boolean scrolling, boolean back, boolean forward);
 
     private static native void nativeRelease(long handle, long row);
 }

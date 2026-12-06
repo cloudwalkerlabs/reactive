@@ -7,6 +7,17 @@ mod label;
 mod lazy_list;
 mod list;
 mod list_diff;
+#[cfg_attr(
+    not(any(
+        test,
+        feature = "android",
+        feature = "appkit",
+        feature = "gtk",
+        feature = "uikit"
+    )),
+    allow(dead_code)
+)]
+pub(crate) mod list_state;
 mod modifier;
 mod native;
 mod platform;
@@ -33,6 +44,7 @@ pub use list::{
     row_factory,
 };
 pub use list_diff::{DiffOp, DiffResult, ListUpdate, diff, sequential_updates};
+pub use list_state::{ListState, ScrollAlign};
 pub use modifier::*;
 pub use native::*;
 pub use platform::Platform;

@@ -46,7 +46,7 @@ fn app(ctx: &mut SetupContext) {
 
 ## The `reactive` crate
 
-- **Backend from the target.** macOS uses AppKit, Linux GTK, iOS UIKit and Android the View system. The `gtk` feature selects GTK on macOS.
+- **Backend from the target.** macOS uses AppKit, Linux GTK, iOS UIKit and Android the View system. The `gtk` feature selects GTK on macOS. The GTK backend requires GTK 4.12 or newer.
 - **`reactive::prelude`.** It holds the runtime types plus the current platform's concrete widget types (`Window`, `Flex`, `Label`, …), so app code needn't be generic over `Platform`. Reusable components can still be written against `reactive::widgets::Platform`. Native views are under `reactive::platform`.
 - **`reactive::app!(setup)`.** This generates:
   - `pub fn run()`, which desktop `main` calls

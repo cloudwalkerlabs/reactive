@@ -145,3 +145,31 @@ impl Drop for AppLoop {
         drop(self.shutdown());
     }
 }
+
+/// Coalesces work on the main queue so native view callbacks can request work
+/// that would reenter layout if it ran synchronously.
+pub(crate) fn after_native_callback(
+    _mtm: MainThreadMarker,
+    work: impl Fn() + 'static,
+) -> std::rc::Rc<dyn Fn()> {
+    use std::rc::Rc;
+    let pending = Rc::new(Cell::new(false));
+    let work = Rc::new(work);
+    Rc::new(move || {
+        if pending.replace(true) {
+            return;
+        }
+        let pending = pending.clone();
+        let work = work.clone();
+        let callback: Box<dyn FnOnce()> = Box::new(move || {
+            pending.set(false);
+            work();
+        });
+        unsafe extern "C" fn run(context: *mut c_void) {
+            let callback = unsafe { Box::from_raw(context.cast::<Box<dyn FnOnce()>>()) };
+            callback();
+        }
+        // Both scheduling and execution happen on the main thread.
+        unsafe { dispatch_async_f(main_queue(), Box::into_raw(Box::new(callback)).cast(), run) };
+    })
+}

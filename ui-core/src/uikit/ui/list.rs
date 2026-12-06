@@ -20,13 +20,14 @@
 
 use super::VIEW_REGISTRY_KEY;
 use super::flex::{Flex, measure_view};
-use crate::apple::app_loop::{TICK_WAKER, tick_now};
+use crate::apple::app_loop::{TICK_WAKER, after_native_callback, tick_now};
+use crate::widgets::list_state::{ListScroll, VisibleRows};
 use crate::widgets::{
-    self, DiffOp, ListComparator, ListData, ListItems, ListOrientation, ListRow, Modifier,
-    NativeView, RowFactory, WithModifier, diff, row_content, row_factory,
+    self, DiffOp, ListComparator, ListData, ListItems, ListOrientation, ListRow, ListState,
+    Modifier, NativeView, RowFactory, WithModifier, diff, row_content, row_factory,
 };
 use block2::RcBlock;
-use objc2::rc::{Allocated, Retained};
+use objc2::rc::{Allocated, Retained, Weak};
 use objc2::runtime::ProtocolObject;
 use objc2::{ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_core_foundation::{CGRect, CGSize};
@@ -37,7 +38,7 @@ use objc2_ui_kit::{
     UICollectionViewCell, UICollectionViewCompositionalLayout,
     UICollectionViewCompositionalLayoutConfiguration, UICollectionViewDataSource,
     UICollectionViewDelegate, UICollectionViewLayoutAttributes, UICollectionViewScrollDirection,
-    UIColor, UIScrollViewDelegate, UIView,
+    UICollectionViewScrollPosition, UIColor, UIScrollView, UIScrollViewDelegate, UIView,
 };
 use reactive_core::{
     Component, ComponentId, ReactiveScope, ReadStoredSignal, SetupContext, Signal,
@@ -180,6 +181,7 @@ struct DataSourceIvars {
     item_count: Box<dyn Fn() -> usize>,
     cell_for_item: Box<dyn Fn(&ReactiveListCell, usize)>,
     will_display: Box<dyn Fn(&ReactiveListCell, usize)>,
+    scroll: Option<Rc<CollectionScroll>>,
 }
 
 define_class!(
@@ -214,7 +216,38 @@ define_class!(
         }
     }
 
-    unsafe impl UIScrollViewDelegate for ReactiveListDataSource {}
+    unsafe impl UIScrollViewDelegate for ReactiveListDataSource {
+        #[unsafe(method(scrollViewDidScroll:))]
+        fn did_scroll(&self, _view: &UIScrollView) {
+            self.schedule_scroll();
+        }
+
+        #[unsafe(method(scrollViewWillBeginDragging:))]
+        fn will_begin_dragging(&self, _view: &UIScrollView) {
+            if let Some(scroll) = &self.ivars().scroll {
+                scroll.animated.set(false);
+            }
+            self.schedule_scroll();
+        }
+
+        #[unsafe(method(scrollViewDidEndDragging:willDecelerate:))]
+        fn did_end_dragging(&self, _view: &UIScrollView, _decelerate: bool) {
+            self.schedule_scroll();
+        }
+
+        #[unsafe(method(scrollViewDidEndDecelerating:))]
+        fn did_end_decelerating(&self, _view: &UIScrollView) {
+            self.schedule_scroll();
+        }
+
+        #[unsafe(method(scrollViewDidEndScrollingAnimation:))]
+        fn did_end_animation(&self, _view: &UIScrollView) {
+            if let Some(scroll) = &self.ivars().scroll {
+                scroll.animated.set(false);
+            }
+            self.schedule_scroll();
+        }
+    }
 
     unsafe impl UICollectionViewDelegate for ReactiveListDataSource {
         #[unsafe(method(collectionView:willDisplayCell:forItemAtIndexPath:))]
@@ -232,6 +265,12 @@ define_class!(
 );
 
 impl ReactiveListDataSource {
+    fn schedule_scroll(&self) {
+        if let Some(scroll) = &self.ivars().scroll {
+            (scroll.schedule)();
+        }
+    }
+
     fn new(mtm: MainThreadMarker, ivars: DataSourceIvars) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(ivars);
         unsafe { msg_send![super(this), init] }
@@ -242,17 +281,18 @@ impl ReactiveListDataSource {
 // ListView
 // ---------------------------------------------------------------------------
 
-type SetupFn = Box<dyn FnOnce(ListOrientation, Modifier, &mut SetupContext)>;
+type SetupFn = Box<dyn FnOnce(ListOrientation, Modifier, Option<ListState>, &mut SetupContext)>;
 
 pub struct ListView {
     orientation: ListOrientation,
     modifier: Modifier,
+    state: Option<ListState>,
     setup_fn: SetupFn,
 }
 
 impl Component for ListView {
     fn setup(self: Box<Self>, ctx: &mut SetupContext) {
-        (self.setup_fn)(self.orientation, self.modifier, ctx);
+        (self.setup_fn)(self.orientation, self.modifier, self.state, ctx);
     }
 }
 
@@ -279,17 +319,24 @@ impl widgets::List for ListView {
         Self {
             orientation: ListOrientation::Vertical,
             modifier: Modifier::default(),
-            setup_fn: Box::new(move |orientation, modifier, ctx| {
+            state: None,
+            setup_fn: Box::new(move |orientation, modifier, state, ctx| {
                 setup_list(
                     ctx,
                     orientation,
                     modifier,
+                    state,
                     list_data,
                     factory,
                     Rc::new(list_comparator),
                 );
             }),
         }
+    }
+
+    fn state(mut self, state: ListState) -> Self {
+        self.state = Some(state);
+        self
     }
 
     fn orientation(mut self, orientation: ListOrientation) -> Self {
@@ -346,10 +393,152 @@ fn index_paths(indices: impl IntoIterator<Item = usize>) -> Retained<NSArray<NSI
     NSArray::from_retained_slice(&paths)
 }
 
+define_class!(
+    #[unsafe(super(UICollectionView))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "ReactiveListCollectionView"]
+    #[ivars = RefCell<Option<Rc<dyn Fn()>>>]
+    struct ReactiveListCollectionView;
+
+    impl ReactiveListCollectionView {
+        #[unsafe(method(layoutSubviews))]
+        fn layout_subviews(&self) {
+            unsafe { msg_send![super(self), layoutSubviews] }
+            if let Some(schedule) = &*self.ivars().borrow() {
+                schedule();
+            }
+        }
+    }
+);
+
+struct CollectionScroll {
+    animated: Rc<Cell<bool>>,
+    schedule: Rc<dyn Fn()>,
+}
+
+fn attach_scroll(
+    ctx: &SetupContext,
+    view: &ReactiveListCollectionView,
+    state: Rc<ListScroll>,
+    horizontal: bool,
+    mtm: MainThreadMarker,
+) -> Rc<CollectionScroll> {
+    let animated = Rc::new(Cell::new(false));
+    let schedule = after_native_callback(mtm, {
+        let view = Weak::new(view);
+        let state = state.clone();
+        let animated = animated.clone();
+        move || {
+            if let Some(view) = view.load().filter(|_| state.active()) {
+                update_scroll(&view, &state, &animated, horizontal);
+            }
+        }
+    });
+    *view.ivars().borrow_mut() = Some(schedule.clone());
+    ctx.create_effect({
+        let schedule = schedule.clone();
+        move |_, _: Option<()>| {
+            state.watch();
+            schedule();
+        }
+    });
+    Rc::new(CollectionScroll { animated, schedule })
+}
+
+fn update_scroll(
+    view: &UICollectionView,
+    state: &ListScroll,
+    animated: &Cell<bool>,
+    horizontal: bool,
+) {
+    let bounds = view.bounds();
+    if view.window().is_none() || bounds.size.width <= 0.0 || bounds.size.height <= 0.0 {
+        return;
+    }
+    let count = view.numberOfItemsInSection(0) as usize;
+    let inset = view.adjustedContentInset();
+    let axis = |rect: CGRect| {
+        if horizontal {
+            (rect.origin.x, rect.size.width)
+        } else {
+            (rect.origin.y, rect.size.height)
+        }
+    };
+    let (origin, extent) = axis(bounds);
+    let (before, after, content) = if horizontal {
+        (inset.left, inset.right, view.contentSize().width)
+    } else {
+        (inset.top, inset.bottom, view.contentSize().height)
+    };
+    let minimum = -before;
+    let maximum = (content + after - extent).max(minimum);
+    if let Some(request) = state.take_request(count) {
+        let path = NSIndexPath::indexPathForItem_inSection(request.index as NSInteger, 0);
+        let align = match (horizontal, request.align) {
+            (false, widgets::ScrollAlign::Start) => UICollectionViewScrollPosition::Top,
+            (false, widgets::ScrollAlign::Center) => {
+                UICollectionViewScrollPosition::CenteredVertically
+            }
+            (false, widgets::ScrollAlign::End) => UICollectionViewScrollPosition::Bottom,
+            (true, widgets::ScrollAlign::Start) => UICollectionViewScrollPosition::Left,
+            (true, widgets::ScrollAlign::Center) => {
+                UICollectionViewScrollPosition::CenteredHorizontally
+            }
+            (true, widgets::ScrollAlign::End) => UICollectionViewScrollPosition::Right,
+        };
+        // UIKit may skip the animation completion callback if the destination
+        // is already visible at the requested alignment.
+        let moves = view
+            .layoutAttributesForItemAtIndexPath(&path)
+            .is_some_and(|attrs| {
+                let (start, size) = axis(attrs.frame());
+                let target =
+                    start - before - request.align.leading_space(extent - before - after, size);
+                (origin - target.clamp(minimum, maximum)).abs() > 0.5
+            });
+        animated.set(request.animated && moves);
+        view.scrollToItemAtIndexPath_atScrollPosition_animated(&path, align, request.animated);
+        if request.offset > 0.0 {
+            let mut point = view.contentOffset();
+            let value = if horizontal {
+                &mut point.x
+            } else {
+                &mut point.y
+            };
+            *value = (*value + f64::from(request.offset)).clamp(minimum, maximum);
+            view.setContentOffset(point);
+        }
+    }
+
+    let (origin, extent) = axis(view.bounds());
+    let mut rows = VisibleRows::default();
+    for path in view.indexPathsForVisibleItems() {
+        if let Some(attrs) = view.layoutAttributesForItemAtIndexPath(&path) {
+            let (start, size) = axis(attrs.frame());
+            rows.add(
+                path.item() as usize,
+                start,
+                start + size,
+                origin + before,
+                origin + extent - after,
+            );
+        }
+    }
+    let (range, offset) = rows.finish();
+    state.report(
+        range,
+        offset,
+        animated.get() || view.isDragging() || view.isDecelerating(),
+        origin > minimum + 0.5,
+        origin < maximum - 0.5,
+    );
+}
+
 fn setup_list<I, L, Comp>(
     ctx: &mut SetupContext,
     orientation: ListOrientation,
     modifier: Modifier,
+    state: Option<ListState>,
     list_data: impl Signal<Value = L> + 'static,
     factory: RowFactory<I>,
     comparator: Rc<Comp>,
@@ -366,11 +555,14 @@ fn setup_list<I, L, Comp>(
         .read();
 
     let layout = new_layout(mtm, horizontal);
-    let collection_view = UICollectionView::initWithFrame_collectionViewLayout(
-        UICollectionView::alloc(mtm),
-        CGRect::default(),
-        &layout,
-    );
+    let view = ReactiveListCollectionView::alloc(mtm).set_ivars(RefCell::new(None));
+    let view: Retained<ReactiveListCollectionView> = unsafe {
+        msg_send![super(view), initWithFrame: CGRect::default(), collectionViewLayout: &*layout]
+    };
+    let scroll = state
+        .and_then(|state| state.bind(ctx))
+        .map(|state| attach_scroll(ctx, &view, state, horizontal, mtm));
+    let collection_view: Retained<UICollectionView> = view.into_super();
     collection_view.setBackgroundColor(Some(&UIColor::clearColor()));
     collection_view.setShowsHorizontalScrollIndicator(false);
     // SAFETY: ReactiveListCell is a UICollectionViewCell subclass.
@@ -398,6 +590,7 @@ fn setup_list<I, L, Comp>(
     let data_source = ReactiveListDataSource::new(
         mtm,
         DataSourceIvars {
+            scroll,
             item_count: {
                 let items = items.clone();
                 Box::new(move || items.borrow().len())

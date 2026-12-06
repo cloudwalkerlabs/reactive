@@ -1,5 +1,5 @@
 use crate::widgets::{
-    AlignItems, Flex, FlexDirection, FlexProps, NativeViewRegistry, WithModifier,
+    AlignItems, Flex, FlexDirection, FlexProps, ListState, NativeViewRegistry, WithModifier,
 };
 use reactive_core::{
     BoxedComponent, Component, ComponentId, ContextKey, IntoSignal, ReactiveScope,
@@ -88,6 +88,9 @@ pub trait List: Component + WithModifier + Sized + 'static {
         Comp: ListComparator<I> + 'static;
 
     fn orientation(self, orientation: ListOrientation) -> Self;
+
+    /// Binds app-owned scroll state to this list.
+    fn state(self, state: ListState) -> Self;
 }
 
 /// Builds a row's component from the signal carrying its item.
