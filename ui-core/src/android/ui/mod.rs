@@ -10,8 +10,10 @@ pub mod label;
 pub mod layout;
 pub mod list;
 pub mod platform;
+pub mod progress_indicator;
+pub mod slider;
+pub mod stack;
 pub mod text_input;
-pub mod unsupported;
 pub mod window;
 
 pub(crate) static VIEW_REGISTRY_KEY: ContextKey<Rc<dyn NativeViewRegistry<JavaObject>>> =
@@ -77,6 +79,10 @@ java_view_types! {
     ContentFrame,
     /// `androidx.recyclerview.widget.RecyclerView` showing a [`list::ListView`].
     RecyclerView,
-    /// A plain `android.view.View` standing in for unimplemented widgets.
-    PlaceholderView,
+    /// `android.widget.SeekBar` showing a [`slider::Slider`].
+    SeekBarView,
+    /// `android.widget.ProgressBar` showing a [`progress_indicator::ProgressIndicator`].
+    ProgressBarView,
+    /// `com.reactive.ReactiveLayout` driven by [`stack::Stack`]
+    StackLayoutView,
 }

@@ -246,7 +246,7 @@ impl NativeViewRegistry<JavaObject> for ViewRegistry {
     }
 }
 
-fn display_density(ctx: &SetupContext) -> f32 {
+pub(crate) fn display_density(ctx: &SetupContext) -> f32 {
     super::activity(ctx)
         .call_object("getResources", "()Landroid/content/res/Resources;", &[])
         .and_then(|r| r.call_object("getDisplayMetrics", "()Landroid/util/DisplayMetrics;", &[]))

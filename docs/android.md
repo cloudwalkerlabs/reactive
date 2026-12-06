@@ -98,7 +98,7 @@ Measured against [architecture-principles.md](./architecture-principles.md):
 ## Left to do
 
 **Widgets**
-- [ ] ProgressIndicator (`ProgressBar`), Slider (`SeekBar`) and Stack (`FrameLayout` plus alignment). These are `Unsupported` placeholders today.
+- [x] ProgressIndicator (`ProgressBar`), Slider (`SeekBar`) and Stack (a `ReactiveLayout` running the shared `StackLayout`). `widgets-demo` checked on the Samsung A32: dragging the slider, the ±10 buttons, and every alignment.
 - [x] TextInput: `com.reactive.ReactiveEditText`, an `EditText` whose `Editable` (from `setEditableFactory`) asks Rust about every `replace()` before it lands. The text stays in Java, so the text system never calls into Rust per character. Selection is corrected in `onSelectionChanged`; a composition (text carrying a `SPAN_COMPOSING` span) ends when a batch edit finishes with no composing span left. App edits drop composing spans and `restartInput` first. Undo is swallowed in `onTextContextMenuItem`.
 - [x] Lists (`RecyclerView`) driven by the shared list diffing.
 - [ ] `Image` sizing: add `WithModifier` to the shared `Image` trait.

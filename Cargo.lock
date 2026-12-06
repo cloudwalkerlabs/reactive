@@ -1472,6 +1472,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "widgets-demo"
+version = "0.1.0"
+dependencies = [
+ "reactive",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "winapi-util"
 version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"

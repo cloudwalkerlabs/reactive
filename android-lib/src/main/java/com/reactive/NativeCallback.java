@@ -1,9 +1,13 @@
 package com.reactive;
 
 import android.view.View;
+import android.widget.SeekBar;
 
-/** Forwards listener events to a Rust closure. */
-public final class NativeCallback implements View.OnClickListener {
+/**
+ * Forwards listener events to a Rust closure: clicks, and changes the user
+ * makes to a SeekBar (the closure reads the new progress from the view).
+ */
+public final class NativeCallback implements View.OnClickListener, SeekBar.OnSeekBarChangeListener {
     private long handle;
 
     private NativeCallback(long handle) {
@@ -12,6 +16,23 @@ public final class NativeCallback implements View.OnClickListener {
 
     @Override
     public void onClick(View view) {
+        invoke();
+    }
+
+    @Override
+    public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+        if (fromUser) {
+            invoke();
+        }
+    }
+
+    @Override
+    public void onStartTrackingTouch(SeekBar seekBar) {}
+
+    @Override
+    public void onStopTrackingTouch(SeekBar seekBar) {}
+
+    private void invoke() {
         if (handle != 0) {
             nativeInvoke(handle);
         }
