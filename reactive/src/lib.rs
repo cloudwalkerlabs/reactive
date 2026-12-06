@@ -90,8 +90,8 @@ pub mod prelude {
         SetupContext, Show, Signal, SignalExt, StoredSignal, Switch,
     };
     pub use ui_core::widgets::{
-        AlignContent, AlignItems, CommonModifiers, EdgeInsets, Edit, EditDecision, EditorState,
-        FlexDirection, FlexProps, FlexUnit, FlexWrap, JustifyContent, LazyListBuilder,
+        AlignContent, AlignItems, Alignment, CommonModifiers, EdgeInsets, Edit, EditDecision,
+        EditorState, FlexDirection, FlexProps, FlexUnit, FlexWrap, JustifyContent, LazyListBuilder,
         ListComparator, ListData, ListOrientation, Modifier, Platform, Selection, TextAlignment,
         TextEditor, WithModifier,
     };
