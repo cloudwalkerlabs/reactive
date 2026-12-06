@@ -128,11 +128,11 @@ impl<V: Clone + PartialEq> StackLayout<V> {
             .iter()
             .map(|child| {
                 let (width, height) = child.modifier.get_size().read();
-                let fixed = |spec| match spec {
-                    SizeSpec::Fixed(size) => Some(size as f32),
+                let fixed = |spec, axis_limit| match spec {
+                    SizeSpec::Fixed(size) => Some(clamp(size as f32, axis_limit)),
                     SizeSpec::Unspecified => None,
                 };
-                let (fixed_width, fixed_height) = (fixed(width), fixed(height));
+                let (fixed_width, fixed_height) = (fixed(width, limit.0), fixed(height, limit.1));
                 let measured = if fixed_width.is_some() && fixed_height.is_some() {
                     (0.0, 0.0)
                 } else {
@@ -253,5 +253,34 @@ mod tests {
                 ("wide", (0.0, 34.0, 100.0, 6.0)),
             ]
         );
+    }
+
+    #[test]
+    fn clamps_fixed_dimension_before_measuring_wrapping_child() {
+        let (scope, _contexts, ids) = components();
+        let mut stack = StackLayout::new(scope);
+        stack.insert(ids[0], "wrapping", Modifier::new().width(300usize));
+
+        // A wrapping child whose height increases as its width shrinks:
+        // 300px wide fits on 1 line (20px), 100px wide wraps to 3 lines (60px).
+        let mut seen_widths = Vec::new();
+        let mut measure = |_view: &&str, limit: (Option<f32>, Option<f32>)| {
+            let width = limit.0.expect("fixed width passed as limit");
+            seen_widths.push(width);
+            let lines = (300.0 / width).ceil();
+            (width, lines * 20.0)
+        };
+
+        assert_eq!(
+            stack.measure((Some(100.0), None), &mut measure),
+            (100.0, 60.0)
+        );
+
+        let mut frames = Vec::new();
+        stack.layout((100.0, 60.0), &mut measure, |view, frame| {
+            frames.push((*view, frame));
+        });
+        assert_eq!(frames, [("wrapping", (0.0, 0.0, 100.0, 60.0))]);
+        assert_eq!(seen_widths, [100.0, 100.0]);
     }
 }
