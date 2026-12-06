@@ -6,7 +6,8 @@ use super::label::Label;
 use super::progress_indicator::ProgressIndicator;
 use super::slider::Slider;
 use super::stack::Stack;
-use super::unsupported::{UnsupportedList, UnsupportedTextInput};
+use super::text_input::TextInput;
+use super::unsupported::UnsupportedList;
 use super::window::Window;
 use crate::widgets::{NativeViewRegistry, Platform};
 use reactive_core::{ContextKey, SetupContext};
@@ -22,7 +23,7 @@ impl Platform for WinUI {
     type Label = Label;
     type Image = Image;
     type ProgressIndicator = ProgressIndicator;
-    type TextInput = UnsupportedTextInput;
+    type TextInput = TextInput;
     type Slider = Slider;
     type Stack = Stack;
     type Window = Window;

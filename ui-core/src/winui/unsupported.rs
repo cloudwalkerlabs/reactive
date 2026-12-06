@@ -1,33 +1,9 @@
-//! Temporary placeholders for WinUI widgets not yet implemented.
-//! Removed once `TextInput` and `List` land.
+//! Temporary placeholder for WinUI `List`, removed in the next commit.
 
 use crate::widgets::{
-    List, ListComparator, ListData, ListOrientation, ListState, Modifier, TextEditor, TextInput,
-    WithModifier,
+    List, ListComparator, ListData, ListOrientation, ListState, Modifier, WithModifier,
 };
 use reactive_core::{Component, ReadStoredSignal, SetupContext, Signal};
-
-pub struct UnsupportedTextInput;
-
-impl Component for UnsupportedTextInput {
-    fn setup(self: Box<Self>, _ctx: &mut SetupContext) {}
-}
-
-impl WithModifier for UnsupportedTextInput {
-    fn modifier(self, _modifier: Modifier) -> Self {
-        self
-    }
-}
-
-impl TextInput for UnsupportedTextInput {
-    fn new(_editor: TextEditor) -> Self {
-        Self
-    }
-
-    fn font_size(self, _size: impl Signal<Value = f64> + 'static) -> Self {
-        self
-    }
-}
 
 pub struct UnsupportedList;
 

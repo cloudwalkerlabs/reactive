@@ -9,6 +9,7 @@ mod progress_indicator;
 mod screenshot;
 mod slider;
 mod stack;
+mod text_input;
 mod unsupported;
 mod window;
 
