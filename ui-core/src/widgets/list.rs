@@ -5,6 +5,7 @@ use reactive_core::{
     BoxedComponent, Component, ComponentId, ContextKey, IntoSignal, ReactiveScope,
     ReadStoredSignal, SetupContext, Signal, StoredSignal, WeakReactiveScope,
 };
+use std::any::Any;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -129,6 +130,14 @@ impl<V: Clone> NativeViewRegistry<V> for RowRegistry<V> {
     }
 }
 
+/// Synchronous notification from [`ListRow::set_item`] to its row component,
+/// before the backend ticks. [`crate::widgets::LazyList`] uses this to update
+/// the active section's typed item signal ahead of the single synchronous tick
+/// so recycled rows settle before the native list measures them.
+pub(crate) type RowItemHook = Rc<RefCell<Option<Box<dyn Fn(&dyn Any)>>>>;
+
+pub(crate) static ROW_ITEM_HOOK: ContextKey<RowItemHook> = ContextKey::new();
+
 /// One row of a platform list: a component set up under the list, the native
 /// view it produced, and the signal that carries its item. Dropping the row
 /// disposes the component.
@@ -137,6 +146,7 @@ pub struct ListRow<V: 'static, I: 'static> {
     component_id: ComponentId,
     item: StoredSignal<I>,
     registry: Rc<RowRegistry<V>>,
+    on_item: RowItemHook,
 }
 
 impl<V: Clone + 'static, I: 'static> ListRow<V, I> {
@@ -153,10 +163,12 @@ impl<V: Clone + 'static, I: 'static> ListRow<V, I> {
         let registry = Rc::new(RowRegistry {
             view: RefCell::new(None),
         });
+        let on_item: RowItemHook = Rc::new(RefCell::new(None));
 
         let (component_id, ()) = scope.setup_child(list, |ctx| {
             let as_dyn: Rc<dyn NativeViewRegistry<V>> = registry.clone();
             ctx.set_context(registry_key, as_dyn.into_signal());
+            ctx.set_static_context(&ROW_ITEM_HOOK, on_item.clone());
             factory(item.clone().read_only()).setup(ctx);
         });
 
@@ -165,6 +177,7 @@ impl<V: Clone + 'static, I: 'static> ListRow<V, I> {
             component_id,
             item,
             registry,
+            on_item,
         }
     }
 
@@ -195,6 +208,11 @@ impl<V: Clone + 'static, I: 'static> ListRow<V, I> {
             }
             changed
         });
+        if changed {
+            if let Some(hook) = self.on_item.borrow().as_ref() {
+                hook(item);
+            }
+        }
         changed
     }
 }

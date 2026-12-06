@@ -20,7 +20,7 @@
 //! position. A row component shows one section's content and rebuilds it
 //! when the platform reuses the row for an entry of another section.
 
-use super::list::EqualComparator;
+use super::list::{EqualComparator, ROW_ITEM_HOOK};
 use crate::widgets::{
     List, ListComparator, ListData, ListItems, ListOrientation, Modifier, RowFactory, WithModifier,
     row_factory,
@@ -30,6 +30,7 @@ use reactive_core::{
 };
 use std::any::Any;
 use std::borrow::Cow;
+use std::cell::{Cell, RefCell};
 use std::marker::PhantomData;
 use std::rc::Rc;
 
@@ -378,26 +379,59 @@ impl Component for SectionRow {
     fn setup(self: Box<Self>, ctx: &mut SetupContext) {
         let Self { sections, entry } = *self;
         let row = ctx.component_id();
-        ctx.create_effect(move |scope, shown: Option<ShownSection>| {
+        let shown: Rc<RefCell<Option<ShownSection>>> = Rc::new(RefCell::new(None));
+        let delivered_by_hook = Rc::new(Cell::new(false));
+
+        // Update the active section's typed signal inside `ListRow::set_item`,
+        // before the backend's synchronous tick, so same-section recycling
+        // settles the row's props and measured size in one pass.
+        if let Some(hook_slot) = ctx.use_context(&ROW_ITEM_HOOK) {
+            let hook_slot = hook_slot.read();
+            let shown = shown.clone();
+            let delivered_by_hook = delivered_by_hook.clone();
+            *hook_slot.borrow_mut() = Some(Box::new(move |item| {
+                let Some(entry) = item.downcast_ref::<LazyEntry>() else {
+                    return;
+                };
+                let shown = shown.borrow();
+                if let Some(shown) = shown.as_ref()
+                    && shown.section == entry.section
+                {
+                    (shown.set_entry)(entry);
+                    delivered_by_hook.set(true);
+                } else {
+                    delivered_by_hook.set(false);
+                }
+            }));
+            ctx.on_cleanup(move || {
+                *hook_slot.borrow_mut() = None;
+            });
+        }
+
+        ctx.create_effect(move |scope, _: Option<()>| {
             let entry = entry.read();
-            match shown {
-                Some(shown) if shown.section == entry.section => {
+            let already_delivered = delivered_by_hook.replace(false);
+            let same_section = shown
+                .borrow()
+                .as_ref()
+                .is_some_and(|shown| shown.section == entry.section);
+            if same_section {
+                if !already_delivered && let Some(shown) = shown.borrow().as_ref() {
                     (shown.set_entry)(&entry);
-                    shown
                 }
-                shown => {
-                    if let Some(shown) = shown {
-                        scope.dispose_component(shown.content);
-                    }
-                    let (content, set_entry) =
-                        sections[entry.section].build_row(scope, row, &entry);
-                    ShownSection {
-                        section: entry.section,
-                        content,
-                        set_entry,
-                    }
-                }
+                return;
             }
+
+            let previous = shown.borrow_mut().take();
+            if let Some(previous) = previous {
+                scope.dispose_component(previous.content);
+            }
+            let (content, set_entry) = sections[entry.section].build_row(scope, row, &entry);
+            *shown.borrow_mut() = Some(ShownSection {
+                section: entry.section,
+                content,
+                set_entry,
+            });
         });
     }
 }
@@ -659,5 +693,77 @@ mod tests {
         // Entries of different sections never match.
         assert!(!comparator.is_same_item(&before[2], &after[0]));
         assert!(comparator.is_same_item(&before[2], &after[1]));
+    }
+
+    #[test]
+    fn same_section_recycle_settles_in_one_tick() {
+        let scope = ReactiveScope::new();
+        let list = SetupContext::new_root(&scope).component_id();
+        let items: StoredSignal<Rc<[&'static str]>> =
+            scope.create_signal(words(&["short", "tall\nsecond\nthird"]));
+        let prop_runs = Rc::new(Cell::new(0));
+
+        let mut builder = LazyListBuilder {
+            sections: Vec::new(),
+        };
+        builder
+            .items(items, {
+                let prop_runs = prop_runs.clone();
+                move |item: ReadStoredSignal<&'static str>| {
+                    let prop_runs = prop_runs.clone();
+                    text(move || {
+                        prop_runs.set(prop_runs.get() + 1);
+                        item.read().to_string()
+                    })
+                }
+            })
+            .item(|| label("header"));
+
+        let sections: Rc<[Box<dyn ErasedSection>]> = builder.sections.into();
+        let comparator = EntryComparator(sections.clone());
+        let entries = flatten(&sections);
+
+        // A view whose height comes from its line count, like a wrapping label.
+        let measure_height = |row: &ListRow<View, LazyEntry>| {
+            let view = row.view().expect("row registered a view");
+            let text = view.0.borrow();
+            text.lines().count() * 20
+        };
+
+        let row = ListRow::new(&scope, list, &KEY, entries[0].clone(), {
+            let sections = sections.clone();
+            move |entry| Box::new(SectionRow { sections, entry })
+        });
+        assert_eq!(measure_height(&row), 20);
+        assert_eq!(prop_runs.get(), 1);
+
+        // Recycle to a taller item in the same section: one synchronous tick
+        // must update the view before the backend measures it.
+        assert!(row.set_item(&entries[1], &comparator));
+        scope.tick(&mut Context::from_waker(Waker::noop()));
+        assert_eq!(
+            row.view().unwrap().0.borrow().as_str(),
+            "tall\nsecond\nthird"
+        );
+        assert_eq!(measure_height(&row), 60);
+        assert_eq!(prop_runs.get(), 2);
+
+        // No stray second update on the next tick.
+        scope.tick(&mut Context::from_waker(Waker::noop()));
+        assert_eq!(prop_runs.get(), 2);
+
+        // Cross-section recycle and back also settle in one tick each.
+        assert!(row.set_item(&entries[2], &comparator));
+        scope.tick(&mut Context::from_waker(Waker::noop()));
+        assert_eq!(row.view().unwrap().0.borrow().as_str(), "header");
+        assert_eq!(measure_height(&row), 20);
+
+        assert!(row.set_item(&entries[0], &comparator));
+        scope.tick(&mut Context::from_waker(Waker::noop()));
+        assert_eq!(measure_height(&row), 20);
+
+        assert!(row.set_item(&entries[1], &comparator));
+        scope.tick(&mut Context::from_waker(Waker::noop()));
+        assert_eq!(measure_height(&row), 60);
     }
 }
