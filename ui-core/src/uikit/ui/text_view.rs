@@ -245,37 +245,56 @@ impl ReactiveTextView {
             return false;
         }
 
+        let changes = shared.synced.get().and_then(|s| editor.changes_since(s));
+        let text_changed = !matches!(&changes, Some(edits) if edits.is_empty());
+        let has_composition = editor.with_state_untracked(|state| state.composition.is_some());
+
         let applying = shared.applying.replace(true);
-        // Tell the input method the text is changing under it, so it drops
-        // its marked text and anything else that refers to the old text.
+        // Tell the input method when the text is changing under it, so it
+        // drops its marked text and anything else that refers to the old text.
+        // A selection-only sync leaves marked text alone so UIKit and the
+        // editor agree on whether a composition is still open.
         let delegate = self.input_delegate();
         let view: &UITextView = self;
         let this = ProtocolObject::<dyn UITextInput>::from_ref(view);
         if let Some(delegate) = &delegate {
             delegate.selectionWillChange(Some(this));
-            delegate.textWillChange(Some(this));
+            if text_changed {
+                delegate.textWillChange(Some(this));
+            }
         }
-        if self.markedTextRange().is_some() {
+        if (text_changed || !has_composition) && self.markedTextRange().is_some() {
             unsafe {
                 let _: () = msg_send![super(self), unmarkText];
             }
         }
 
-        match shared.synced.get().and_then(|s| editor.changes_since(s)) {
-            Some(edits) => self.apply_edits(self.text().to_string(), edits),
-            None => {
-                let text = editor.with_state_untracked(|state| state.text.clone());
-                self.setText(Some(&NSString::from_str(&text)));
+        if text_changed {
+            match changes {
+                Some(edits) => self.apply_edits(self.text().to_string(), edits),
+                None => {
+                    let text = editor.with_state_untracked(|state| state.text.clone());
+                    self.setText(Some(&NSString::from_str(&text)));
+                }
             }
         }
         shared.synced.set(Some(revision));
         self.show_selection();
         if let Some(delegate) = &delegate {
-            delegate.textDidChange(Some(this));
+            if text_changed {
+                delegate.textDidChange(Some(this));
+            }
             delegate.selectionDidChange(Some(this));
         }
         shared.applying.set(applying);
-        invalidate_layout(self);
+        if text_changed {
+            invalidate_layout(self);
+        } else if has_composition && self.markedTextRange().is_none() {
+            // Moving the selection can make UIKit drop marked text while
+            // `applying` suppressed `unmarkText`: finish the composition so
+            // the editor does not keep a stale one open.
+            self.end_composition();
+        }
         true
     }
 
