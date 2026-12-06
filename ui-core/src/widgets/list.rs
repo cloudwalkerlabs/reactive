@@ -8,6 +8,11 @@ use reactive_core::{
 use std::cell::RefCell;
 use std::rc::Rc;
 
+/// An indexed sequence of items for a [`List`].
+///
+/// Indices must be dense: every index in `0..self.count()` must return `Some`
+/// from [`ListData::get_item`]. [`ListItems::new`] checks this before a
+/// backend uses the data.
 pub trait ListData<T> {
     fn count(&self) -> usize;
     fn get_item(&self, index: usize) -> Option<&T>;
@@ -226,7 +231,17 @@ pub fn row_content<F: Flex>(content: BoxedComponent) -> BoxedComponent {
 pub struct ListItems<I>(Box<dyn ListData<I>>);
 
 impl<I: 'static> ListItems<I> {
+    /// Wraps `data` after checking that every index below `data.count()`
+    /// resolves, so backends and [`crate::widgets::diff`] never see a sparse
+    /// sequence whose length disagrees with its items.
     pub fn new(data: impl ListData<I> + 'static) -> Self {
+        let count = data.count();
+        for index in 0..count {
+            assert!(
+                data.get_item(index).is_some(),
+                "ListData::get_item({index}) returned None for count {count}"
+            );
+        }
         Self(Box::new(data))
     }
 
@@ -242,8 +257,8 @@ impl<I: 'static> ListItems<I> {
         self.0.get_item(index)
     }
 
-    pub fn iter(&self) -> impl DoubleEndedIterator<Item = &I> + '_ {
-        (0..self.len()).filter_map(|index| self.get(index))
+    pub fn iter(&self) -> impl DoubleEndedIterator<Item = &I> + ExactSizeIterator + '_ {
+        (0..self.len()).map(|index| &self[index])
     }
 }
 
@@ -413,7 +428,24 @@ mod tests {
         assert_eq!(items.len(), 3);
         assert_eq!(items[1], "b");
         assert_eq!(items.get(3), None);
+        assert_eq!(items.iter().len(), 3);
         assert_eq!(items.iter().rev().collect::<Vec<_>>(), ["c", "b", "a"]);
         assert!(ListItems::<String>::default().is_empty());
+    }
+
+    #[test]
+    #[should_panic(expected = "ListData::get_item(1) returned None for count 3")]
+    fn sparse_list_data_is_rejected() {
+        struct Sparse([Option<&'static str>; 3]);
+        impl ListData<&'static str> for Sparse {
+            fn count(&self) -> usize {
+                self.0.len()
+            }
+            fn get_item(&self, index: usize) -> Option<&&'static str> {
+                self.0.get(index).and_then(Option::as_ref)
+            }
+        }
+
+        let _ = ListItems::new(Sparse([Some("a"), None, Some("c")]));
     }
 }
