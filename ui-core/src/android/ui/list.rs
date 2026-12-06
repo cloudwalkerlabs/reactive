@@ -16,13 +16,15 @@ use super::{RecyclerView, TICK_WAKER, VIEW_REGISTRY_KEY};
 use crate::android::JavaObject;
 use crate::android::app::{register, tick_now};
 use crate::android::java::{check, env};
+use crate::widgets::list_state::ListScroll;
 use crate::widgets::{
-    self, ListComparator, ListData, ListItems, ListOrientation, ListRow, ListUpdate, Modifier,
-    NativeView, RowFactory, WithModifier, diff, row_content, row_factory, sequential_updates,
+    self, ListComparator, ListData, ListItems, ListOrientation, ListRow, ListState, ListUpdate,
+    Modifier, NativeView, RowFactory, WithModifier, diff, row_content, row_factory,
+    sequential_updates,
 };
 use jni::JNIEnv;
 use jni::objects::{JClass, JObject, JValue};
-use jni::sys::{jint, jlong};
+use jni::sys::{jboolean, jfloat, jint, jlong};
 use reactive_core::{
     Component, ComponentId, ReadStoredSignal, SetupContext, Signal, WeakReactiveScope,
 };
@@ -34,17 +36,18 @@ use std::task::Waker;
 
 const CLASS: &str = "com/reactive/ReactiveListAdapter";
 
-type SetupFn = Box<dyn FnOnce(ListOrientation, Modifier, &mut SetupContext)>;
+type SetupFn = Box<dyn FnOnce(ListOrientation, Modifier, Option<ListState>, &mut SetupContext)>;
 
 pub struct ListView {
     orientation: ListOrientation,
     modifier: Modifier,
+    state: Option<ListState>,
     setup_fn: SetupFn,
 }
 
 impl Component for ListView {
     fn setup(self: Box<Self>, ctx: &mut SetupContext) {
-        (self.setup_fn)(self.orientation, self.modifier, ctx)
+        (self.setup_fn)(self.orientation, self.modifier, self.state, ctx)
     }
 }
 
@@ -71,17 +74,24 @@ impl widgets::List for ListView {
         Self {
             orientation: ListOrientation::Vertical,
             modifier: Modifier::default(),
-            setup_fn: Box::new(move |orientation, modifier, ctx| {
+            state: None,
+            setup_fn: Box::new(move |orientation, modifier, state, ctx| {
                 setup_list(
                     ctx,
                     orientation,
                     modifier,
+                    state,
                     list_data,
                     factory,
                     list_comparator,
                 );
             }),
         }
+    }
+
+    fn state(mut self, state: ListState) -> Self {
+        self.state = Some(state);
+        self
     }
 
     fn orientation(mut self, orientation: ListOrientation) -> Self {
@@ -98,6 +108,17 @@ trait AdapterHost {
 
     /// The holder showing `row` was dropped.
     fn release(&self, row: jlong);
+
+    fn scrolled(&self, count: usize, metrics: ScrollMetrics);
+}
+
+struct ScrollMetrics {
+    first: jint,
+    last: jint,
+    offset: f32,
+    scrolling: bool,
+    back: bool,
+    forward: bool,
 }
 
 struct Adapter<I: 'static, Comp> {
@@ -113,6 +134,7 @@ struct Adapter<I: 'static, Comp> {
     items: RefCell<ListItems<I>>,
     rows: RefCell<HashMap<jlong, ListRow<JavaObject, I>>>,
     next_row: Cell<jlong>,
+    scroll: Option<Rc<ListScroll>>,
 }
 
 impl<I: Clone + 'static, Comp: ListComparator<I>> AdapterHost for Adapter<I, Comp> {
@@ -155,6 +177,40 @@ impl<I: Clone + 'static, Comp: ListComparator<I>> AdapterHost for Adapter<I, Com
         // Dispose outside the borrow: cleanups may reach back into the list.
         let removed = self.rows.borrow_mut().remove(&row);
         drop(removed);
+    }
+
+    fn scrolled(&self, count: usize, metrics: ScrollMetrics) {
+        let Some(scroll) = &self.scroll else { return };
+        if let Some(request) = scroll.take_request(count) {
+            let align = match request.align {
+                widgets::ScrollAlign::Start => 0,
+                widgets::ScrollAlign::Center => 1,
+                widgets::ScrollAlign::End => 2,
+            };
+            self.adapter.call_void(
+                "scrollTo",
+                "(IIZF)V",
+                &[
+                    JValue::Int(request.index as i32),
+                    JValue::Int(align),
+                    JValue::Bool(request.animated.into()),
+                    JValue::Float(request.offset),
+                ],
+            );
+            return;
+        }
+        let range = if metrics.first < 0 || metrics.last < metrics.first {
+            0..0
+        } else {
+            metrics.first as usize..metrics.last as usize + 1
+        };
+        scroll.report(
+            range,
+            metrics.offset,
+            metrics.scrolling,
+            metrics.back,
+            metrics.forward,
+        );
     }
 }
 
@@ -219,6 +275,7 @@ fn setup_list<I, L, Comp>(
     ctx: &mut SetupContext,
     orientation: ListOrientation,
     modifier: Modifier,
+    state: Option<ListState>,
     list_data: impl Signal<Value = L> + 'static,
     factory: RowFactory<I>,
     comparator: Comp,
@@ -243,6 +300,7 @@ fn setup_list<I, L, Comp>(
         .expect("component must be set up under a ReactiveActivity")
         .read();
 
+    let scroll = state.and_then(|state| state.bind(ctx));
     let host = Rc::new(Adapter {
         scope: ctx.scope().downgrade(),
         list_id: ctx.component_id(),
@@ -254,6 +312,7 @@ fn setup_list<I, L, Comp>(
         items: RefCell::default(),
         rows: RefCell::new(HashMap::new()),
         next_row: Cell::new(1),
+        scroll: scroll.clone(),
     });
 
     // A thin pointer to the fat `Rc<dyn _>` fits the Java `long` field.
@@ -267,6 +326,22 @@ fn setup_list<I, L, Comp>(
             drop(unsafe { Box::from_raw(handle) });
         }
     });
+
+    if let Some(scroll) = scroll {
+        let mut env = env();
+        let result = env.set_field(
+            adapter.as_obj(),
+            "reportScroll",
+            "Z",
+            JValue::Bool(true.into()),
+        );
+        check(&env, result, "reportScroll");
+        let adapter = adapter.clone();
+        ctx.create_effect(move |_, _: Option<()>| {
+            scroll.watch();
+            adapter.call_void("scheduleScrollReport", "()V", &[]);
+        });
+    }
 
     // Bumped when an update has to wait for the RecyclerView's layout to end,
     // so the effect runs again on the next tick.
@@ -298,6 +373,7 @@ pub(crate) fn register_natives(env: &mut JNIEnv) {
                 "(JJLandroid/view/View;I)J",
                 native_bind as *mut c_void,
             ),
+            ("nativeScroll", "(JIIIFZZZ)V", native_scroll as *mut c_void),
             ("nativeRelease", "(JJ)V", native_release as *mut c_void),
         ],
     );
@@ -322,4 +398,29 @@ extern "system" fn native_bind(
 
 extern "system" fn native_release(_env: JNIEnv, _class: JClass, handle: jlong, row: jlong) {
     unsafe { host_from_handle(handle) }.release(row);
+}
+
+extern "system" fn native_scroll(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    count: jint,
+    first: jint,
+    last: jint,
+    offset: jfloat,
+    scrolling: jboolean,
+    back: jboolean,
+    forward: jboolean,
+) {
+    unsafe { host_from_handle(handle) }.scrolled(
+        count as usize,
+        ScrollMetrics {
+            first,
+            last,
+            offset,
+            scrolling: scrolling != 0,
+            back: back != 0,
+            forward: forward != 0,
+        },
+    );
 }

@@ -3,7 +3,8 @@
 //! shown while it has tasks, and a footer. The buttons insert, remove,
 //! reorder and edit tasks, so each list change the backends diff (insert,
 //! remove, move, content change) can be seen on screen, and bumping a task
-//! moves it to the other section.
+//! moves it to the other section. The task list also reports its visible
+//! range and restores its scroll position after being hidden.
 
 use reactive::prelude::*;
 use std::rc::Rc;
@@ -57,8 +58,10 @@ fn app(ctx: &mut SetupContext) {
 fn list_demo(ctx: &mut SetupContext) {
     // `Rc<[Task]>` makes reading the list cheap: the List reads it on every
     // change and keeps the value to diff the next one against.
-    let tasks = ctx.create_signal((1..=12).map(task).collect::<Rc<[Task]>>());
-    let next_id = ctx.create_signal(13u32);
+    let tasks = ctx.create_signal((1..=24).map(task).collect::<Rc<[Task]>>());
+    let next_id = ctx.create_signal(25u32);
+    let scroll = ListState::new(ctx);
+    let shown = ctx.create_signal(true);
     let section = |bumped: bool| {
         let tasks = tasks.clone();
         ctx.create_memo(move || {
@@ -155,23 +158,82 @@ fn list_demo(ctx: &mut SetupContext) {
                         .with_child(move |_| Button::new("Bump every 3rd", bump))
                 }
             })
+            .with_child({
+                let scroll = scroll.clone();
+                let shown = shown.clone();
+                move |_| {
+                    Flex::new(toolbar.into_signal())
+                        .with_child({
+                            let scroll = scroll.clone();
+                            move |_| {
+                                Button::new("Top", move || {
+                                    scroll.scroll_to(0, ScrollAlign::Start, false)
+                                })
+                            }
+                        })
+                        .with_child(move |_| {
+                            Button::new("End", move || {
+                                scroll.scroll_to(usize::MAX, ScrollAlign::End, true)
+                            })
+                        })
+                        .with_child(move |_| {
+                            Button::new(
+                                shown.clone().map_value(|shown| {
+                                    (if shown { "Hide list" } else { "Show list" }).into()
+                                }),
+                                move || shown.update(!shown.read()),
+                            )
+                        })
+                }
+            })
+            .with_child({
+                let range = scroll.visible_range();
+                let offset = scroll.scroll_offset();
+                let shown = shown.clone();
+                move |_| {
+                    Label::new(move || {
+                        let range = range.read();
+                        if !shown.read() || range.is_empty() {
+                            String::new()
+                        } else {
+                            format!(
+                                "Rows {}–{} · offset {:.0}",
+                                range.start + 1,
+                                range.end,
+                                offset.read()
+                            )
+                        }
+                    })
+                    .font_size(13.0)
+                }
+            })
             .with_child(move |flex| {
-                LazyList::new(move |list| {
-                    let has_any = |tasks: &ReadStoredSignal<Rc<[Task]>>| {
-                        let tasks = tasks.clone();
-                        move || !tasks.read().is_empty()
-                    };
-                    list.item_when(has_any(&to_do), || header("To do"))
-                        .items_with_comparator(to_do, ById, task_row)
-                        .item_when(has_any(&bumped), || header("Bumped"))
-                        .items_with_comparator(bumped, ById, task_row)
-                        .item(|| header("That's everything"));
-                })
-                .modifier(
-                    Modifier::new()
-                        .with(flex.flex_grow(), 1.0_f32)
-                        .with(flex.flex_shrink(), 1.0_f32)
-                        .with(flex.flex_basis(), FlexUnit::Absolute(0).into_signal()),
+                let modifier = Modifier::new()
+                    .with(flex.flex_grow(), 1.0_f32)
+                    .with(flex.flex_shrink(), 1.0_f32)
+                    .with(flex.flex_basis(), FlexUnit::Absolute(0).into_signal());
+                Show::new(
+                    move || shown.read(),
+                    move || {
+                        let to_do = to_do.clone();
+                        let bumped = bumped.clone();
+                        Box::new(
+                            LazyList::new(move |list| {
+                                let has_any = |tasks: &ReadStoredSignal<Rc<[Task]>>| {
+                                    let tasks = tasks.clone();
+                                    move || !tasks.read().is_empty()
+                                };
+                                list.item_when(has_any(&to_do), || header("To do"))
+                                    .items_with_comparator(to_do, ById, task_row)
+                                    .item_when(has_any(&bumped), || header("Bumped"))
+                                    .items_with_comparator(bumped, ById, task_row)
+                                    .item(|| header("That's everything"));
+                            })
+                            .state(scroll.clone())
+                            .modifier(modifier.clone()),
+                        )
+                    },
+                    || Box::new(()),
                 )
             }),
     );

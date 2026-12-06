@@ -4,11 +4,19 @@
 //! the JVM, so [`env`] is a cheap `GetEnv` call rather than an attach.
 
 use jni::errors::{Error, Result};
-use jni::objects::{GlobalRef, JObject, JValue, JValueOwned};
+use jni::objects::{GlobalRef, JClass, JObject, JValue, JValueOwned};
 use jni::{JNIEnv, JavaVM};
-use std::sync::OnceLock;
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex, OnceLock};
 
 static JAVA_VM: OnceLock<JavaVM> = OnceLock::new();
+static APP_CLASSES: LazyLock<Mutex<HashMap<&'static str, GlobalRef>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+pub(crate) fn keep_app_class(env: &JNIEnv, name: &'static str, class: &JClass) {
+    let class = check(env, env.new_global_ref(class), name);
+    APP_CLASSES.lock().unwrap().insert(name, class);
+}
 
 pub(crate) fn init_vm(vm: JavaVM) {
     let _ = JAVA_VM.set(vm);
@@ -67,7 +75,13 @@ impl JavaObject {
     /// Instantiates `class` with the given constructor.
     pub fn construct(class: &str, sig: &str, args: &[JValue]) -> Self {
         let mut env = env();
-        let obj = env.new_object(class, sig, args);
+        // A layout or tick can construct widgets outside a Java native-method
+        // frame, where FindClass only sees the boot class loader.
+        let app_class = APP_CLASSES.lock().unwrap().get(class).cloned();
+        let obj = match app_class {
+            Some(app_class) => env.new_object(&app_class, sig, args),
+            None => env.new_object(class, sig, args),
+        };
         let obj = check(&env, obj, class);
         let this = Self::new(&env, &obj);
         let _ = env.delete_local_ref(obj);

@@ -364,11 +364,13 @@ impl Component for GtkTextInputWidget {
 
         if let Some(font_size) = font_size {
             let provider = gtk4::CssProvider::new();
+            // GTK's per-widget provider keeps this style local to the editor.
+            #[allow(deprecated)]
             text_view
                 .style_context()
                 .add_provider(&provider, gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION);
             ctx.create_effect(move |_, _| {
-                provider.load_from_data(&format!(
+                provider.load_from_string(&format!(
                     "textview {{ font-size: {}pt; }}",
                     font_size.read()
                 ));

@@ -22,8 +22,8 @@
 
 use super::list::{EqualComparator, ROW_ITEM_HOOK};
 use crate::widgets::{
-    List, ListComparator, ListData, ListItems, ListOrientation, Modifier, RowFactory, WithModifier,
-    row_factory,
+    List, ListComparator, ListData, ListItems, ListOrientation, ListState, Modifier, RowFactory,
+    WithModifier, row_factory,
 };
 use reactive_core::{
     Component, ComponentId, ReactiveScope, ReadStoredSignal, SetupContext, Signal,
@@ -39,6 +39,7 @@ pub struct LazyList<L> {
     sections: Vec<Box<dyn ErasedSection>>,
     orientation: ListOrientation,
     modifier: Modifier,
+    state: Option<ListState>,
     _list: PhantomData<fn() -> L>,
 }
 
@@ -53,8 +54,15 @@ impl<L: List> LazyList<L> {
             sections: builder.sections,
             orientation: ListOrientation::Vertical,
             modifier: Modifier::default(),
+            state: None,
             _list: PhantomData,
         }
+    }
+
+    /// Binds app-owned scroll state. Indices refer to the flattened list.
+    pub fn state(mut self, state: ListState) -> Self {
+        self.state = Some(state);
+        self
     }
 
     pub fn orientation(mut self, orientation: ListOrientation) -> Self {
@@ -86,12 +94,13 @@ impl<L: List> Component for LazyList<L> {
             }
         };
 
-        Box::new(
-            L::new_with_comparator(entries, rows, EntryComparator(sections))
-                .orientation(self.orientation)
-                .modifier(self.modifier),
-        )
-        .setup(ctx);
+        let mut list = L::new_with_comparator(entries, rows, EntryComparator(sections))
+            .orientation(self.orientation)
+            .modifier(self.modifier);
+        if let Some(state) = self.state {
+            list = list.state(state);
+        }
+        Box::new(list).setup(ctx);
     }
 }
 
@@ -513,6 +522,10 @@ mod tests {
                         .collect()
                 })));
             }))
+        }
+
+        fn state(self, _state: ListState) -> Self {
+            self
         }
 
         fn orientation(self, _orientation: ListOrientation) -> Self {
