@@ -51,6 +51,7 @@ ui-core/src/appkit/       — macOS AppKit backend
 ui-core/src/uikit/        — iOS UIKit backend
 ui-core/src/android/      — Android View-system backend (JNI)
 ui-core/src/gtk/          — GTK backend
+ui-core/src/winui/        — Windows WinUI 3 backend (Windows App SDK)
 ```
 
 ## Core Architecture (`core/`)
@@ -218,6 +219,13 @@ Classic `android.view.View` backend; Rust owns real views via JNI (`jni` crate, 
 - **List** (`ui/list_view.rs`) — `gtk4::ListView` over a `gio::ListStore` of `BoxedAnyObject`s in a `ScrolledWindow`. Each `ListItem` owns a `ListRow`. An item keeps its store object while it stays in the list (moved or changed), and only the differing range is spliced, so GTK keeps those rows; a content change is pushed to the bound row directly.
 - **TextInput** (`ui/text_input.rs`) — `gtk4::TextView` whose buffer's `insert-text` / `delete-range` are proposed to the `TextEditor` before the default handlers (emission stopped to reject or replace); selection reconciled after `mark-set` and `changed`.
 - Uses `NativeViewRegistry<gtk4::Widget>` and the shared widget traits.
+
+### WinUI 3 Backend (`ui-core/src/winui/`)
+
+- Native Windows backend on WinUI 3 (Windows App SDK) via `naui-winui3` + `windows`, default on `target_os = "windows"`.
+- **Runtime** (`mod.rs`) — dynamically attaches an installed Windows App Runtime (`bootstrap::PackageDependency`), initializes an STA WinRT apartment, starts `Application` composed with `IApplicationOverrides` + `IXamlMetadataProvider` (`XamlControlsXamlMetaDataProvider`) + `XamlControlsResources` for Fluent 2 styles, and runs the reactive tick loop on `DispatcherQueue::TryEnqueue`.
+- **Custom `Panel`** (`panel.rs`) — composes `Microsoft.UI.Xaml.Controls.Panel` via `naui_winui3::Compose` + `IFrameworkElementOverrides` (`MeasureOverride` / `ArrangeOverride`), with a shared thread-local `IN_ARRANGE` guard so nested containers never call `UIElement::Measure` inside `ArrangeOverride`.
+- **Widgets** — `Window` (DPI-aware `AppWindow` sizing + `ApplicationPageBackgroundThemeBrush` root), `Flex` (`FlexTaffyContainer` + `FunctionTracker` + `measure_as_leaf`), `Stack` (shared `StackLayout`), `Label` (`TextBlock`), `Button`, `Image` (`BitmapImage` via `InMemoryRandomAccessStream`), `Slider`, `ProgressIndicator` (`ProgressBar` / `ProgressRing`), `TextInput` (`TextBox` with `TextEditor` contract + UTF-16 offset conversion), and `List` (`ScrollViewer` + custom `Panel` managing `ListRow`s via `list_diff` + `ListState`). Zero placeholders.
 
 ## Android Build Support
 

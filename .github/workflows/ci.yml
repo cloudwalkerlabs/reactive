@@ -132,3 +132,14 @@ jobs:
         run: cargo-reactive/templates/android/gradlew -p reactive-gradle-plugin test
       - name: Build flex-demo APK
         run: cargo run -p cargo-reactive -- reactive build --target android -p flex-demo
+
+  windows:
+    name: test & check (windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace
+      - run: cargo check -p ui-core --features winui
+      - run: cargo check -p flex-demo -p widgets-demo -p text-demo -p list-demo
