@@ -28,13 +28,18 @@ pub static PROP_INDETERMINATE: Prop<ProgressIndicator, Retained<NSProgressIndica
     });
 
 impl ProgressIndicator {
-    fn build_bar(_value: impl Signal<Value = f64> + 'static) -> Self {
+    /// A determinate bar; `value` is in percent, 0–100, as on the other
+    /// backends.
+    fn build_bar(value: impl Signal<Value = f64> + 'static) -> Self {
         NativeView::from_parts(
             |_| {
                 let mtm = MainThreadMarker::new().expect("must be on main thread");
                 let pi: Retained<NSProgressIndicator> =
                     unsafe { msg_send![NSProgressIndicator::alloc(mtm), init] };
                 pi.setStyle(NSProgressIndicatorStyle::Bar);
+                pi.setIndeterminate(false);
+                pi.setMinValue(0.0);
+                pi.setMaxValue(100.0);
                 pi
             },
             |view| view.into_super(),
@@ -42,6 +47,7 @@ impl ProgressIndicator {
             Default::default(),
             &super::VIEW_REGISTRY_KEY,
         )
+        .bind(PROP_DOUBLE_VALUE, value.map_value(|v| v.clamp(0.0, 100.0)))
     }
 
     fn build_spinner() -> Self {
@@ -60,14 +66,6 @@ impl ProgressIndicator {
             Default::default(),
             &super::VIEW_REGISTRY_KEY,
         )
-    }
-
-    pub fn new_bar(value: impl Signal<Value = f64> + 'static) -> Self {
-        Self::build_bar(value)
-    }
-
-    pub fn new_spinner() -> Self {
-        Self::build_spinner()
     }
 }
 
