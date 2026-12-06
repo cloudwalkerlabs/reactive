@@ -10,6 +10,7 @@ pub mod label;
 pub mod layout;
 pub mod list;
 pub mod platform;
+pub mod text_input;
 pub mod unsupported;
 pub mod window;
 
@@ -64,6 +65,8 @@ macro_rules! java_view_types {
 java_view_types! {
     /// `android.widget.TextView`
     TextView,
+    /// `com.reactive.ReactiveEditText` showing a [`text_input::TextInput`].
+    EditTextView,
     /// `android.widget.ImageView`
     ImageView,
     /// `android.widget.Button`

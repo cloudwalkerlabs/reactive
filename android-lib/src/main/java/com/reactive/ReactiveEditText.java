@@ -1,0 +1,158 @@
+package com.reactive;
+
+import android.content.Context;
+import android.text.Editable;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.view.Gravity;
+import android.view.inputmethod.BaseInputConnection;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.EditText;
+
+/**
+ * An EditText whose text belongs to a Rust {@code TextEditor}.
+ *
+ * <p>Its {@link Editable} asks Rust about every {@code replace()}, the call
+ * that typing, deleting, pasting and the input method all end up in, before it
+ * lands. Rust accepts the edit, or rejects it and possibly applies another one
+ * through {@link #applyEdit}. The text stays here, so the text system reads
+ * characters without crossing JNI.
+ *
+ * <p>Selection changes are proposed straight after they happen, and Rust puts
+ * back its own choice if it differs. A composition ends when a batch edit
+ * finishes with no composing span left. Undo is swallowed.
+ */
+public final class ReactiveEditText extends EditText {
+    /** Owned by Rust; zero once released. */
+    private long handle;
+
+    /** Set while Rust changes the text or selection itself. */
+    private boolean applying;
+
+    public ReactiveEditText(Context context, long handle) {
+        super(context);
+        setEditableFactory(
+                new Editable.Factory() {
+                    @Override
+                    public Editable newEditable(CharSequence source) {
+                        return new ReactiveEditable(source);
+                    }
+                });
+        setGravity(Gravity.TOP | Gravity.START);
+        // Recreate the text with the factory above, then start forwarding.
+        applying = true;
+        setText("", BufferType.EDITABLE);
+        applying = false;
+        this.handle = handle;
+    }
+
+    /** Applies an edit Rust has already made to its model. */
+    public void applyEdit(int start, int end, String text) {
+        boolean was = applying;
+        applying = true;
+        getText().replace(start, end, text);
+        applying = was;
+    }
+
+    /** Shows a selection Rust has already stored. */
+    public void applySelection(int start, int end) {
+        boolean was = applying;
+        applying = true;
+        setSelection(start, end);
+        applying = was;
+    }
+
+    /**
+     * Rust is about to replay app edits. Any composition refers to the old
+     * text, so drop it and make the input method start over.
+     */
+    public void beginAppEdits() {
+        Editable text = getText();
+        if (BaseInputConnection.getComposingSpanStart(text) != -1) {
+            BaseInputConnection.removeComposingSpans(text);
+            InputMethodManager imm = getContext().getSystemService(InputMethodManager.class);
+            if (imm != null) {
+                imm.restartInput(this);
+            }
+        }
+    }
+
+    /** Frees the Rust state; later events are ignored. */
+    public void release() {
+        long h = handle;
+        handle = 0;
+        if (h != 0) {
+            nativeRelease(h);
+        }
+    }
+
+    @Override
+    protected void onSelectionChanged(int start, int end) {
+        super.onSelectionChanged(start, end);
+        if (handle != 0 && !applying) {
+            nativeSelectionChanged(handle, start, end);
+        }
+    }
+
+    @Override
+    public void onEndBatchEdit() {
+        super.onEndBatchEdit();
+        if (handle != 0 && !applying) {
+            boolean composing = BaseInputConnection.getComposingSpanStart(getText()) != -1;
+            nativeEndBatchEdit(handle, composing);
+        }
+    }
+
+    @Override
+    public boolean onTextContextMenuItem(int id) {
+        // Undo would replay edits behind the editor's back.
+        if (id == android.R.id.undo || id == android.R.id.redo) {
+            return true;
+        }
+        return super.onTextContextMenuItem(id);
+    }
+
+    private static boolean isComposing(CharSequence text, int start, int end) {
+        if (!(text instanceof Spanned)) {
+            return false;
+        }
+        Spanned spanned = (Spanned) text;
+        for (Object span : spanned.getSpans(start, end, Object.class)) {
+            if ((spanned.getSpanFlags(span) & Spanned.SPAN_COMPOSING) != 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private final class ReactiveEditable extends SpannableStringBuilder {
+        ReactiveEditable(CharSequence source) {
+            super(source);
+        }
+
+        @Override
+        public SpannableStringBuilder replace(
+                int st, int en, CharSequence source, int start, int end) {
+            // The superclass constructor runs before the outer fields are
+            // usable, and app edits are already in the model.
+            if (handle == 0 || applying) {
+                return super.replace(st, en, source, start, end);
+            }
+            String text = source.subSequence(start, end).toString();
+            if (nativeReplace(handle, st, en, text, isComposing(source, start, end))) {
+                return super.replace(st, en, source, start, end);
+            }
+            return this;
+        }
+    }
+
+    /** Returns whether to let the edit through unchanged. */
+    private static native boolean nativeReplace(
+            long handle, int start, int end, String text, boolean composing);
+
+    private static native void nativeSelectionChanged(long handle, int start, int end);
+
+    private static native void nativeEndBatchEdit(long handle, boolean composing);
+
+    private static native void nativeRelease(long handle);
+}

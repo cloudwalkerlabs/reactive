@@ -3,7 +3,8 @@ use super::flex::Flex;
 use super::image::{BitmapCodec, Image};
 use super::label::Label;
 use super::list::ListView;
-use super::unsupported::{Unsupported, UnsupportedTextInput};
+use super::text_input::TextInput;
+use super::unsupported::Unsupported;
 use super::window::Window;
 use crate::android::JavaObject;
 use crate::widgets::{NativeViewRegistry, Platform};
@@ -20,7 +21,7 @@ impl Platform for Android {
     type Label = Label;
     type Image = Image;
     type ProgressIndicator = Unsupported;
-    type TextInput = UnsupportedTextInput;
+    type TextInput = TextInput;
     type Slider = Unsupported;
     type Stack = Unsupported;
     type Window = Window;

@@ -107,6 +107,7 @@ pub unsafe fn on_load(vm: *mut jni::sys::JavaVM, setup: fn(&mut SetupContext)) -
     super::ui::layout::register_natives(&mut env);
     super::callback::register_natives(&mut env);
     super::ui::list::register_natives(&mut env);
+    super::ui::text_input::register_natives(&mut env);
 
     java::init_vm(vm);
     let _ = SETUP.set(setup);

@@ -5,7 +5,7 @@ use super::{PlaceholderView, VIEW_REGISTRY_KEY};
 use crate::android::JavaObject;
 use crate::widgets::{
     Alignment, List, ListComparator, ListData, ListOrientation, Modifier, NativeView,
-    ProgressIndicator, Slider, Stack, TextEditor, TextInput, WithModifier,
+    ProgressIndicator, Slider, Stack, WithModifier,
 };
 use reactive_core::{Component, ReadStoredSignal, SetupContext, Signal};
 use std::ops::Range;
@@ -98,32 +98,6 @@ impl Stack for Unsupported {
     }
 
     fn child(self, _child: impl Component + 'static) -> Self {
-        self
-    }
-}
-
-/// The `TextInput` placeholder. A type of its own, so `TextInput::new` in app
-/// code doesn't clash with the other traits `Unsupported` implements.
-pub struct UnsupportedTextInput(Unsupported);
-
-impl WithModifier for UnsupportedTextInput {
-    fn modifier(self, modifier: Modifier) -> Self {
-        Self(self.0.modifier(modifier))
-    }
-}
-
-impl Component for UnsupportedTextInput {
-    fn setup(self: Box<Self>, ctx: &mut SetupContext) {
-        Box::new(self.0).setup(ctx)
-    }
-}
-
-impl TextInput for UnsupportedTextInput {
-    fn new(_editor: TextEditor) -> Self {
-        Self(Unsupported::new("TextInput"))
-    }
-
-    fn font_size(self, _size: impl Signal<Value = f64> + 'static) -> Self {
         self
     }
 }
