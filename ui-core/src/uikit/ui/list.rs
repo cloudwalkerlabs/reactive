@@ -456,7 +456,6 @@ fn update_scroll(
         return;
     }
     let count = view.numberOfItemsInSection(0) as usize;
-    let inset = view.adjustedContentInset();
     let axis = |rect: CGRect| {
         if horizontal {
             (rect.origin.x, rect.size.width)
@@ -464,14 +463,25 @@ fn update_scroll(
             (rect.origin.y, rect.size.height)
         }
     };
-    let (origin, extent) = axis(bounds);
-    let (before, after, content) = if horizontal {
-        (inset.left, inset.right, view.contentSize().width)
-    } else {
-        (inset.top, inset.bottom, view.contentSize().height)
+    let insets = || {
+        let inset = view.adjustedContentInset();
+        if horizontal {
+            (inset.left, inset.right)
+        } else {
+            (inset.top, inset.bottom)
+        }
     };
-    let minimum = -before;
-    let maximum = (content + after - extent).max(minimum);
+    let limits = |extent: f64, before: f64, after: f64| {
+        let content = view.contentSize();
+        let size = if horizontal {
+            content.width
+        } else {
+            content.height
+        };
+        let minimum = -before;
+        let maximum = (size + after - extent).max(minimum);
+        (minimum, maximum)
+    };
     if let Some(request) = state.take_request(count) {
         let path = NSIndexPath::indexPathForItem_inSection(request.index as NSInteger, 0);
         let align = match (horizontal, request.align) {
@@ -488,17 +498,25 @@ fn update_scroll(
         };
         // UIKit may skip the animation completion callback if the destination
         // is already visible at the requested alignment.
-        let moves = view
-            .layoutAttributesForItemAtIndexPath(&path)
-            .is_some_and(|attrs| {
-                let (start, size) = axis(attrs.frame());
-                let target =
-                    start - before - request.align.leading_space(extent - before - after, size);
-                (origin - target.clamp(minimum, maximum)).abs() > 0.5
-            });
-        animated.set(request.animated && moves);
+        let moves = request.animated
+            && view
+                .layoutAttributesForItemAtIndexPath(&path)
+                .is_some_and(|attrs| {
+                    let (origin, extent) = axis(view.bounds());
+                    let (before, after) = insets();
+                    let (minimum, maximum) = limits(extent, before, after);
+                    let (start, size) = axis(attrs.frame());
+                    let target =
+                        start - before - request.align.leading_space(extent - before - after, size);
+                    (origin - target.clamp(minimum, maximum)).abs() > 0.5
+                });
+        animated.set(moves);
         view.scrollToItemAtIndexPath_atScrollPosition_animated(&path, align, request.animated);
         if request.offset > 0.0 {
+            // The jump may have measured self-sizing rows at the destination.
+            let (_, extent) = axis(view.bounds());
+            let (before, after) = insets();
+            let (minimum, maximum) = limits(extent, before, after);
             let mut point = view.contentOffset();
             let value = if horizontal {
                 &mut point.x
@@ -511,6 +529,8 @@ fn update_scroll(
     }
 
     let (origin, extent) = axis(view.bounds());
+    let (before, after) = insets();
+    let (minimum, maximum) = limits(extent, before, after);
     let mut rows = VisibleRows::default();
     for path in view.indexPathsForVisibleItems() {
         if let Some(attrs) = view.layoutAttributesForItemAtIndexPath(&path) {

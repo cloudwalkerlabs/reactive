@@ -298,13 +298,94 @@ fn attach_scroll(
             }
         }
     });
+    // A layout pass can also change the adjustment, including after one of
+    // our own writes. Interrupt on input events instead of adjustment changes.
+    let wheel = gtk4::EventControllerScroll::new(gtk4::EventControllerScrollFlags::BOTH_AXES);
+    wheel.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    wheel.connect_scroll({
+        let controller = Rc::downgrade(&controller);
+        move |_, _, _| {
+            if let Some(controller) = controller.upgrade() {
+                controller.interrupt();
+            }
+            glib::Propagation::Proceed
+        }
+    });
+    scroll.add_controller(wheel);
+    cancel_scroll_on_input(scroll, &controller, |event| {
+        use gtk4::gdk::{EventType, Key, KeyEvent};
+        match event.event_type() {
+            EventType::TouchUpdate => true,
+            EventType::KeyPress => event.downcast_ref::<KeyEvent>().is_some_and(|event| {
+                matches!(
+                    event.keyval(),
+                    Key::Up
+                        | Key::Down
+                        | Key::Left
+                        | Key::Right
+                        | Key::Page_Up
+                        | Key::Page_Down
+                        | Key::Home
+                        | Key::End
+                        | Key::KP_Up
+                        | Key::KP_Down
+                        | Key::KP_Left
+                        | Key::KP_Right
+                        | Key::KP_Page_Up
+                        | Key::KP_Page_Down
+                        | Key::KP_Home
+                        | Key::KP_End
+                )
+            }),
+            _ => false,
+        }
+    });
+    let scrollbar = if horizontal {
+        scroll.hscrollbar()
+    } else {
+        scroll.vscrollbar()
+    };
+    cancel_scroll_on_input(&scrollbar, &controller, |event| {
+        use gtk4::gdk::EventType;
+        matches!(
+            event.event_type(),
+            EventType::ButtonPress | EventType::TouchBegin
+        )
+    });
     ctx.create_effect(move |_, _: Option<()>| {
         controller.state.watch();
         controller.schedule();
     });
 }
 
+fn cancel_scroll_on_input(
+    widget: &impl IsA<Widget>,
+    controller: &Rc<GtkListScroll>,
+    interrupts_scroll: impl Fn(&gtk4::gdk::Event) -> bool + 'static,
+) {
+    let input = gtk4::EventControllerLegacy::new();
+    input.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    let controller = Rc::downgrade(controller);
+    input.connect_event(move |_, event| {
+        if let Some(controller) = controller.upgrade()
+            && interrupts_scroll(event)
+        {
+            controller.interrupt();
+        }
+        glib::Propagation::Proceed
+    });
+    widget.add_controller(input);
+}
+
 impl GtkListScroll {
+    fn interrupt(self: &Rc<Self>) {
+        let animation = self.animation.take();
+        let alignment = self.align_after_layout.take();
+        if animation.is_some() || alignment.is_some() {
+            self.schedule();
+        }
+    }
+
     fn schedule(self: &Rc<Self>) {
         if !self.scheduled.replace(true) {
             let controller = Rc::downgrade(self);

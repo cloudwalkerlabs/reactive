@@ -633,33 +633,46 @@ fn update_scroll(
         };
         let clip = scroll.contentView();
         let (leading, extent) = axis(viewport);
-        let destination = view
-            .layoutAttributesForItemAtIndexPath(&index_path(request.index))
-            .map(|attrs| {
-                let (start, size) = axis(attrs.frame());
-                let delta = start - request.align.leading_space(extent, size) - leading;
-                let mut bounds = clip.bounds();
-                if horizontal {
-                    bounds.origin.x += delta;
-                } else {
-                    bounds.origin.y += delta;
-                }
-                clip.constrainBoundsRect(bounds).origin
-            })
-            .filter(|_| request.animated);
+        let destination = if request.animated {
+            view.layoutAttributesForItemAtIndexPath(&index_path(request.index))
+                .map(|attrs| {
+                    let (start, size) = axis(attrs.frame());
+                    let delta = start - request.align.leading_space(extent, size) - leading;
+                    let mut bounds = clip.bounds();
+                    if horizontal {
+                        bounds.origin.x += delta;
+                    } else {
+                        bounds.origin.y += delta;
+                    }
+                    clip.constrainBoundsRect(bounds).origin
+                })
+        } else {
+            None
+        };
+        let from = clip.bounds().origin;
+        let animation = destination.filter(|to| {
+            let distance = if horizontal {
+                to.x - from.x
+            } else {
+                to.y - from.y
+            };
+            distance.abs() > 0.5
+        });
         let correction = Rc::new(ScrollCorrection {
             request,
-            ready: Cell::new(destination.is_none()),
+            ready: Cell::new(animation.is_none()),
             attempts: Cell::new(0),
         });
         pending.replace(Some(correction.clone()));
-        if let Some(destination) = destination {
-            animate_clip(scroll, &correction, clip.bounds().origin, destination);
+        if let Some(to) = animation {
+            animate_clip(scroll, &correction, from, to);
         } else {
-            view.scrollToItemsAtIndexPaths_scrollPosition(&paths, align);
+            if destination.is_none() {
+                view.scrollToItemsAtIndexPaths_scrollPosition(&paths, align);
+            }
             scroll.schedule_scroll();
         }
-    } else if live {
+    } else if live || count == 0 {
         pending.take();
     } else if let Some(correction) = correction.filter(|correction| correction.ready.get()) {
         // A destination reached with estimated item sizes can shift when its
@@ -673,8 +686,14 @@ fn update_scroll(
         let (minimum, content) = axis(view.bounds());
         let maximum = (minimum + content - extent).max(minimum);
         let request = correction.request;
-        let target = view
-            .layoutAttributesForItemAtIndexPath(&index_path(request.index))
+        // Recheck the count after layout. Data can change between the original
+        // request and correction, and laying out rows can run a reactive tick.
+        let count = view.numberOfItemsInSection(0) as usize;
+        let target = count
+            .checked_sub(1)
+            .and_then(|last| {
+                view.layoutAttributesForItemAtIndexPath(&index_path(request.index.min(last)))
+            })
             .map(|attrs| {
                 let (start, size) = axis(attrs.frame());
                 (start + f64::from(request.offset) - request.align.leading_space(extent, size))
@@ -703,10 +722,14 @@ fn update_scroll(
     let trailing = leading + extent;
     let (content_start, content_size) = axis(view.bounds());
     let mut rows = VisibleRows::default();
+    let count = view.numberOfItemsInSection(0) as usize;
     for path in view.indexPathsForVisibleItems() {
-        if let Some(attrs) = view.layoutAttributesForItemAtIndexPath(&path) {
+        let index = path.item() as usize;
+        if index < count
+            && let Some(attrs) = view.layoutAttributesForItemAtIndexPath(&path)
+        {
             let (start, size) = axis(attrs.frame());
-            rows.add(path.item() as usize, start, start + size, leading, trailing);
+            rows.add(index, start, start + size, leading, trailing);
         }
     }
     let (range, offset) = rows.finish();
