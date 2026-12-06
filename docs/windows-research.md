@@ -10,7 +10,7 @@ Status: in progress on `feat/windows-winui` (started 2026-12-06); see the [roadm
 - [x] `Label` (`TextBlock`), `Button` (`Button`), `Image` + `ImageCodec` (`BitmapImage` via `InMemoryRandomAccessStream`) — verified with `flex-demo`
 - [x] `Stack` (custom `Panel` running shared `StackLayout`), `Slider`, `ProgressIndicator` (`ProgressBar` / `ProgressRing`), plus `IXamlMetadataProvider` (`XamlControlsXamlMetaDataProvider`) for Fluent 2 control styles — verified with `widgets-demo`
 - [x] `TextInput` (`TextBox` with `TextEditor` contract: UTF-16 offset conversion, edit/selection filters, range-edit replay, IME composition handling) — verified with `text-demo`
-- [ ] `List` (virtualized/recycled `ListRow`, `list_diff`, `ListState`) — `list-demo`
+- [x] `List` (`ScrollViewer` + custom `Panel` managing `ListRow`s via `list_diff`, vertical & horizontal orientation, `ListState` scroll reporting & `scroll_to`) — verified with `list-demo` (zero placeholders remaining)
 - [ ] `windows-latest` CI job and documentation updates
 
 ## Problem

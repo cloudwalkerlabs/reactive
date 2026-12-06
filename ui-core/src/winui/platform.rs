@@ -3,11 +3,11 @@ use super::button::Button;
 use super::flex::Flex;
 use super::image::{Image, WinImageCodec};
 use super::label::Label;
+use super::list::List;
 use super::progress_indicator::ProgressIndicator;
 use super::slider::Slider;
 use super::stack::Stack;
 use super::text_input::TextInput;
-use super::unsupported::UnsupportedList;
 use super::window::Window;
 use crate::widgets::{NativeViewRegistry, Platform};
 use reactive_core::{ContextKey, SetupContext};
@@ -27,7 +27,7 @@ impl Platform for WinUI {
     type Slider = Slider;
     type Stack = Stack;
     type Window = Window;
-    type List = UnsupportedList;
+    type List = List;
     type Flex = Flex;
 
     fn native_view_registry_key()

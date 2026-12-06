@@ -19,7 +19,13 @@ type ViewTree = FlexTaffyContainer<super::NativeViewHandle>;
 
 struct FlexState {
     tree: RefCell<ViewTree>,
+    panel: RefCell<Option<Panel>>,
     tracker: FunctionTracker,
+    /// Placements computed during `MeasureOverride`, keyed by the container
+    /// size they were laid out for. Reused in `ArrangeOverride` when
+    /// `final_size` matches, avoiding stale `DesiredSize` reads when XAML
+    /// forbids calling `UIElement::Measure` inside `ArrangeOverride`.
+    cached_layout: RefCell<Option<(WinSize, Vec<(super::NativeViewHandle, Rect)>)>>,
 }
 
 impl FlexState {
@@ -32,123 +38,16 @@ impl FlexState {
         self.tracker
             .run_tracking(|| self.tree.borrow_mut().measure_as_leaf(known, available))
     }
-}
 
-fn measure_child(
-    view: &super::NativeViewHandle,
-    known: Size<Option<f32>>,
-    available: Size<AvailableSpace>,
-) -> Size<f32> {
-    if let Some(flex) = attached_layout(view)
-        .and_then(|layout| (layout as Rc<dyn Any>).downcast::<FlexState>().ok())
-    {
-        return flex.measure_as_leaf(known, available);
-    }
-
-    if !in_arrange() {
-        let axis = |known: Option<f32>, avail: AvailableSpace| match (known, avail) {
-            (Some(v), _) => v.max(0.0),
-            (None, AvailableSpace::Definite(v)) => v.max(0.0),
-            (None, AvailableSpace::MinContent) => 0.0,
-            (None, AvailableSpace::MaxContent) => f32::INFINITY,
-        };
-
-        let constraint = WinSize {
-            Width: axis(known.width, available.width),
-            Height: axis(known.height, available.height),
-        };
-        super::ignore_error(view.Measure(constraint));
-    }
-    let desired = view.DesiredSize().unwrap_or_default();
-
-    Size {
-        width: known.width.unwrap_or(desired.Width),
-        height: known.height.unwrap_or(desired.Height),
-    }
-}
-
-impl PanelLayout for FlexState {
-    fn measure(&self, available: WinSize) -> WinSize {
-        self.tracker.run_tracking(|| {
-            let mut tree = self.tree.borrow_mut();
-            let (fixed_w, fixed_h) = tree.root_modifier().unwrap().get_size().read();
-
-            let axis = |avail: f32, fixed: SizeSpec| {
-                let known = match fixed {
-                    SizeSpec::Fixed(s) => Some(s as f32),
-                    SizeSpec::Unspecified => None,
-                };
-                let space = if avail.is_finite() {
-                    AvailableSpace::Definite(avail.max(0.0))
-                } else {
-                    AvailableSpace::MaxContent
-                };
-                (known, space)
-            };
-
-            let (known_w, avail_w) = axis(available.Width, fixed_w);
-            let (known_h, avail_h) = axis(available.Height, fixed_h);
-
-            let output = tree.compute_layout(
-                RunMode::PerformLayout,
-                Size {
-                    width: known_w,
-                    height: known_h,
-                },
-                Size {
-                    width: avail_w,
-                    height: avail_h,
-                },
-                RequestedAxis::Both,
-            );
-
-            // Re-measure each child at its final computed size during the
-            // Measure pass (never in ArrangeOverride), so text wrapping and
-            // nested containers settle with their exact dimensions.
-            let final_sizes: Vec<_> = tree
-                .iter()
-                .filter_map(|(view, layout)| {
-                    let layout = layout?;
-                    Some((
-                        view.clone(),
-                        WinSize {
-                            Width: layout.size.width.max(0.0),
-                            Height: layout.size.height.max(0.0),
-                        },
-                    ))
-                })
-                .collect();
-            drop(tree);
-            for (view, size) in final_sizes {
-                super::ignore_error(view.Measure(size));
-            }
-
-            let w = if available.Width.is_finite() {
-                output.size.width.ceil().min(available.Width)
-            } else {
-                output.size.width.ceil()
-            };
-            let h = if available.Height.is_finite() {
-                output.size.height.ceil().min(available.Height)
-            } else {
-                output.size.height.ceil()
-            };
-
-            WinSize {
-                Width: w.max(0.0),
-                Height: h.max(0.0),
-            }
-        })
-    }
-
-    fn arrange(&self, final_size: WinSize) -> WinSize {
-        // Never call `Measure` during `ArrangeOverride` — doing so invalidates
-        // XAML layout and causes an infinite Measure/Arrange loop.
+    /// Computes and caches the exact layout for `(width, height)` during the
+    /// Measure pass, recursively preparing nested `Flex` containers and
+    /// measuring leaf views at their final rects.
+    fn prepare_arrange(&self, width: f32, height: f32) {
         let placements: Vec<_> = self.tracker.run_tracking(|| {
             let mut tree = self.tree.borrow_mut();
             let size = Size {
-                width: final_size.Width.max(0.0),
-                height: final_size.Height.max(0.0),
+                width: width.max(0.0),
+                height: height.max(0.0),
             };
             tree.compute_layout(
                 RunMode::PerformLayout,
@@ -171,6 +70,208 @@ impl PanelLayout for FlexState {
                     ))
                 })
                 .collect()
+        });
+
+        for (view, rect) in &placements {
+            super::ignore_error(view.Measure(WinSize {
+                Width: rect.Width,
+                Height: rect.Height,
+            }));
+            if let Some(child_flex) = attached_layout(view)
+                .and_then(|layout| (layout as Rc<dyn Any>).downcast::<FlexState>().ok())
+            {
+                child_flex.prepare_arrange(rect.Width, rect.Height);
+            }
+        }
+
+        *self.cached_layout.borrow_mut() = Some((
+            WinSize {
+                Width: width.max(0.0),
+                Height: height.max(0.0),
+            },
+            placements,
+        ));
+    }
+}
+
+fn measure_child(
+    view: &super::NativeViewHandle,
+    known: Size<Option<f32>>,
+    available: Size<AvailableSpace>,
+) -> Size<f32> {
+    if let Some(flex) = attached_layout(view)
+        .and_then(|layout| (layout as Rc<dyn Any>).downcast::<FlexState>().ok())
+    {
+        return flex.measure_as_leaf(known, available);
+    }
+
+    if !in_arrange() {
+        let axis = |known: Option<f32>, avail: AvailableSpace| match (known, avail) {
+            (Some(v), _) => v.max(0.0),
+            (None, AvailableSpace::Definite(v)) => v.max(0.0),
+            // XAML TextBlock treats Width == 0.0 inconsistently for wrapping;
+            // 1.0 forces a minimum-content wrap to the longest word.
+            (None, AvailableSpace::MinContent) => 1.0,
+            (None, AvailableSpace::MaxContent) => f32::INFINITY,
+        };
+
+        let constraint = WinSize {
+            Width: axis(known.width, available.width),
+            Height: axis(known.height, available.height),
+        };
+        super::ignore_error(view.Measure(constraint));
+    }
+    let desired = view.DesiredSize().unwrap_or_default();
+
+    Size {
+        width: known.width.unwrap_or(desired.Width),
+        height: known.height.unwrap_or(desired.Height),
+    }
+}
+
+impl PanelLayout for FlexState {
+    fn measure(&self, available: WinSize) -> WinSize {
+        self.tracker.run_tracking(|| {
+            let mut tree = self.tree.borrow_mut();
+            let (fixed_w, fixed_h) = tree.root_modifier().unwrap().get_size().read();
+            let (explicit_w, explicit_h) = self
+                .panel
+                .borrow()
+                .as_ref()
+                .map(|p| {
+                    let w = p.Width().ok().filter(|v| v.is_finite()).map(|v| v as f32);
+                    let h = p.Height().ok().filter(|v| v.is_finite()).map(|v| v as f32);
+                    (w, h)
+                })
+                .unwrap_or((None, None));
+
+            let axis = |avail: f32, fixed: SizeSpec, explicit: Option<f32>| {
+                let known = match fixed {
+                    SizeSpec::Fixed(s) => Some(s as f32),
+                    SizeSpec::Unspecified => explicit,
+                };
+                let space = if avail.is_finite() {
+                    AvailableSpace::Definite(avail.max(0.0))
+                } else {
+                    AvailableSpace::MaxContent
+                };
+                (known, space)
+            };
+
+            let (known_w, avail_w) = axis(available.Width, fixed_w, explicit_w);
+            let (known_h, avail_h) = axis(available.Height, fixed_h, explicit_h);
+
+            let output = tree.compute_layout(
+                RunMode::PerformLayout,
+                Size {
+                    width: known_w,
+                    height: known_h,
+                },
+                Size {
+                    width: avail_w,
+                    height: avail_h,
+                },
+                RequestedAxis::Both,
+            );
+
+            // Collect placements and re-measure each child at its final
+            // computed size during the Measure pass (never in ArrangeOverride),
+            // so text wrapping and nested containers settle with their exact
+            // dimensions.
+            let placements: Vec<_> = tree
+                .iter()
+                .filter_map(|(view, layout)| {
+                    let layout = layout?;
+                    Some((
+                        view.clone(),
+                        Rect {
+                            X: layout.location.x,
+                            Y: layout.location.y,
+                            Width: layout.size.width.max(0.0),
+                            Height: layout.size.height.max(0.0),
+                        },
+                    ))
+                })
+                .collect();
+            drop(tree);
+            for (view, rect) in &placements {
+                super::ignore_error(view.Measure(WinSize {
+                    Width: rect.Width,
+                    Height: rect.Height,
+                }));
+                if let Some(child_flex) = attached_layout(view)
+                    .and_then(|layout| (layout as Rc<dyn Any>).downcast::<FlexState>().ok())
+                {
+                    child_flex.prepare_arrange(rect.Width, rect.Height);
+                }
+            }
+
+            let w = if available.Width.is_finite() {
+                output.size.width.ceil().min(available.Width)
+            } else {
+                output.size.width.ceil()
+            };
+            let h = if available.Height.is_finite() {
+                output.size.height.ceil().min(available.Height)
+            } else {
+                output.size.height.ceil()
+            };
+
+            let measured = WinSize {
+                Width: w.max(0.0),
+                Height: h.max(0.0),
+            };
+            // Don't overwrite a more accurate cached layout already prepared by
+            // a parent Flex's `prepare_arrange` for this exact size.
+            let already_prepared = self.cached_layout.borrow().as_ref().is_some_and(|(s, _)| {
+                (s.Width - measured.Width).abs() < 1.0 && (s.Height - measured.Height).abs() < 1.0
+            });
+            if !already_prepared {
+                *self.cached_layout.borrow_mut() = Some((measured, placements));
+            }
+            measured
+        })
+    }
+
+    fn arrange(&self, final_size: WinSize) -> WinSize {
+        // Reuse the placements computed in MeasureOverride when the size
+        // matches; otherwise recompute without calling `UIElement::Measure`
+        // (which XAML forbids during ArrangeOverride).
+        let cached = self.cached_layout.borrow().as_ref().and_then(|(size, p)| {
+            ((size.Width - final_size.Width).abs() < 1.0
+                && (size.Height - final_size.Height).abs() < 1.0)
+                .then(|| p.clone())
+        });
+
+        let placements: Vec<_> = cached.unwrap_or_else(|| {
+            self.tracker.run_tracking(|| {
+                let mut tree = self.tree.borrow_mut();
+                let size = Size {
+                    width: final_size.Width.max(0.0),
+                    height: final_size.Height.max(0.0),
+                };
+                tree.compute_layout(
+                    RunMode::PerformLayout,
+                    size.map(Some),
+                    size.map(AvailableSpace::Definite),
+                    RequestedAxis::Both,
+                );
+
+                tree.iter()
+                    .filter_map(|(view, layout)| {
+                        let layout = layout?;
+                        Some((
+                            view.clone(),
+                            Rect {
+                                X: layout.location.x,
+                                Y: layout.location.y,
+                                Width: layout.size.width.max(0.0),
+                                Height: layout.size.height.max(0.0),
+                            },
+                        ))
+                    })
+                    .collect()
+            })
         });
 
         for (view, rect) in placements {
@@ -250,11 +351,14 @@ impl Component for Flex {
         let tree = ViewTree::new(ctx.scope(), props.read(), measure_child);
         let state = Rc::new(FlexState {
             tree: RefCell::new(tree),
+            panel: RefCell::new(None),
             tracker,
+            cached_layout: RefCell::new(None),
         });
 
         let panel = create_panel(ctx, state.clone());
         *panel_slot.borrow_mut() = Some(panel.clone());
+        *state.panel.borrow_mut() = Some(panel.clone());
         state.tree.borrow_mut().set_root(
             super::to_element(&panel),
             modifier.clone(),

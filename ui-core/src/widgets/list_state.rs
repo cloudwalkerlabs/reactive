@@ -11,7 +11,12 @@ pub enum ScrollAlign {
     End,
 }
 
-#[cfg(any(feature = "appkit", feature = "gtk", feature = "uikit"))]
+#[cfg(any(
+    feature = "appkit",
+    feature = "gtk",
+    feature = "uikit",
+    feature = "winui"
+))]
 impl ScrollAlign {
     pub(crate) fn leading_space(self, viewport: f64, item: f64) -> f64 {
         match self {
@@ -148,7 +153,8 @@ impl ListScroll {
         feature = "android",
         feature = "appkit",
         feature = "gtk",
-        feature = "uikit"
+        feature = "uikit",
+        feature = "winui"
     ))]
     pub fn watch(&self) {
         self.state.0.requested.read();
@@ -204,7 +210,12 @@ impl ListScroll {
 
 /// Accumulates the visible indices and the leading item's offset from native
 /// row geometry. Native APIs can return rows in an arbitrary order.
-#[cfg(any(feature = "appkit", feature = "gtk", feature = "uikit"))]
+#[cfg(any(
+    feature = "appkit",
+    feature = "gtk",
+    feature = "uikit",
+    feature = "winui"
+))]
 #[derive(Default)]
 pub(crate) struct VisibleRows {
     first: Option<usize>,
@@ -212,7 +223,12 @@ pub(crate) struct VisibleRows {
     offset: f32,
 }
 
-#[cfg(any(feature = "appkit", feature = "gtk", feature = "uikit"))]
+#[cfg(any(
+    feature = "appkit",
+    feature = "gtk",
+    feature = "uikit",
+    feature = "winui"
+))]
 impl VisibleRows {
     pub fn add(&mut self, index: usize, start: f64, end: f64, leading: f64, trailing: f64) {
         if end <= leading || start >= trailing || start >= end {
