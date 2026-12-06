@@ -350,16 +350,42 @@ pub(crate) fn measure_view(
     }
 }
 
-fn size_that_fits(v: &NSView, width: CGFloat, height: CGFloat) -> Size<f32> {
-    let size = if let Some(control) = v.downcast_ref::<NSControl>() {
-        control.sizeThatFits(NSSize::new(width, height))
+fn finite_or_fallback(measured: CGFloat, fallback: CGFloat) -> f32 {
+    let measured = measured as f32;
+    if measured.is_finite() {
+        return measured.max(0.0);
+    }
+    let fallback = fallback as f32;
+    if fallback.is_finite() {
+        fallback.max(0.0)
     } else {
-        v.fittingSize()
-    };
+        0.0
+    }
+}
 
+fn size_that_fits(v: &NSView, width: CGFloat, height: CGFloat) -> Size<f32> {
+    if let Some(control) = v.downcast_ref::<NSControl>() {
+        // Some AppKit controls (such as NSSlider) echo back an unconstrained
+        // `CGFloat::INFINITY` from `sizeThatFits:`; fall back to `fittingSize`
+        // on any non-finite axis so Auto Layout never receives an infinite size.
+        let size = control.sizeThatFits(NSSize::new(width, height));
+        if (size.width as f32).is_finite() && (size.height as f32).is_finite() {
+            return Size {
+                width: (size.width as f32).max(0.0),
+                height: (size.height as f32).max(0.0),
+            };
+        }
+        let fitting = v.fittingSize();
+        return Size {
+            width: finite_or_fallback(size.width, fitting.width),
+            height: finite_or_fallback(size.height, fitting.height),
+        };
+    }
+
+    let fitting = v.fittingSize();
     Size {
-        width: size.width as f32,
-        height: size.height as f32,
+        width: finite_or_fallback(fitting.width, 0.0),
+        height: finite_or_fallback(fitting.height, 0.0),
     }
 }
 
@@ -435,5 +461,19 @@ impl Component for Flex {
                 child_ctx.boxed_child(child);
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn non_finite_measured_axis_falls_back_to_fitting_size() {
+        assert_eq!(finite_or_fallback(120.0, 0.0), 120.0);
+        assert_eq!(finite_or_fallback(CGFloat::INFINITY, 24.0), 24.0);
+        assert_eq!(finite_or_fallback(CGFloat::MAX, 0.0), 0.0);
+        assert_eq!(finite_or_fallback(CGFloat::INFINITY, -1.0), 0.0);
+        assert_eq!(finite_or_fallback(CGFloat::NAN, CGFloat::INFINITY), 0.0);
     }
 }

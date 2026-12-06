@@ -58,7 +58,8 @@ impl widgets::Slider for Slider {
             Default::default(),
             &super::VIEW_REGISTRY_KEY,
         )
-        .bind(PROP_VALUE, value)
+        // Range first, so the initial value is not clamped to the default 0..1.
         .bind(PROP_RANGE, range)
+        .bind(PROP_VALUE, value)
     }
 }
