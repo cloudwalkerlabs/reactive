@@ -1,46 +1,141 @@
-use crate::widgets::{Alignment, Modifier, NativeView, NativeViewRegistry, Stack};
-use glib::object::Cast;
-use gtk4::{Overlay, Widget};
+//! `Stack` as a widget subclass whose `measure` and `size_allocate` run the
+//! shared [`StackLayout`]: children overlap in component order, each placed
+//! by the stack's alignment.
+
+use crate::widgets::{Alignment, Modifier, NativeView, NativeViewRegistry, Stack, StackLayout};
+use gtk4::prelude::*;
+use gtk4::subclass::prelude::*;
+use gtk4::{Orientation, Widget, glib, graphene, gsk};
 use reactive_core::{
-    BoxedComponent, Component, ComponentId, IntoSignal, ReactiveScope, SetupContext, Signal,
-    StoredSignal,
+    BoxedComponent, Component, ComponentId, FunctionTracker, SetupContext, Signal,
 };
-use std::collections::HashSet;
+use std::cell::RefCell;
 use std::rc::Rc;
+
+type Layout = StackLayout<Widget>;
 
 pub struct GtkStack {
     children: Vec<BoxedComponent>,
     alignment: Option<Box<dyn Signal<Value = Alignment>>>,
 }
 
-struct StackViewRegistry {
-    scope: ReactiveScope,
-    children: StoredSignal<Rc<Vec<(ComponentId, Widget, Modifier)>>>,
-}
+mod imp {
+    use super::*;
 
-impl NativeViewRegistry<Widget> for StackViewRegistry {
-    fn update_view(&self, component_id: ComponentId, view: Widget, modifier: Modifier) {
-        self.children.update_with(|children| {
-            if let Err(insertion) = children
-                .binary_search_by(|(id, _, _)| self.scope.compare_components(*id, component_id))
-            {
-                Rc::make_mut(children).insert(insertion, (component_id, view, modifier));
-                return true;
-            }
-
-            false
-        })
+    #[derive(Default)]
+    pub struct ReactiveStackView {
+        pub layout: RefCell<Option<Rc<RefCell<Layout>>>>,
+        /// Queues a resize when a child's modifier read during layout
+        /// changes.
+        pub tracker: RefCell<Option<FunctionTracker>>,
     }
 
-    fn clear_view(&self, component_id: ComponentId, _view: Widget) {
-        self.children.update_with(|children| {
-            if let Some(index) = children.iter().position(|c| c.0 == component_id) {
-                Rc::make_mut(children).remove(index);
-                return true;
-            }
+    impl ReactiveStackView {
+        fn run_tracking<T>(&self, f: impl FnOnce(&Layout) -> T) -> Option<T> {
+            let layout = self.layout.borrow().clone()?;
+            let layout = layout.borrow();
+            Some(match self.tracker.borrow().as_ref() {
+                Some(tracker) => tracker.run_tracking(|| f(&layout)),
+                None => f(&layout),
+            })
+        }
+    }
 
-            false
-        });
+    #[glib::object_subclass]
+    impl ObjectSubclass for ReactiveStackView {
+        const NAME: &'static str = "ReactiveStackView";
+        type Type = super::ReactiveStackView;
+        type ParentType = Widget;
+    }
+
+    impl ObjectImpl for ReactiveStackView {
+        fn dispose(&self) {
+            while let Some(child) = self.obj().first_child() {
+                child.unparent();
+            }
+        }
+    }
+
+    impl WidgetImpl for ReactiveStackView {
+        fn measure(&self, orientation: Orientation, for_size: i32) -> (i32, i32, i32, i32) {
+            let for_size = (for_size >= 0).then_some(for_size as f32);
+            let limit = match orientation {
+                Orientation::Horizontal => (None, for_size),
+                _ => (for_size, None),
+            };
+            let size = self
+                .run_tracking(|layout| layout.measure(limit, measure_child))
+                .unwrap_or_default();
+            let size = match orientation {
+                Orientation::Horizontal => size.0,
+                _ => size.1,
+            };
+            let size = size.ceil() as i32;
+            (size, size, -1, -1)
+        }
+
+        fn size_allocate(&self, width: i32, height: i32, _baseline: i32) {
+            let mut frames = Vec::new();
+            self.run_tracking(|layout| {
+                layout.layout(
+                    (width as f32, height as f32),
+                    measure_child,
+                    |view, frame| frames.push((view.clone(), frame)),
+                )
+            });
+            for (child, (x, y, width, height)) in frames {
+                let transform = gsk::Transform::new().translate(&graphene::Point::new(x, y));
+                child.allocate(
+                    width.round() as i32,
+                    height.round() as i32,
+                    -1,
+                    Some(transform),
+                );
+            }
+        }
+    }
+}
+
+glib::wrapper! {
+    pub struct ReactiveStackView(ObjectSubclass<imp::ReactiveStackView>)
+        @extends Widget;
+}
+
+/// A child's natural size within `limit`: its width for the height limit,
+/// then its height for that width.
+fn measure_child(view: &Widget, limit: (Option<f32>, Option<f32>)) -> (f32, f32) {
+    let for_size = |size: Option<f32>| size.map_or(-1, |s| s.floor() as i32);
+    let (_, natural_width, _, _) = view.measure(Orientation::Horizontal, for_size(limit.1));
+    let width = limit
+        .0
+        .map_or(natural_width as f32, |l| (natural_width as f32).min(l));
+    let (_, natural_height, _, _) = view.measure(Orientation::Vertical, width as i32);
+    (width, natural_height as f32)
+}
+
+struct ViewRegistry {
+    layout: Rc<RefCell<Layout>>,
+    view: ReactiveStackView,
+}
+
+impl NativeViewRegistry<Widget> for ViewRegistry {
+    fn update_view(&self, component_id: ComponentId, view: Widget, modifier: Modifier) {
+        let next = self
+            .layout
+            .borrow_mut()
+            .insert(component_id, view.clone(), modifier);
+        // Child order is drawing order: keep it in component order.
+        // `insert_before` also moves an existing child.
+        view.insert_before(&self.view, next.as_ref());
+        self.view.queue_resize();
+    }
+
+    fn clear_view(&self, _component_id: ComponentId, view: Widget) {
+        self.layout.borrow_mut().remove(&view);
+        if view.parent().as_ref() == Some(self.view.upcast_ref()) {
+            view.unparent();
+        }
+        self.view.queue_resize();
     }
 }
 
@@ -65,46 +160,53 @@ impl Stack for GtkStack {
 
 impl Component for GtkStack {
     fn setup(self: Box<Self>, ctx: &mut SetupContext) {
-        // TODO: apply `alignment` to the overlay children (halign/valign).
         let GtkStack {
             children,
-            alignment: _,
+            alignment,
         } = *self;
 
-        let overlay = NativeView::from_parts(
-            |_| Overlay::new(),
-            |w| w.upcast(),
-            |_, _| {},
-            Default::default(),
-            &super::VIEW_REGISTRY_KEY,
-        );
+        let view: ReactiveStackView = glib::Object::new();
+        let layout = Rc::new(RefCell::new(Layout::new(ctx.scope())));
+        view.imp().layout.replace(Some(layout.clone()));
 
-        let overlay = overlay.setup_in_component(ctx);
-
-        let children_view = ctx.create_signal(Default::default());
-        let registry = StackViewRegistry {
-            scope: ctx.scope(),
-            children: children_view.clone(),
-        };
-
-        let registry: Rc<dyn NativeViewRegistry<_>> = Rc::new(registry);
-        ctx.set_context(&super::VIEW_REGISTRY_KEY, registry.into_signal());
-
-        for child in children {
-            ctx.boxed_child(child);
-        }
-
-        ctx.create_effect(move |_, added_children| {
-            let mut added_children: HashSet<_> = added_children.unwrap_or_default();
-
-            for (_, view, _) in children_view.read().iter() {
-                if !added_children.contains(view) {
-                    added_children.insert(view.clone());
-                    overlay.add_overlay(view);
+        let tracker = ctx.create_fn_tracking({
+            let view = view.downgrade();
+            move || {
+                if let Some(view) = view.upgrade() {
+                    view.queue_resize();
                 }
             }
-
-            added_children
         });
+        view.imp().tracker.replace(Some(tracker));
+
+        NativeView::from_parts(
+            {
+                let view = view.clone();
+                move |_| view
+            },
+            |view| view.upcast(),
+            |_, _| {},
+            Modifier::default(),
+            &super::VIEW_REGISTRY_KEY,
+        )
+        .setup_in_component(ctx);
+
+        if let Some(alignment) = alignment {
+            let layout = layout.clone();
+            let view = view.clone();
+            ctx.create_effect(move |_, _| {
+                layout.borrow_mut().set_alignment(alignment.read());
+                view.queue_allocate();
+            });
+        }
+
+        let registry: Rc<dyn NativeViewRegistry<_>> = Rc::new(ViewRegistry { layout, view });
+        for child in children {
+            let registry = registry.clone();
+            ctx.child(move |child_ctx: &mut SetupContext| {
+                child_ctx.set_static_context(&super::VIEW_REGISTRY_KEY, registry);
+                child_ctx.boxed_child(child);
+            });
+        }
     }
 }

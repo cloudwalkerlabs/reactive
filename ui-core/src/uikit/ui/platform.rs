@@ -5,8 +5,8 @@ use super::label::Label;
 use super::list::ListView;
 use super::progress_indicator::ProgressIndicator;
 use super::slider::Slider;
+use super::stack::Stack;
 use super::text_view::TextInput;
-use super::unsupported::Unsupported;
 use super::window::Window;
 use crate::widgets::{NativeViewRegistry, Platform};
 use objc2::rc::Retained;
@@ -26,7 +26,7 @@ impl Platform for UIKit {
     type ProgressIndicator = ProgressIndicator;
     type TextInput = TextInput;
     type Slider = Slider;
-    type Stack = Unsupported;
+    type Stack = Stack;
     type Window = Window;
     type List = ListView;
     type Flex = Flex;

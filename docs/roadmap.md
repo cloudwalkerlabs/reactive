@@ -2,7 +2,7 @@
 
 Where the project stands and what comes next, in priority order. Tick items off as they land, and add new findings to the right phase. Backend-specific detail lives in the backend docs: [android.md](./android.md) and [text-editing-research.md](./text-editing-research.md).
 
-_Last reviewed: 2026-12-05, after the TextInput editor contract (AppKit and GTK)._
+_Last reviewed: 2026-12-06, after Phase 2 (widget parity): every widget is real on every backend._
 
 ## Where we are
 
@@ -18,14 +18,13 @@ _Last reviewed: 2026-12-05, after the TextInput editor contract (AppKit and GTK)
 |---|---|---|---|---|
 | Label, Button, Image, Flex, Window | ✅ | ✅ | ✅ | ✅ |
 | Slider, ProgressIndicator | ✅ | ✅ | ✅ | ✅ |
-| TextInput | ✅ | ✅ | ✅³ | ✅ |
-| Stack | placeholder¹ | ✅² | placeholder | ✅ |
+| TextInput | ✅ | ✅ | ✅¹ | ✅ |
+| Stack | ✅² | ✅ | ✅¹ | ✅ |
 | List | ✅ | ✅ | ✅ | ✅ |
-| Back handler | n/a¹ | n/a | n/a | no-op |
+| Back handler | n/a | n/a | n/a | no-op |
 
-1. Before #6 these called `todo!()` and panicked.
-2. Ignores `alignment`. Removed children are never taken out of the `Overlay`.
-3. Type-checked only; not run on the simulator yet.
+1. Type-checked only; not run on the simulator yet.
+2. Type-checked only; not run on macOS yet.
 
 ### How far each backend has been verified
 
@@ -69,9 +68,7 @@ The layout model is the heart of the framework, so it comes before widget breadt
 - [x] **TextInput, part 2: UIKit.** A `ReactiveTextView` (`UITextView` subclass, its own delegate) with the part 1 contract. Edits are proposed in `textView:shouldChangeTextInRange:replacementText:`. UIKit has no hook before a selection change, so `textViewDidChangeSelection:` proposes the new selection and puts back the editor's choice at once. Marked text is a composition. Some input methods set it without asking the delegate, so the `setMarkedText:selectedRange:` override proposes any change the delegate didn't see, found with the new `Edit::between`. App edits are replayed through `replaceRange:withText:`, inside `textWillChange:` / `textDidChange:` (and the selection pair) to the `inputDelegate`, after unmarking any marked text. The view has no undo manager. Type-checked for iOS only: no Mac was available to run `text-demo` on the simulator.
 - [x] **TextInput, part 3: Android.** `com.reactive.ReactiveEditText`, an `EditText` whose `Editable` (a `SpannableStringBuilder` from `setEditableFactory`) forwards each `replace()` to Rust synchronously and lets it land only if the editor accepts it unchanged. The text stays on the Java side. Selection changes are proposed from `onSelectionChanged` and corrected at once; after a rejected or replaced edit, the input method's caret move is overridden by the editor's. Text with a `SPAN_COMPOSING` span is a composition, which ends when a batch edit finishes without one. App edits drop composing spans and restart input first. Run on a Samsung A32 with the Samsung keyboard. Found and fixed along the way, for every backend: when the filter corrected a committed composition, the caret landed after the corrected characters rather than after the whole commit ("z " upper-cased to "Z " left it before the space).
 - [x] **Android:** Slider (`SeekBar`, user changes through `NativeCallback`, now also an `OnSeekBarChangeListener`), ProgressIndicator (a horizontal determinate `ProgressBar`, or the default spinner) and Stack. Stack is a `ReactiveLayout` running a new shared `StackLayout` rather than a `FrameLayout`, so AppKit and UIKit can share its sizing and placement: children overlap in component order, each at its fixed size or measured size (at most the stack's), placed by `Alignment`. Android has no placeholders left. A new `widgets-demo` example (slider driving a progress bar, a spinner, and a badge stepping through every stack alignment) runs on a Samsung A32. Found and fixed along the way: the AppKit progress bar never showed its value, and an inherent `new_bar(f64)` shadowed the trait's.
-- [ ] **Stack:**
-  - AppKit and UIKit: a plain container view whose layout aligns its children.
-  - GTK: honour `alignment` and remove overlay children on `clear_view`.
+- [x] **Stack** on AppKit, UIKit and GTK, all on the shared `StackLayout`. AppKit and UIKit host it in a container view subclass (`layout` / `layoutSubviews`, `sizeThatFits:`, `intrinsicContentSize`; on AppKit an `NSControl`, like Flex, so a parent Flex measures it), and `invalidate_layout` now walks up through stacks as well as Flexes. GTK replaces the `Overlay`, which sized itself to no child and never removed one, with a widget subclass whose `measure` and `size_allocate` run the layout. No backend has placeholders left. `widgets-demo` runs with GTK under Xvfb (slider dragged, ±10, alignments stepped); AppKit and UIKit are type-checked only, as no Mac was available. Found and fixed along the way: the GTK slider bound its value before its range, so it started clamped to 0.
 
 ## Phase 3: Runtime and platform hardening
 

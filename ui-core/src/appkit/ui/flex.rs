@@ -258,8 +258,8 @@ impl ReactiveFlexView {
 
 pub type Flex = CommonFlex<Retained<NSView>>;
 
-/// Dirties every view up to and including the first one that is not a Flex,
-/// since a Flex's size can depend on `view`'s. Call it when a prop changes a
+/// Dirties every view up to and including the first one that is not a Flex
+/// or a Stack, since their sizes can depend on `view`'s. Call it when a prop changes a
 /// view's natural size: the frames Flex sets are not recomputed by
 /// `invalidateIntrinsicContentSize` alone. A list cell is the usual non-Flex
 /// end, and it resizes itself when its intrinsic size is invalidated.
@@ -268,6 +268,11 @@ pub(crate) fn invalidate_layout(view: &NSView) {
     // reference, so it stays valid while we walk up.
     let mut current = unsafe { view.superview() };
     while let Some(parent) = current {
+        if let Some(stack) = parent.downcast_ref::<super::stack::ReactiveStackView>() {
+            stack.mark_layout_dirty();
+            current = unsafe { parent.superview() };
+            continue;
+        }
         match parent.downcast_ref::<ReactiveFlexView>() {
             Some(flex) => flex.mark_layout_dirty(),
             None => {
