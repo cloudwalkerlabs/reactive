@@ -101,6 +101,9 @@ Everything needed to build and ship a real multi-screen app rather than single-s
   - `Accessibility` metadata (`label`, `hint`, `role`, `hidden`) on `NativeView` for VoiceOver, TalkBack and AT-SPI.
   - `LOCALE` and `LAYOUT_DIRECTION` (RTL) signals wired into Taffy.
   - Headless `MockPlatform` + `TestHarness` so app authors can unit-test components in `cargo test`.
+- [ ] **Windows backend (WinUI 3)** ([windows-research.md](./windows-research.md)):
+  - Native Windows backend in `ui-core/src/winui/` using WinUI 3 + `DesktopWindowXamlSource` (XAML Islands) via `windows-rs` (with a `Panel` subclass for `FlexTaffyContainer`/`StackLayout`, `DispatcherQueue` tick loop, `ItemsRepeater` list, and `TextBox` editor).
+  - Add a `windows-latest` CI job and Windows packaging support (self-contained / MSIX) in `cargo reactive`.
 
 ## Phase 5: Distribution
 

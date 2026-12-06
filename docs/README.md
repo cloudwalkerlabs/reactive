@@ -9,5 +9,6 @@
 - [Styling, Theming, Safe Areas and Keyboard Insets](./styling-and-insets.md): research for semantic colors, dark mode, widget styling and `WindowInsets` (not built yet)
 - [Forms, Focus, ScrollView and Everyday Controls](./forms-and-interaction.md): research for completing `TextInput`, `FocusHandle`, `Toggle`, `Picker`, `ScrollView` and tappable rows (not built yet)
 - [Production Readiness](./production-readiness.md): research for app lifecycle, accessibility/RTL, core subscriber tracking, release packaging and `MockPlatform` testing (not built yet)
+- [Windows Backend Research (WinUI 3)](./windows-research.md): research for a native Windows backend using WinUI 3 and XAML Islands (not built yet)
 - [Roadmap](./roadmap.md): current status and planned work
 - Archive: [Android: Jetpack Compose Backend Research](./archive/android-compose-research.md)
