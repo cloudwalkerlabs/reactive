@@ -73,14 +73,38 @@ The layout model is the heart of the framework, so it comes before widget breadt
 ## Phase 3: Runtime and platform hardening
 
 - [x] Run the flex demo on the iOS simulator with `cargo reactive run --target ios`. It builds, launches and lays out correctly; nothing needed fixing. Interaction (taps, rotation) is not yet checked by hand.
+- [ ] Runtime verification of recently landed widgets: run `text-demo` and `widgets-demo` on the iOS simulator (and a real iOS device) and on macOS AppKit.
 - [ ] Back handling on Android: wire `register_back_handler` to `OnBackInvokedCallback` / `OnBackPressedDispatcher`.
-- [ ] Android activity recreation: either retain the scope across configuration changes or document `configChanges` as required.
-- [ ] Logging: route `tracing` to logcat and to os_log. On Android, that also resolves the last "unused dependency `tracing`" warning.
+- [ ] App lifecycle & state survival: expose `APP_LIFECYCLE` (`Active` / `Inactive` / `Background`) on all backends, and separate app-lifetime state from scene/activity view scopes for Android Activity recreation and iOS scene reconnection. Research: [production-readiness.md](./production-readiness.md).
+- [ ] Logging & crash safety: route `tracing` to logcat and `os_log`, add an iOS panic hook, and review panic-on-JNI-exception paths. On Android, `tracing` routing also resolves the last "unused dependency `tracing`" warning.
+- [ ] Per-signal subscriber tracking in `core`: replace the full-tree tick walk with subscriber-indexed dirty scheduling so writes to unread signals cost nothing and high-frequency signals (`ListState::scroll_offset`, timers, animations) scale with large trees. Research: [list-scroll-state.md](./list-scroll-state.md), [production-readiness.md](./production-readiness.md).
 - [ ] Android performance: cache `jmethodID`s, and batch child measurement if profiling shows it matters.
 - [ ] Embedding: host a reactive tree inside an existing Activity, Fragment, `UIViewController` or `NSView`, not only as the whole app.
 
-## Phase 4: Distribution
+## Phase 4: Production app foundations
 
+Everything needed to build and ship a real multi-screen app rather than single-screen demos. Research docs capture the proposed Rust APIs, platform mappings and repo integration details.
+
+- [ ] **Forms, focus and everyday controls** ([forms-and-interaction.md](./forms-and-interaction.md)):
+  - Complete `TextInput`: placeholder, single-line vs. multi-line, secure/password entry, keyboard type, return-key submit action, and enabled/read-only state.
+  - App-owned `FocusHandle` (`is_focused`, `request_focus`, `blur`) for form navigation and dismissing mobile keyboards.
+  - Missing controls: `Toggle` (switch), `Picker` (dropdown), `Divider`, non-virtualized `ScrollView`, and tappable rows/cards (`Pressable` or custom-content `Button`).
+- [ ] **Styling, theming and mobile insets** ([styling-and-insets.md](./styling-and-insets.md)):
+  - Semantic `Color` + reactive `COLOR_SCHEME` (Light/Dark) context signal.
+  - Extend existing widgets: `Label` (`color`, `font_weight`, `max_lines`/ellipsis), `Button` (`role`), `Image` (`content_fit`), and container surface props (`background`, `corner_radius`, `border`, `opacity`) without introducing wrapper views.
+  - Reactive `WINDOW_INSETS` (`safe_area` + `ime` keyboard overlap) and opt-in edge-to-edge `Window` mode.
+- [ ] **Navigation, modals and multi-screen flows** ([navigation-and-modals.md](./navigation-and-modals.md)):
+  - Shared `HostedView` primitive (generalizing `ListRow`'s private-registry host) for mounting/disposing screen subtrees.
+  - App-owned `NavStack<R>` + `NavigationStack` (with iOS interactive swipe-back and Android back-handler integration) and `TabView`.
+  - Transient native surfaces: `Alert`, `Sheet` / bottom sheet, context menus, and desktop secondary `Window` close-request hooks.
+- [ ] **Accessibility, localization and app testing** ([production-readiness.md](./production-readiness.md)):
+  - `Accessibility` metadata (`label`, `hint`, `role`, `hidden`) on `NativeView` for VoiceOver, TalkBack and AT-SPI.
+  - `LOCALE` and `LAYOUT_DIRECTION` (RTL) signals wired into Taffy.
+  - Headless `MockPlatform` + `TestHarness` so app authors can unit-test components in `cargo test`.
+
+## Phase 5: Distribution
+
+- [ ] Release packaging in `cargo reactive` ([production-readiness.md](./production-readiness.md)): Android AAB + release signing + `android-lib` R8/ProGuard keep rules, iOS archive/export + real-device run, macOS `.app` bundling, and bundling `resources/` into mobile packages.
 - [ ] Publish `android-lib` and the Gradle plugin to Maven Central and the Gradle Plugin Portal.
 - [ ] Publish the crates to crates.io, settling names and versioning (`core` → `reactive-core`?).
 - [ ] A second example app that exercises lists, text input and async resources. The flex demo no longer covers async resources after #6. `list-demo` covers lists and `text-demo` text input.

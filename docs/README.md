@@ -5,5 +5,9 @@
 - [Android Backend (View system)](./android.md)
 - [Text Editing: Owning Text and Selection](./text-editing-research.md)
 - [List Scroll State](./list-scroll-state.md): design for reading and driving a list's scroll position (not built yet)
+- [Navigation, Modals and Multi-Screen Flows](./navigation-and-modals.md): research for `NavigationStack`, `TabView`, sheets, alerts and multi-window (not built yet)
+- [Styling, Theming, Safe Areas and Keyboard Insets](./styling-and-insets.md): research for semantic colors, dark mode, widget styling and `WindowInsets` (not built yet)
+- [Forms, Focus, ScrollView and Everyday Controls](./forms-and-interaction.md): research for completing `TextInput`, `FocusHandle`, `Toggle`, `Picker`, `ScrollView` and tappable rows (not built yet)
+- [Production Readiness](./production-readiness.md): research for app lifecycle, accessibility/RTL, core subscriber tracking, release packaging and `MockPlatform` testing (not built yet)
 - [Roadmap](./roadmap.md): current status and planned work
 - Archive: [Android: Jetpack Compose Backend Research](./archive/android-compose-research.md)
