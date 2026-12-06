@@ -15,7 +15,7 @@ use reactive_core::SetupContext;
 use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use windows::Foundation::Size as WinSize;
 use windows_core::imp::WeakRefCount;
 use windows_core::{HSTRING, IInspectable_Vtbl, Result, implement};
@@ -41,7 +41,11 @@ pub(crate) fn in_arrange() -> bool {
 
 #[implement(IFrameworkElementOverrides)]
 struct ReactivePanelImpl {
-    layout: Rc<dyn PanelLayout>,
+    /// Weak reference back to the layout state owned by `ATTACHED_LAYOUTS` for
+    /// the lifetime of the component. Keeping this weak breaks the reference
+    /// cycle between the native `Panel` and layout states that retain the
+    /// `Panel` (or its containing `ScrollViewer`).
+    layout: Weak<dyn PanelLayout>,
 }
 
 impl ChildClass for ReactivePanelImpl {
@@ -67,12 +71,18 @@ impl ChildClass for ReactivePanelImpl {
 
 impl IFrameworkElementOverrides_Impl for ReactivePanelImpl_Impl {
     fn MeasureOverride(&self, available_size: &WinSize) -> Result<WinSize> {
-        Ok(self.layout.measure(*available_size))
+        Ok(self
+            .layout
+            .upgrade()
+            .map_or_else(WinSize::default, |layout| layout.measure(*available_size)))
     }
 
     fn ArrangeOverride(&self, final_size: &WinSize) -> Result<WinSize> {
+        let Some(layout) = self.layout.upgrade() else {
+            return Ok(*final_size);
+        };
         let prev = IN_ARRANGE.replace(true);
-        let result = self.layout.arrange(*final_size);
+        let result = layout.arrange(*final_size);
         IN_ARRANGE.set(prev);
         Ok(result)
     }
@@ -90,7 +100,7 @@ impl IFrameworkElementOverrides_Impl for ReactivePanelImpl_Impl {
 /// the thread-local lookup table until `ctx`'s component is disposed.
 pub(crate) fn create_panel(ctx: &SetupContext, layout: Rc<dyn PanelLayout>) -> Panel {
     let panel = Compose::compose(ReactivePanelImpl {
-        layout: Rc::clone(&layout),
+        layout: Rc::downgrade(&layout),
     })
     .expect("failed to compose WinUI Panel");
 

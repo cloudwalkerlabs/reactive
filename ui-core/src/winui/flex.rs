@@ -221,14 +221,13 @@ impl PanelLayout for FlexState {
                 Width: w.max(0.0),
                 Height: h.max(0.0),
             };
-            // Don't overwrite a more accurate cached layout already prepared by
-            // a parent Flex's `prepare_arrange` for this exact size.
-            let already_prepared = self.cached_layout.borrow().as_ref().is_some_and(|(s, _)| {
-                (s.Width - measured.Width).abs() < 1.0 && (s.Height - measured.Height).abs() < 1.0
-            });
-            if !already_prepared {
-                *self.cached_layout.borrow_mut() = Some((measured, placements));
-            }
+            // Always refresh cached placements on each measure pass so layout
+            // changes at an unchanged container size (e.g. switching
+            // JustifyContent or toggling a child) never reuse stale frames.
+            // When a parent Flex calls `prepare_arrange` after `view.Measure`,
+            // that runs afterwards and overwrites the cache with the exact
+            // parent-constrained placements.
+            *self.cached_layout.borrow_mut() = Some((measured, placements));
             measured
         })
     }
@@ -315,10 +314,12 @@ impl NativeViewRegistry<super::NativeViewHandle> for FlexRegistry {
             }
         }
         super::ignore_error(self.panel.InvalidateMeasure());
+        self.state.cached_layout.borrow_mut().take();
     }
 
     fn clear_view(&self, _component_id: ComponentId, view: super::NativeViewHandle) {
         self.state.tree.borrow_mut().remove_child(&view);
+        self.state.cached_layout.borrow_mut().take();
         if let Ok(children) = self.panel.Children() {
             let mut existing = 0;
             if children.IndexOf(&view, &mut existing).unwrap_or(false) {
@@ -382,7 +383,18 @@ impl Component for Flex {
             let panel = panel.clone();
             move |_, _| {
                 state.tree.borrow_mut().set_props(props.read());
+                state.cached_layout.borrow_mut().take();
                 super::ignore_error(panel.InvalidateMeasure());
+            }
+        });
+
+        ctx.on_cleanup({
+            let state = Rc::clone(&state);
+            let panel_slot = Rc::clone(&panel_slot);
+            move || {
+                state.panel.borrow_mut().take();
+                state.cached_layout.borrow_mut().take();
+                panel_slot.borrow_mut().take();
             }
         });
 

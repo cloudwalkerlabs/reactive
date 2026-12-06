@@ -207,6 +207,15 @@ impl Component for Stack {
         *panel_slot.borrow_mut() = Some(panel.clone());
         *state.panel.borrow_mut() = Some(panel.clone());
 
+        ctx.on_cleanup({
+            let state = Rc::clone(&state);
+            let panel_slot = Rc::clone(&panel_slot);
+            move || {
+                state.panel.borrow_mut().take();
+                panel_slot.borrow_mut().take();
+            }
+        });
+
         NativeView::from_parts(
             {
                 let panel = panel.clone();
