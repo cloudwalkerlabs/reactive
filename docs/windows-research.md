@@ -1,6 +1,17 @@
 # Windows Backend Research: WinUI 3 (Windows App SDK)
 
-Status: research, captured 2026-12-06. Not built yet; see the [roadmap](./roadmap.md).
+Status: in progress on `feat/windows-winui` (started 2026-12-06); see the [roadmap](./roadmap.md).
+
+## Implementation Progress
+
+- [x] Core runtime (`naui-winui3`, dynamic Windows App SDK bootstrap, STA apartment, `DispatcherQueue` tick loop)
+- [x] `Window` (`AppWindow` DPI-aware sizing, `ApplicationPageBackgroundThemeBrush` root)
+- [x] `Flex` (custom `Panel` subclass via `Compose` + `IFrameworkElementOverrides`, `FlexTaffyContainer`, `FunctionTracker`, component-order children, `measure_as_leaf` for nested Flexes)
+- [x] `Label` (`TextBlock`), `Button` (`Button`), `Image` + `ImageCodec` (`BitmapImage` via `InMemoryRandomAccessStream`) — verified with `flex-demo`
+- [ ] `Stack` (custom `Panel` running shared `StackLayout`), `Slider`, `ProgressIndicator` — `widgets-demo`
+- [ ] `TextInput` (`TextBox` with `TextEditor` contract) — `text-demo`
+- [ ] `List` (virtualized/recycled `ListRow`, `list_diff`, `ListState`) — `list-demo`
+- [ ] `windows-latest` CI job and documentation updates
 
 ## Problem
 

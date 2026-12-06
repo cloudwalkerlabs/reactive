@@ -44,6 +44,8 @@ pub mod platform {
     pub use ui_core::gtk;
     #[cfg(target_os = "ios")]
     pub use ui_core::uikit;
+    #[cfg(target_os = "windows")]
+    pub use ui_core::winui;
 }
 
 /// The backend for the current compilation target.
@@ -58,6 +60,9 @@ pub type DefaultPlatform = ui_core::gtk::platform::Gtk;
 /// The backend for the current compilation target.
 #[cfg(target_os = "ios")]
 pub type DefaultPlatform = ui_core::uikit::platform::UIKit;
+/// The backend for the current compilation target.
+#[cfg(target_os = "windows")]
+pub type DefaultPlatform = ui_core::winui::platform::WinUI;
 
 /// Concrete widget types of [`DefaultPlatform`], so app code doesn't have to
 /// be generic over the platform.

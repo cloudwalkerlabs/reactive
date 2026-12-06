@@ -10,6 +10,9 @@ compile_error!("ui-core feature `uikit` is only available on iOS");
 #[cfg(all(feature = "android", not(target_os = "android")))]
 compile_error!("ui-core feature `android` is only available on Android");
 
+#[cfg(all(feature = "winui", not(target_os = "windows")))]
+compile_error!("ui-core feature `winui` is only available on Windows");
+
 /// Utilities for converting between text offset representations across platforms.
 ///
 /// Different platforms use different units for selection offsets:
@@ -45,5 +48,8 @@ pub mod android;
 pub mod gtk;
 #[cfg(all(feature = "uikit", target_os = "ios"))]
 pub mod uikit;
+
+#[cfg(all(feature = "winui", target_os = "windows"))]
+pub mod winui;
 
 pub use prop::Prop;

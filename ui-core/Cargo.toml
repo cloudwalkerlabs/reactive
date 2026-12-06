@@ -25,6 +25,13 @@ uikit = [
     "dep:objc2-ui-kit",
 ]
 android = ["dep:jni"]
+winui = [
+    "dep:naui-winui3",
+    "dep:windows",
+    "dep:windows-core",
+    "dep:windows-collections",
+    "dep:windows-future",
+]
 
 [dependencies]
 reactive_core = { path = "../core", package = "core" }
@@ -134,4 +141,22 @@ objc2-ui-kit = { version = "0.3", optional = true, default-features = false, fea
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = { version = "0.21.1", optional = true }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+naui-winui3 = { version = "0.20.1", optional = true }
+windows = { version = "0.62", optional = true, features = [
+    "Foundation",
+    "Foundation_Collections",
+    "Graphics",
+    "Graphics_Imaging",
+    "Storage_Streams",
+    "UI_Text",
+    "Win32_Foundation",
+    "Win32_System_WinRT",
+    "Win32_UI_HiDpi",
+    "Win32_UI_WindowsAndMessaging",
+] }
+windows-core = { version = "0.62", optional = true }
+windows-collections = { version = "0.3", optional = true }
+windows-future = { version = "0.3", optional = true }
 
