@@ -87,7 +87,8 @@ Everything needed to build and ship a real multi-screen app rather than single-s
   - [x] `TextInput` placeholder, enabled and read-only state on all five backends.
   - [x] App-owned `FocusHandle` (`is_focused`, `request_focus`, `blur`) for form navigation and dismissing mobile keyboards.
   - [x] Native `Toggle` (switch) and `Divider` (separator) on all five backends.
-  - [ ] Single-line and secure text entry, keyboard type, and return-key submit action.
+  - [x] Single-line text entry and return-key submission. Keyboard hints on Android, UIKit, and GTK.
+  - [ ] Secure text entry.
   - [x] Non-virtualized `ScrollView` with a retained child subtree on all five backends.
   - [x] Native `Picker` with reactive choices and selection on all five backends.
   - [ ] Tappable rows/cards (`Pressable` or custom-content `Button`).

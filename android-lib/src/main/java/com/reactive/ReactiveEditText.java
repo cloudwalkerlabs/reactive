@@ -3,10 +3,13 @@ package com.reactive;
 import android.content.Context;
 import android.text.Editable;
 import android.text.InputFilter;
+import android.text.InputType;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.inputmethod.BaseInputConnection;
+import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 
@@ -100,6 +103,51 @@ public final class ReactiveEditText extends EditText {
                 input.restartInput(this);
             }
         }
+    }
+
+    public void setInputHint(int hint) {
+        int textFlags = getInputType() & InputType.TYPE_MASK_FLAGS;
+        int inputType;
+        switch (hint) {
+            case 1:
+                inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS | textFlags;
+                break;
+            case 2:
+                inputType = InputType.TYPE_CLASS_NUMBER;
+                break;
+            case 3:
+                inputType = InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL;
+                break;
+            case 4:
+                inputType = InputType.TYPE_CLASS_PHONE;
+                break;
+            case 5:
+                inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI | textFlags;
+                break;
+            default:
+                return;
+        }
+        // Keep the current KeyListener. This is an IME hint, not a filter.
+        setRawInputType(inputType);
+    }
+
+    public void setInputSingleLine(int action) {
+        setSingleLine(true);
+        setImeOptions(action);
+        setOnEditorActionListener((view, actionId, event) -> {
+            if (!isEnabled() || readOnly || handle == 0) {
+                return false;
+            }
+            if (event == null || event.getKeyCode() == KeyEvent.KEYCODE_ENTER
+                    || event.getKeyCode() == KeyEvent.KEYCODE_NUMPAD_ENTER) {
+                if (event == null || (event.getAction() == KeyEvent.ACTION_DOWN
+                        && event.getRepeatCount() == 0)) {
+                    nativeSubmit(handle);
+                }
+                return actionId != EditorInfo.IME_ACTION_NONE || event != null;
+            }
+            return false;
+        });
     }
 
     @Override
@@ -246,6 +294,8 @@ public final class ReactiveEditText extends EditText {
     private static native void nativeEndBatchEdit(long handle, boolean composing);
 
     private static native void nativeFocusChanged(long handle, boolean focused);
+
+    private static native void nativeSubmit(long handle);
 
     private static native void nativeRelease(long handle);
 }

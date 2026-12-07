@@ -19,16 +19,18 @@
 
 use super::flex::invalidate_layout;
 use crate::encoding::{byte_to_utf16_offset, utf16_to_byte_offset};
+use crate::widgets::text_input::contains_line_break;
 use crate::widgets::{
-    Edit, EditOrigin, FocusHandle, Modifier, NativeView, Selection, TextEditor, WithModifier,
+    Edit, EditOrigin, FocusHandle, KeyboardType, Modifier, NativeView, ReturnKey, Selection,
+    TextEditor, WithModifier,
 };
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_foundation::{NSObjectProtocol, NSPoint, NSRange, NSString};
 use objc2_ui_kit::{
-    UIColor, UIFont, UILabel, UIScrollViewDelegate, UITextInput, UITextInputDelegate, UITextView,
-    UITextViewDelegate,
+    UIColor, UIFont, UIKeyboardType, UILabel, UIReturnKeyType, UIScrollViewDelegate, UITextInput,
+    UITextInputDelegate, UITextInputTraits, UITextView, UITextViewDelegate,
 };
 use reactive_core::{Component, SetupContext, Signal};
 use std::cell::{Cell, OnceCell};
@@ -38,6 +40,9 @@ pub struct TextInput {
     editor: TextEditor,
     font_size: Option<Box<dyn Signal<Value = f64>>>,
     focus: Option<FocusHandle>,
+    single_line: bool,
+    submit: Option<(ReturnKey, Box<dyn Fn()>)>,
+    keyboard: KeyboardType,
     placeholder: Option<Box<dyn Signal<Value = String>>>,
     enabled: Option<Box<dyn Signal<Value = bool>>>,
     read_only: Option<Box<dyn Signal<Value = bool>>>,
@@ -48,6 +53,8 @@ pub type TextView = TextInput;
 
 struct Shared {
     editor: TextEditor,
+    single_line: bool,
+    submit: Option<Box<dyn Fn()>>,
     /// The editor revision the view shows. `None` until the first sync.
     synced: Cell<Option<u64>>,
     /// Set while we change the view ourselves, so its callbacks stay quiet.
@@ -58,6 +65,7 @@ struct Shared {
     proposed_while_marking: Cell<bool>,
     /// Defer selection and composition callbacks until native insertion returns.
     inserting: Cell<bool>,
+    pasting: Cell<bool>,
 }
 
 #[derive(Default)]
@@ -102,11 +110,23 @@ define_class!(
             std::ptr::null_mut()
         }
 
+        #[unsafe(method(paste:))]
+        fn paste(&self, sender: Option<&AnyObject>) {
+            let shared = self.shared();
+            let was_pasting = shared.pasting.replace(true);
+            unsafe { let _: () = msg_send![super(self), paste: sender]; }
+            shared.pasting.set(was_pasting);
+        }
+
         #[unsafe(method(insertText:))]
         fn insert_text(&self, text: &NSString) {
             let shared = self.shared();
             if shared.applying.get() || shared.inserting.get() {
                 unsafe { let _: () = msg_send![super(self), insertText: text]; }
+                return;
+            }
+
+            if self.handle_single_line_break(text) {
                 return;
             }
 
@@ -257,25 +277,55 @@ define_class!(
 );
 
 impl ReactiveTextView {
-    fn new(mtm: MainThreadMarker, editor: TextEditor) -> Retained<Self> {
+    fn new(
+        mtm: MainThreadMarker,
+        editor: TextEditor,
+        single_line: bool,
+        submit: Option<Box<dyn Fn()>>,
+    ) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(Ivars::default());
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
         let _ = this.ivars().shared.set(Shared {
             editor,
+            single_line,
+            submit,
             synced: Cell::new(None),
             applying: Cell::new(false),
             marking: Cell::new(false),
             proposed_while_marking: Cell::new(false),
             inserting: Cell::new(false),
+            pasting: Cell::new(false),
         });
         unsafe { this.setDelegate(Some(ProtocolObject::from_ref(&*this))) };
         this
+    }
+
+    fn handle_single_line_break(&self, replacement: &NSString) -> bool {
+        let shared = self.shared();
+        if !shared.single_line {
+            return false;
+        }
+        let replacement = replacement.to_string();
+        if !contains_line_break(&replacement) {
+            return false;
+        }
+        if !shared.pasting.get()
+            && self.markedTextRange().is_none()
+            && matches!(replacement.as_str(), "\n" | "\r")
+            && let Some(submit) = &shared.submit
+        {
+            submit();
+        }
+        true
     }
 
     fn propose_edit(&self, range: NSRange, replacement: &NSString) -> bool {
         let shared = self.shared();
         if shared.applying.get() {
             return true;
+        }
+        if self.handle_single_line_break(replacement) {
+            return false;
         }
         // An app edit the effect has not shown yet: show it, and drop
         // this edit, whose range refers to the old text.
@@ -451,20 +501,59 @@ impl Component for TextInput {
             editor,
             font_size,
             focus,
+            single_line,
+            submit,
+            keyboard,
             placeholder,
             enabled,
             read_only,
             modifier,
         } = *self;
 
+        let (return_key, on_submit) = match submit {
+            Some((key, callback)) => (key, Some(callback)),
+            None => (ReturnKey::Default, None),
+        };
         let text_view = NativeView::from_parts(
-            move |_| ReactiveTextView::new(MainThreadMarker::new().unwrap(), editor),
+            move |_| {
+                ReactiveTextView::new(
+                    MainThreadMarker::new().unwrap(),
+                    editor,
+                    single_line,
+                    on_submit,
+                )
+            },
             |v| v.into_super().into_super().into_super(),
             |_, _| {},
             modifier,
             &super::VIEW_REGISTRY_KEY,
         )
         .setup_in_component(ctx);
+
+        if single_line {
+            text_view.textContainer().setMaximumNumberOfLines(1);
+            let key = match return_key {
+                ReturnKey::Default => UIReturnKeyType::Default,
+                ReturnKey::Done => UIReturnKeyType::Done,
+                ReturnKey::Next => UIReturnKeyType::Next,
+                ReturnKey::Search => UIReturnKeyType::Search,
+                ReturnKey::Send => UIReturnKeyType::Send,
+                ReturnKey::Go => UIReturnKeyType::Go,
+            };
+            text_view.setReturnKeyType(key);
+        }
+
+        if keyboard != KeyboardType::Default {
+            let keyboard = match keyboard {
+                KeyboardType::Default => UIKeyboardType::Default,
+                KeyboardType::Email => UIKeyboardType::EmailAddress,
+                KeyboardType::Number => UIKeyboardType::NumberPad,
+                KeyboardType::Decimal => UIKeyboardType::DecimalPad,
+                KeyboardType::Phone => UIKeyboardType::PhonePad,
+                KeyboardType::Url => UIKeyboardType::URL,
+            };
+            text_view.setKeyboardType(keyboard);
+        }
 
         if enabled.is_some() || read_only.is_some() {
             let view = text_view.clone();
@@ -565,11 +654,29 @@ impl crate::widgets::TextInput for TextInput {
             editor,
             font_size: None,
             focus: None,
+            single_line: false,
+            submit: None,
+            keyboard: KeyboardType::Default,
             placeholder: None,
             enabled: None,
             read_only: None,
             modifier: Modifier::default(),
         }
+    }
+
+    fn keyboard_type(mut self, keyboard: KeyboardType) -> Self {
+        self.keyboard = keyboard;
+        self
+    }
+
+    fn single_line(mut self, single_line: bool) -> Self {
+        self.single_line = single_line;
+        self
+    }
+
+    fn return_key(mut self, key: ReturnKey, on_submit: impl Fn() + 'static) -> Self {
+        self.submit = Some((key, Box::new(on_submit)));
+        self
     }
 
     fn placeholder(mut self, placeholder: impl Signal<Value = String> + 'static) -> Self {

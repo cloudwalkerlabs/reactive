@@ -20,9 +20,10 @@
 //! edits by an effect. Native undo is off.
 
 use crate::encoding::{byte_to_codepoint, codepoint_to_byte};
+use crate::widgets::text_input::contains_line_break;
 use crate::widgets::{
-    Edit, EditOrigin, FocusHandle, Modifier, NativeView, Selection, TextEditor, TextInput,
-    WithModifier,
+    Edit, EditOrigin, FocusHandle, KeyboardType, Modifier, NativeView, ReturnKey, Selection,
+    TextEditor, TextInput, WithModifier,
 };
 use gtk4::prelude::*;
 use reactive_core::{Component, SetupContext, Signal};
@@ -33,6 +34,9 @@ pub struct GtkTextInputWidget {
     editor: TextEditor,
     font_size: Option<Box<dyn Signal<Value = f64>>>,
     focus: Option<FocusHandle>,
+    single_line: bool,
+    submit: Option<(ReturnKey, Box<dyn Fn()>)>,
+    keyboard: KeyboardType,
     placeholder: Option<Box<dyn Signal<Value = String>>>,
     enabled: Option<Box<dyn Signal<Value = bool>>>,
     read_only: Option<Box<dyn Signal<Value = bool>>>,
@@ -229,6 +233,9 @@ impl Component for GtkTextInputWidget {
             editor,
             font_size,
             focus,
+            single_line,
+            submit,
+            keyboard,
             placeholder,
             enabled,
             read_only,
@@ -243,6 +250,18 @@ impl Component for GtkTextInputWidget {
             &super::VIEW_REGISTRY_KEY,
         )
         .setup_in_component(ctx);
+
+        if keyboard != KeyboardType::Default {
+            let purpose = match keyboard {
+                KeyboardType::Default => gtk4::InputPurpose::FreeForm,
+                KeyboardType::Email => gtk4::InputPurpose::Email,
+                KeyboardType::Number => gtk4::InputPurpose::Digits,
+                KeyboardType::Decimal => gtk4::InputPurpose::Number,
+                KeyboardType::Phone => gtk4::InputPurpose::Phone,
+                KeyboardType::Url => gtk4::InputPurpose::Url,
+            };
+            text_view.set_input_purpose(purpose);
+        }
 
         if enabled.is_some() || read_only.is_some() {
             let view = text_view.clone();
@@ -322,6 +341,40 @@ impl Component for GtkTextInputWidget {
 
         let weak = Rc::downgrade(&shared);
         let upgrade = move || Weak::upgrade(&weak);
+        if single_line {
+            text_view.set_wrap_mode(gtk4::WrapMode::None);
+            let composing = Rc::new(Cell::new(false));
+            let preedit = text_view.connect_preedit_changed({
+                let composing = composing.clone();
+                move |_, text| composing.set(!text.is_empty())
+            });
+            let keys = gtk4::EventControllerKey::new();
+            keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
+            keys.connect_key_pressed(move |controller, key, _, _| {
+                if !composing.get()
+                    && matches!(key, gtk4::gdk::Key::Return | gtk4::gdk::Key::KP_Enter)
+                {
+                    if let Some((_, submit)) = &submit
+                        && controller
+                            .widget()
+                            .and_downcast::<gtk4::TextView>()
+                            .is_some_and(|view| view.is_editable())
+                    {
+                        submit();
+                    }
+                    glib::Propagation::Stop
+                } else {
+                    glib::Propagation::Proceed
+                }
+            });
+            text_view.add_controller(keys.clone());
+            let cleanup_view = text_view.clone();
+            ctx.on_cleanup(move || {
+                cleanup_view.remove_controller(&keys);
+                cleanup_view.disconnect(preedit);
+            });
+        }
+
         let buffer = text_view.buffer();
         buffer.set_enable_undo(false);
 
@@ -332,6 +385,18 @@ impl Component for GtkTextInputWidget {
             move |buffer, location, text| {
                 let Some(shared) = upgrade() else { return };
                 if shared.applying.get() {
+                    return;
+                }
+                if single_line && contains_line_break(text) {
+                    if let Some(deletion) = shared.staged.take() {
+                        shared.applying(|| {
+                            buffer
+                                .insert(&mut buffer.iter_at_offset(deletion.start), &deletion.text);
+                        });
+                        shared.show_selection();
+                    }
+                    buffer.stop_signal_emission_by_name("insert-text");
+                    *location = buffer.iter_at_mark(&buffer.get_insert());
                     return;
                 }
                 let at = location.offset();
@@ -476,11 +541,29 @@ impl TextInput for GtkTextInputWidget {
             editor,
             font_size: None,
             focus: None,
+            single_line: false,
+            submit: None,
+            keyboard: KeyboardType::Default,
             placeholder: None,
             enabled: None,
             read_only: None,
             modifier: Modifier::default(),
         }
+    }
+
+    fn keyboard_type(mut self, keyboard: KeyboardType) -> Self {
+        self.keyboard = keyboard;
+        self
+    }
+
+    fn single_line(mut self, single_line: bool) -> Self {
+        self.single_line = single_line;
+        self
+    }
+
+    fn return_key(mut self, key: ReturnKey, on_submit: impl Fn() + 'static) -> Self {
+        self.submit = Some((key, Box::new(on_submit)));
+        self
     }
 
     fn placeholder(mut self, placeholder: impl Signal<Value = String> + 'static) -> Self {

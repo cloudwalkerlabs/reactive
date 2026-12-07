@@ -36,7 +36,7 @@ mod taffy_modifier;
 #[cfg(test)]
 mod taffy_tests;
 mod text_editor;
-mod text_input;
+pub(crate) mod text_input;
 mod toggle;
 mod window;
 

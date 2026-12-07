@@ -1,6 +1,41 @@
 use crate::widgets::{FocusHandle, TextEditor, WithModifier};
 use reactive_core::{Component, Signal};
 
+/// Hint for the input method's keyboard layout. The `TextEditor` still owns
+/// validation and may accept any text.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum KeyboardType {
+    #[default]
+    Default,
+    Email,
+    Number,
+    Decimal,
+    Phone,
+    Url,
+}
+
+/// Label or action offered by a soft keyboard's return key.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ReturnKey {
+    #[default]
+    Default,
+    Done,
+    Next,
+    Search,
+    Send,
+    Go,
+}
+
+#[cfg(any(
+    feature = "android",
+    feature = "appkit",
+    feature = "gtk",
+    feature = "uikit"
+))]
+pub(crate) fn contains_line_break(text: &str) -> bool {
+    text.contains(['\r', '\n', '\u{0085}', '\u{2028}', '\u{2029}'])
+}
+
 /// An editable text view that projects a [`TextEditor`].
 ///
 /// The editor is the source of truth: the user's edits are proposed to it
@@ -23,4 +58,16 @@ pub trait TextInput: Component + WithModifier + Sized + 'static {
 
     /// Prevents user edits while allowing selection and app-side editor changes.
     fn read_only(self, read_only: impl Signal<Value = bool> + 'static) -> Self;
+
+    /// Sets the layout on backends that expose a native keyboard hint.
+    fn keyboard_type(self, _keyboard: KeyboardType) -> Self {
+        self
+    }
+
+    /// Selects a single-line input. The default allows multiline edits.
+    fn single_line(self, single_line: bool) -> Self;
+
+    /// Handles the return key in single-line mode. The key label is used on
+    /// platforms that support configuring a soft keyboard action.
+    fn return_key(self, key: ReturnKey, on_submit: impl Fn() + 'static) -> Self;
 }

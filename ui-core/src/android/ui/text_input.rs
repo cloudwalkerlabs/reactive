@@ -18,8 +18,10 @@ use crate::android::JavaObject;
 use crate::android::app::register;
 use crate::android::java::env;
 use crate::encoding::{byte_to_utf16_offset, utf16_to_byte_offset};
+use crate::widgets::text_input::contains_line_break;
 use crate::widgets::{
-    Edit, EditOrigin, FocusHandle, Modifier, NativeView, Selection, TextEditor, WithModifier,
+    Edit, EditOrigin, FocusHandle, KeyboardType, Modifier, NativeView, ReturnKey, Selection,
+    TextEditor, WithModifier,
 };
 use jni::JNIEnv;
 use jni::objects::{JClass, JString, JValue};
@@ -36,6 +38,9 @@ pub struct TextInput {
     editor: TextEditor,
     font_size: Option<Box<dyn Signal<Value = f64>>>,
     focus: Option<FocusHandle>,
+    single_line: bool,
+    submit: Option<(ReturnKey, Box<dyn Fn()>)>,
+    keyboard: KeyboardType,
     placeholder: Option<Box<dyn Signal<Value = String>>>,
     enabled: Option<Box<dyn Signal<Value = bool>>>,
     read_only: Option<Box<dyn Signal<Value = bool>>>,
@@ -44,6 +49,8 @@ pub struct TextInput {
 
 struct Shared {
     editor: TextEditor,
+    single_line: bool,
+    submit: Option<Box<dyn Fn()>>,
     view: OnceCell<EditTextView>,
     report_focus: OnceCell<Box<dyn Fn(bool)>>,
     /// The editor revision the view shows. `None` until the first sync.
@@ -64,6 +71,10 @@ impl Shared {
     }
 
     fn replace(&self, range: Range<usize>, text: String, composing: bool) -> bool {
+        if self.single_line && contains_line_break(&text) {
+            self.overridden.set(true);
+            return false;
+        }
         // An app edit the effect has not shown yet: show it, and drop this
         // edit, whose range refers to the old text.
         if self.sync() {
@@ -290,6 +301,12 @@ extern "system" fn native_focus_changed(
     }
 }
 
+extern "system" fn native_submit(_env: JNIEnv, _class: JClass, handle: jlong) {
+    if let Some(submit) = &unsafe { shared_from_handle(handle) }.submit {
+        submit();
+    }
+}
+
 extern "system" fn native_release(_env: JNIEnv, _class: JClass, handle: jlong) {
     drop(unsafe { Box::from_raw(handle as *mut Rc<Shared>) });
 }
@@ -319,6 +336,7 @@ pub(crate) fn register_natives(env: &mut JNIEnv) {
                 "(JZ)V",
                 native_focus_changed as *mut c_void,
             ),
+            ("nativeSubmit", "(J)V", native_submit as *mut c_void),
             ("nativeRelease", "(J)V", native_release as *mut c_void),
         ],
     );
@@ -330,14 +348,23 @@ impl Component for TextInput {
             editor,
             font_size,
             focus,
+            single_line,
+            submit,
+            keyboard,
             placeholder,
             enabled,
             read_only,
             modifier,
         } = *self;
 
+        let (return_key, submit) = match submit {
+            Some((key, callback)) => (key, Some(callback)),
+            None => (ReturnKey::Default, None),
+        };
         let shared = Rc::new(Shared {
             editor,
+            single_line,
+            submit,
             view: OnceCell::new(),
             report_focus: OnceCell::new(),
             synced: Cell::new(None),
@@ -370,6 +397,30 @@ impl Component for TextInput {
             &VIEW_REGISTRY_KEY,
         )
         .setup_in_component(ctx);
+
+        if single_line {
+            let key = match return_key {
+                ReturnKey::Default => 0,
+                ReturnKey::Done => 6,
+                ReturnKey::Next => 5,
+                ReturnKey::Search => 3,
+                ReturnKey::Send => 4,
+                ReturnKey::Go => 2,
+            };
+            view.call_void("setInputSingleLine", "(I)V", &[JValue::Int(key)]);
+        }
+
+        if keyboard != KeyboardType::Default {
+            let hint = match keyboard {
+                KeyboardType::Default => 0,
+                KeyboardType::Email => 1,
+                KeyboardType::Number => 2,
+                KeyboardType::Decimal => 3,
+                KeyboardType::Phone => 4,
+                KeyboardType::Url => 5,
+            };
+            view.call_void("setInputHint", "(I)V", &[JValue::Int(hint)]);
+        }
 
         if enabled.is_some() || read_only.is_some() {
             let view = view.clone();
@@ -430,11 +481,29 @@ impl crate::widgets::TextInput for TextInput {
             editor,
             font_size: None,
             focus: None,
+            single_line: false,
+            submit: None,
+            keyboard: KeyboardType::Default,
             placeholder: None,
             enabled: None,
             read_only: None,
             modifier: Modifier::default(),
         }
+    }
+
+    fn keyboard_type(mut self, keyboard: KeyboardType) -> Self {
+        self.keyboard = keyboard;
+        self
+    }
+
+    fn single_line(mut self, single_line: bool) -> Self {
+        self.single_line = single_line;
+        self
+    }
+
+    fn return_key(mut self, key: ReturnKey, on_submit: impl Fn() + 'static) -> Self {
+        self.submit = Some((key, Box::new(on_submit)));
+        self
     }
 
     fn placeholder(mut self, placeholder: impl Signal<Value = String> + 'static) -> Self {

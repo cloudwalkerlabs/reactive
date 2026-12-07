@@ -15,6 +15,9 @@ fn text_demo(ctx: &mut SetupContext) {
     let shout = ctx.create_signal(false);
     let focus = FocusHandle::new(ctx);
     let access = ctx.create_signal(EditAccess::Editable);
+    let email = TextEditor::new(ctx, "");
+    let email_focus = FocusHandle::new(ctx);
+    let submitted = ctx.create_signal(String::new());
     let editor = TextEditor::new(ctx, "Hello, editor").with_edit_filter({
         let shout = shout.clone();
         move |_, edit| {
@@ -147,6 +150,28 @@ fn text_demo(ctx: &mut SetupContext) {
                             selection.start, selection.end, s.composition, s.revision
                         )
                     })
+                })
+                .font_size(13.0)
+            })
+            .with_child({
+                let submitted = submitted.clone();
+                move |_| {
+                    TextInput::new(email.clone())
+                        .placeholder("Email address")
+                        .single_line(true)
+                        .keyboard_type(KeyboardType::Email)
+                        .focus(email_focus.clone())
+                        .return_key(ReturnKey::Done, move || {
+                            submitted.update(email.text());
+                            email_focus.blur();
+                        })
+                        .modifier(Modifier::new().height(40usize))
+                }
+            })
+            .with_child(move |_| {
+                Label::new(move || match submitted.read() {
+                    value if value.is_empty() => "Submit the email with Done".to_string(),
+                    value => format!("Submitted: {value}"),
                 })
                 .font_size(13.0)
             }),

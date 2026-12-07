@@ -13,12 +13,14 @@
 
 use super::flex::invalidate_layout;
 use crate::encoding::{byte_to_utf16_offset, utf16_to_byte_offset};
+use crate::widgets::text_input::contains_line_break;
 use crate::widgets::{
-    Edit, EditOrigin, FocusHandle, Modifier, NativeView, Selection, TextEditor, WithModifier,
+    Edit, EditOrigin, FocusHandle, Modifier, NativeView, ReturnKey, Selection, TextEditor,
+    WithModifier,
 };
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, ProtocolObject};
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2::runtime::{AnyObject, ProtocolObject, Sel};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSColor, NSFont, NSFontAttributeName, NSForegroundColorAttributeName, NSTextDelegate,
     NSTextInputClient, NSTextView, NSTextViewDelegate,
@@ -32,6 +34,8 @@ pub struct TextInput {
     editor: TextEditor,
     font_size: Option<Box<dyn Signal<Value = f64>>>,
     focus: Option<FocusHandle>,
+    single_line: bool,
+    submit: Option<(ReturnKey, Box<dyn Fn()>)>,
     placeholder: Option<Box<dyn Signal<Value = String>>>,
     enabled: Option<Box<dyn Signal<Value = bool>>>,
     read_only: Option<Box<dyn Signal<Value = bool>>>,
@@ -42,6 +46,8 @@ pub type TextView = TextInput;
 
 struct Shared {
     editor: TextEditor,
+    single_line: bool,
+    submit: Option<Box<dyn Fn()>>,
     /// The editor revision the view shows. `None` until the first sync.
     synced: Cell<Option<u64>>,
     /// Set while we change the view ourselves, so its callbacks stay quiet.
@@ -163,6 +169,22 @@ define_class!(
             self.propose_edit(range, replacement)
         }
 
+        #[unsafe(method(textView:doCommandBySelector:))]
+        fn do_command(&self, _view: &NSTextView, command: Sel) -> bool {
+            let shared = self.shared();
+            if !shared.single_line || self.hasMarkedText() || !self.isEditable() {
+                false
+            } else if command == sel!(insertNewline:) {
+                if let Some(submit) = &shared.submit {
+                    submit();
+                }
+                true
+            } else {
+                command == sel!(insertNewlineIgnoringFieldEditor:)
+                    || command == sel!(insertLineBreak:)
+            }
+        }
+
         #[unsafe(method(textView:willChangeSelectionFromCharacterRange:toCharacterRange:))]
         fn will_change_selection(
             &self,
@@ -190,15 +212,25 @@ define_class!(
 );
 
 impl ReactiveTextView {
-    fn new(mtm: MainThreadMarker, editor: TextEditor) -> Retained<Self> {
+    fn new(
+        mtm: MainThreadMarker,
+        editor: TextEditor,
+        single_line: bool,
+        submit: Option<Box<dyn Fn()>>,
+    ) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(Ivars::default());
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
         let _ = this.ivars().shared.set(Shared {
             editor,
+            single_line,
+            submit,
             synced: Cell::new(None),
             applying: Cell::new(false),
             marking: Cell::new(false),
         });
+        if single_line && let Some(container) = unsafe { this.textContainer() } {
+            container.setMaximumNumberOfLines(1);
+        }
         this.setRichText(false);
         this.setAllowsUndo(false);
         this.setDelegate(Some(ProtocolObject::from_ref(&*this)));
@@ -220,6 +252,9 @@ impl ReactiveTextView {
         let Some(replacement) = replacement else {
             return true;
         };
+        if shared.single_line && contains_line_break(&replacement.to_string()) {
+            return false;
+        }
         // An app edit the effect has not shown yet: show it, and drop
         // this edit, whose range refers to the old text.
         if self.sync() {
@@ -354,14 +389,24 @@ impl Component for TextInput {
             editor,
             font_size,
             focus,
+            single_line,
+            submit,
             placeholder,
             enabled,
             read_only,
             modifier,
         } = *self;
 
+        let on_submit = submit.map(|(_, callback)| callback);
         let text_view = NativeView::from_parts(
-            move |_| ReactiveTextView::new(MainThreadMarker::new().unwrap(), editor),
+            move |_| {
+                ReactiveTextView::new(
+                    MainThreadMarker::new().unwrap(),
+                    editor,
+                    single_line,
+                    on_submit,
+                )
+            },
             |v| v.into_super().into_super().into_super(),
             |_, _| {},
             modifier,
@@ -445,11 +490,23 @@ impl crate::widgets::TextInput for TextInput {
             editor,
             font_size: None,
             focus: None,
+            single_line: false,
+            submit: None,
             placeholder: None,
             enabled: None,
             read_only: None,
             modifier: Modifier::default(),
         }
+    }
+
+    fn single_line(mut self, single_line: bool) -> Self {
+        self.single_line = single_line;
+        self
+    }
+
+    fn return_key(mut self, key: ReturnKey, on_submit: impl Fn() + 'static) -> Self {
+        self.submit = Some((key, Box::new(on_submit)));
+        self
     }
 
     fn placeholder(mut self, placeholder: impl Signal<Value = String> + 'static) -> Self {
