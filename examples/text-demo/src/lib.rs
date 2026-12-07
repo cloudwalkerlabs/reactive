@@ -13,6 +13,7 @@ fn app(ctx: &mut SetupContext) {
 
 fn text_demo(ctx: &mut SetupContext) {
     let shout = ctx.create_signal(false);
+    let window_insets = ctx.use_context(&WINDOW_INSETS).expect("text demo window");
     let focus = FocusHandle::new(ctx);
     let access = ctx.create_signal(EditAccess::Editable);
     let email = TextEditor::new(ctx, "");
@@ -48,9 +49,14 @@ fn text_demo(ctx: &mut SetupContext) {
     ctx.child(
         Flex::new(column.into_signal())
             .modifier(Modifier::new().paddings(EdgeInsets::all(12)))
-            .with_child(|_| {
-                Label::new("Digits are rejected. With Shout on, letters are upper-cased.")
-                    .font_size(13.0)
+            .with_child(move |_| {
+                Label::new(move || {
+                    let keyboard = window_insets.read().ime.bottom;
+                    format!(
+                        "Digits are rejected. Shout uppercases letters. Keyboard inset: {keyboard}"
+                    )
+                })
+                .font_size(13.0)
             })
             .with_child({
                 let editor = editor.clone();

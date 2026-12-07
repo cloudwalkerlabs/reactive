@@ -92,12 +92,12 @@ Everything needed to build and ship a real multi-screen app rather than single-s
   - [x] Non-virtualized `ScrollView` with a retained child subtree on all five backends.
   - [x] Native `Picker` with reactive choices and selection on all five backends.
   - [x] `Pressable` for native button behavior around custom row or card content.
-- [ ] **Styling, theming and mobile insets** ([styling-and-insets.md](./styling-and-insets.md)):
+- [x] **Styling, theming and mobile insets** ([styling-and-insets.md](./styling-and-insets.md)):
   - [x] Semantic and explicit `Color`, `Label` color, font weight and ellipsis, and `Image` content fit.
   - [x] Reactive `COLOR_SCHEME` (Light/Dark) context signal in hosted views.
   - [x] Native `Button` roles.
   - [x] `SurfaceStyle` for backgrounds, corners, borders, and opacity on Flex and Stack.
-  - [ ] Reactive `WINDOW_INSETS` (`safe_area` + `ime` keyboard overlap) and opt-in edge-to-edge `Window` mode.
+  - [x] Reactive `WINDOW_INSETS` (`safe_area` + `ime` keyboard overlap) and opt-in edge-to-edge `Window` mode.
 - [ ] **Navigation, modals and multi-screen flows** ([navigation-and-modals.md](./navigation-and-modals.md)):
   - [x] Shared `HostedView` primitive (generalizing `ListRow`'s private-registry host) for mounting and disposing subtrees.
   - [x] App-owned `NavStack<R>` route state.

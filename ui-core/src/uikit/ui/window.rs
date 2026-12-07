@@ -4,18 +4,20 @@
 
 use crate::widgets::{
     COLOR_SCHEME, ColorScheme, CommonModifiers, CommonWindow, EdgeInsets, Modifier,
-    NativeViewRegistry,
+    NativeViewRegistry, WINDOW_INSETS, WindowInsets,
 };
-use objc2::rc::Retained;
+use objc2::rc::{Retained, Weak};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
-use objc2_foundation::{NSObjectProtocol, NSString};
+use objc2_foundation::{NSNotification, NSNotificationCenter, NSObjectProtocol, NSString, NSValue};
 use objc2_ui_kit::{
-    UIColor, UITraitCollection, UITraitEnvironment, UIUserInterfaceStyle, UIView, UIViewController,
-    UIWindow,
+    UIColor, UIKeyboardFrameEndUserInfoKey, UIKeyboardWillChangeFrameNotification,
+    UIKeyboardWillHideNotification, UITraitCollection, UITraitEnvironment, UIUserInterfaceStyle,
+    UIView, UIViewController, UIWindow,
 };
 use reactive_core::{Component, ComponentId, SetupContext, Signal, StoredSignal};
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
+use std::ptr::NonNull;
 use std::rc::Rc;
 
 pub type Window = CommonWindow<Retained<UIView>>;
@@ -24,6 +26,9 @@ pub type Window = CommonWindow<Retained<UIView>>;
 struct RootState {
     content: RefCell<Option<(Retained<UIView>, EdgeInsets)>>,
     scheme: OnceCell<StoredSignal<ColorScheme>>,
+    insets: OnceCell<StoredSignal<WindowInsets>>,
+    keyboard_frame: Cell<Option<CGRect>>,
+    edge_to_edge: bool,
 }
 
 define_class!(
@@ -43,6 +48,7 @@ define_class!(
             unsafe {
                 let _: () = msg_send![super(self), layoutSubviews];
             }
+            self.update_insets();
             self.layout_content();
         }
 
@@ -59,14 +65,18 @@ define_class!(
             unsafe {
                 let _: () = msg_send![super(self), safeAreaInsetsDidChange];
             }
+            self.update_insets();
             self.setNeedsLayout();
         }
     }
 );
 
 impl RootView {
-    fn new(mtm: MainThreadMarker) -> Retained<Self> {
-        let this = Self::alloc(mtm).set_ivars(RootState::default());
+    fn new(mtm: MainThreadMarker, edge_to_edge: bool) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(RootState {
+            edge_to_edge,
+            ..RootState::default()
+        });
         unsafe { msg_send![super(this), init] }
     }
 
@@ -83,6 +93,101 @@ impl RootView {
             .ivars()
             .scheme
             .set(ctx.provide_context(&COLOR_SCHEME, self.color_scheme()));
+    }
+
+    fn provide_insets(&self, ctx: &SetupContext) {
+        let _ = self
+            .ivars()
+            .insets
+            .set(ctx.provide_context(&WINDOW_INSETS, WindowInsets::default()));
+        self.update_insets();
+        let center = NSNotificationCenter::defaultCenter();
+        let weak = Weak::from(self);
+        let changed = block2::RcBlock::new(move |notification: NonNull<NSNotification>| {
+            let Some(root) = weak.load() else { return };
+            let notification = unsafe { notification.as_ref() };
+            let frame = notification
+                .userInfo()
+                .and_then(|info| info.objectForKey(unsafe { UIKeyboardFrameEndUserInfoKey }))
+                .and_then(|value| value.downcast::<NSValue>().ok())
+                .map(|value| unsafe { msg_send![&*value, CGRectValue] });
+            // Every observer runs on the main queue. A scene without the
+            // active key window should never acquire another scene's keyboard.
+            if root.window().is_some_and(|window| window.isKeyWindow()) {
+                root.ivars().keyboard_frame.set(frame);
+                root.update_insets();
+            }
+        });
+        let weak = Weak::from(self);
+        let hidden = block2::RcBlock::new(move |_: NonNull<NSNotification>| {
+            if let Some(root) = weak.load() {
+                root.ivars().keyboard_frame.set(None);
+                root.update_insets();
+            }
+        });
+        // UIKit posts these notifications on the main thread, as required by
+        // the weak references and the reactive scope captured by the blocks.
+        let (changed, hidden) = unsafe {
+            (
+                center.addObserverForName_object_queue_usingBlock(
+                    Some(UIKeyboardWillChangeFrameNotification),
+                    None,
+                    None,
+                    &changed,
+                ),
+                center.addObserverForName_object_queue_usingBlock(
+                    Some(UIKeyboardWillHideNotification),
+                    None,
+                    None,
+                    &hidden,
+                ),
+            )
+        };
+        ctx.on_cleanup(move || unsafe {
+            let _: () = msg_send![&*center, removeObserver: &*changed];
+            let _: () = msg_send![&*center, removeObserver: &*hidden];
+        });
+    }
+
+    fn update_insets(&self) {
+        let Some(signal) = self.ivars().insets.get() else {
+            return;
+        };
+        let safe = self.safeAreaInsets();
+        let keyboard_bottom = self
+            .ivars()
+            .keyboard_frame
+            .get()
+            .zip(self.window())
+            .filter(|(_, window)| window.isKeyWindow())
+            .map_or(0, |(frame, window)| {
+                let frame = window.convertRect_fromWindow(frame, None);
+                let frame = self.convertRect_fromView(frame, Some(&window));
+                let bounds = self.bounds();
+                let bottom = bounds.origin.y + bounds.size.height;
+                let right = bounds.origin.x + bounds.size.width;
+                if frame.origin.x >= right
+                    || frame.origin.x + frame.size.width <= bounds.origin.x
+                    || frame.origin.y + frame.size.height < bottom
+                {
+                    return 0;
+                }
+                (bottom - frame.origin.y)
+                    .clamp(0.0, bounds.size.height)
+                    .round() as usize
+            });
+        signal.update_if_changes(WindowInsets {
+            safe_area: EdgeInsets {
+                left: safe.left.round() as usize,
+                top: safe.top.round() as usize,
+                right: safe.right.round() as usize,
+                bottom: safe.bottom.round() as usize,
+            },
+            ime: EdgeInsets {
+                bottom: keyboard_bottom,
+                ..Default::default()
+            },
+        });
     }
 
     fn set_content(&self, content: Option<(Retained<UIView>, EdgeInsets)>) {
@@ -106,10 +211,17 @@ impl RootView {
 
         let bounds = self.bounds();
         let safe = self.safeAreaInsets();
-        let left = safe.left + padding.left as f64;
-        let top = safe.top + padding.top as f64;
-        let right = safe.right + padding.right as f64;
-        let bottom = safe.bottom + padding.bottom as f64;
+        let safe_inset = |value| {
+            if self.ivars().edge_to_edge {
+                0.0
+            } else {
+                value
+            }
+        };
+        let left = safe_inset(safe.left) + padding.left as f64;
+        let top = safe_inset(safe.top) + padding.top as f64;
+        let right = safe_inset(safe.right) + padding.right as f64;
+        let bottom = safe_inset(safe.bottom) + padding.bottom as f64;
 
         view.setFrame(CGRect::new(
             CGPoint::new(bounds.origin.x + left, bounds.origin.y + top),
@@ -131,7 +243,7 @@ pub use crate::apple::app_loop::MountedView;
 /// existing UIViewController. Call on the main thread.
 pub fn mount_view(parent: &UIView, setup: impl FnOnce(&mut SetupContext)) -> MountedView {
     let mtm = MainThreadMarker::new().expect("mount_view must run on the main thread");
-    let host = RootView::new(mtm);
+    let host = RootView::new(mtm, false);
     host.setFrame(parent.bounds());
     host.setAutoresizingMask(
         objc2_ui_kit::UIViewAutoresizing::FlexibleWidth
@@ -144,6 +256,7 @@ pub fn mount_view(parent: &UIView, setup: impl FnOnce(&mut SetupContext)) -> Mou
             move || host.removeFromSuperview()
         });
         host.provide_scheme(ctx);
+        host.provide_insets(ctx);
         let current_view = install_registry(ctx);
         setup(ctx);
         bind_root_view(ctx, host, current_view);
@@ -168,6 +281,7 @@ impl Component for Window {
             title,
             child,
             initial_size,
+            edge_to_edge,
             ..
         } = *self;
         tracing::debug!(
@@ -178,7 +292,7 @@ impl Component for Window {
         let mtm = MainThreadMarker::new().expect("must be on main thread");
         let scene = super::window_scene(ctx);
 
-        let root_view = RootView::new(mtm);
+        let root_view = RootView::new(mtm, edge_to_edge);
         root_view.setBackgroundColor(Some(&UIColor::systemBackgroundColor()));
 
         let controller = UIViewController::new(mtm);
@@ -198,6 +312,7 @@ impl Component for Window {
         });
 
         root_view.provide_scheme(ctx);
+        root_view.provide_insets(ctx);
         let current_view = install_registry(ctx);
         ctx.boxed_child(child);
         bind_root_view(ctx, root_view, current_view);

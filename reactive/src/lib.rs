@@ -108,7 +108,8 @@ pub mod prelude {
         EditDecision, EditorState, FlexDirection, FlexProps, FlexUnit, FlexWrap, FocusHandle,
         FontWeight, JustifyContent, KeyboardType, LazyListBuilder, ListComparator, ListData,
         ListOrientation, ListState, Modifier, NavStack, Platform, ReturnKey, ScrollAlign,
-        ScrollDirection, Selection, SurfaceStyle, TextAlignment, TextEditor, WithModifier,
+        ScrollDirection, Selection, SurfaceStyle, TextAlignment, TextEditor, WINDOW_INSETS,
+        WindowInsets, WithModifier,
     };
     pub use ui_core::widgets::{
         Button as _, Divider as _, Flex as _, Image as _, ImageCodec as _, Label as _, List as _,

@@ -214,6 +214,7 @@ fn apply_initial_size(window: &XamlWindow, width: f32, height: f32) {
 
 impl Component for Window {
     fn setup(self: Box<Self>, ctx: &mut SetupContext) {
+        ctx.provide_context(&crate::widgets::WINDOW_INSETS, Default::default());
         let Self {
             title,
             child,

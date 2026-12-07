@@ -19,7 +19,7 @@ const ALIGNMENTS: [Alignment; 9] = [
 ];
 
 fn app(ctx: &mut SetupContext) {
-    ctx.child(Window::new("Widgets demo", widgets_demo, 420.0, 480.0));
+    ctx.child(Window::new("Widgets demo", widgets_demo, 420.0, 480.0).edge_to_edge(true));
 }
 
 fn widgets_demo(ctx: &mut SetupContext) {
@@ -28,6 +28,9 @@ fn widgets_demo(ctx: &mut SetupContext) {
     let checked = ctx.create_signal(false);
     let toggle_events = ctx.create_signal(0usize);
     let color_scheme = ctx.use_context(&COLOR_SCHEME);
+    let insets = ctx
+        .use_context(&WINDOW_INSETS)
+        .expect("widgets demo window");
 
     let column = FlexProps {
         direction: FlexDirection::Column,
@@ -42,9 +45,17 @@ fn widgets_demo(ctx: &mut SetupContext) {
         ..Default::default()
     };
 
-    ctx.child(
+    ctx.child(Flex::new(column.into_signal()).with_child(move |_| {
         Flex::new(column.into_signal())
-            .modifier(Modifier::new().paddings(EdgeInsets::all(16)))
+            .modifier(Modifier::new().paddings(move || {
+                let safe = insets.read().safe_area;
+                EdgeInsets {
+                    left: safe.left + 16,
+                    top: safe.top + 16,
+                    right: safe.right + 16,
+                    bottom: safe.bottom + 16,
+                }
+            }))
             .with_child({
                 let value = value.clone();
                 move |_| {
@@ -203,6 +214,6 @@ fn widgets_demo(ctx: &mut SetupContext) {
                         })
                 })
                 .modifier(Modifier::new().height(120usize))
-            }),
-    );
+            })
+    }));
 }

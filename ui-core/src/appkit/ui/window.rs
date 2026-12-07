@@ -172,6 +172,7 @@ impl NativeViewRegistry<Retained<NSView>> for WindowViewRegistry {
 
 impl Component for Window {
     fn setup(self: Box<Self>, ctx: &mut SetupContext) {
+        ctx.provide_context(&crate::widgets::WINDOW_INSETS, Default::default());
         let Self {
             title,
             child,

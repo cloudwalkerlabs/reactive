@@ -1,6 +1,20 @@
 # Styling, Theming, Safe Areas and Keyboard Insets
 
-Status: research, captured 2026-12-06. Not built yet; see the [roadmap](./roadmap.md).
+The [roadmap](./roadmap.md) tracks implementation. The design research below
+was captured on 2026-12-06.
+
+## Window insets in an app
+
+Read `ctx.use_context(&WINDOW_INSETS)` within a `Window` subtree. The signal
+reports whole Android dp or UIKit points. A desktop window reports zero.
+
+The default mobile window places its content within the safe area. Use
+`Window::new(...).edge_to_edge(true)` to draw behind system bars and apply
+safe-area padding where the content needs it. For a bottom control in an
+edge-to-edge window, use the larger of `safe_area.bottom` and `ime.bottom`
+because both are measured from the same edge. The widgets demo opts into
+edge-to-edge and pads its controls using the signal. The text demo displays
+the current keyboard overlap.
 
 ## Problem
 
