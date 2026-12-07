@@ -89,7 +89,8 @@ Everything needed to build and ship a real multi-screen app rather than single-s
   - [x] Native `Toggle` (switch) and `Divider` (separator) on all five backends.
   - [ ] Single-line and secure text entry, keyboard type, and return-key submit action.
   - [x] Non-virtualized `ScrollView` with a retained child subtree on all five backends.
-  - [ ] `Picker` (dropdown) and tappable rows/cards (`Pressable` or custom-content `Button`).
+  - [x] Native `Picker` with reactive choices and selection on all five backends.
+  - [ ] Tappable rows/cards (`Pressable` or custom-content `Button`).
 - [ ] **Styling, theming and mobile insets** ([styling-and-insets.md](./styling-and-insets.md)):
   - Semantic `Color` + reactive `COLOR_SCHEME` (Light/Dark) context signal.
   - Extend existing widgets: `Label` (`color`, `font_weight`, `max_lines`/ellipsis), `Button` (`role`), `Image` (`content_fit`), and container surface props (`background`, `corner_radius`, `border`, `opacity`) without introducing wrapper views.

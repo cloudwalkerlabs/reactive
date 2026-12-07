@@ -4,6 +4,7 @@ use super::flex::Flex;
 use super::image::{BitmapCodec, Image};
 use super::label::Label;
 use super::list::ListView;
+use super::picker::Picker;
 use super::progress_indicator::ProgressIndicator;
 use super::scroll_view::ScrollView;
 use super::slider::Slider;
@@ -33,6 +34,7 @@ impl Platform for Android {
     type Toggle = Toggle;
     type Stack = Stack;
     type Window = Window;
+    type Picker = Picker;
     type List = ListView;
     type Flex = Flex;
 

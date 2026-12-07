@@ -204,6 +204,7 @@ unsafe fn register_app(vm: *mut jni::sys::JavaVM, state: Setup, view: Setup) -> 
     super::ui::layout::register_natives(&mut env);
     super::callback::register_natives(&mut env);
     super::ui::list::register_natives(&mut env);
+    super::ui::picker::register_class(&mut env);
     super::ui::text_input::register_natives(&mut env);
 
     java::init_vm(vm);

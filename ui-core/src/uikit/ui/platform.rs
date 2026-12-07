@@ -4,6 +4,7 @@ use super::flex::Flex;
 use super::image::{Image, UIImageCodec};
 use super::label::Label;
 use super::list::ListView;
+use super::picker::Picker;
 use super::progress_indicator::ProgressIndicator;
 use super::scroll_view::ScrollView;
 use super::slider::Slider;
@@ -34,6 +35,7 @@ impl Platform for UIKit {
     type Toggle = Toggle;
     type Stack = Stack;
     type Window = Window;
+    type Picker = Picker;
     type List = ListView;
     type Flex = Flex;
 

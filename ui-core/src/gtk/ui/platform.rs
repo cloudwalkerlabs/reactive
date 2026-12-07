@@ -5,6 +5,7 @@ use super::image_codec::GtkImageCodec;
 use super::image_view::ImageView;
 use super::label::Label;
 use super::list_view::ListView;
+use super::picker::Picker;
 use super::progress_indicator::ProgressIndicator;
 use super::scroll_view::ScrollView;
 use super::slider::Slider;
@@ -34,6 +35,7 @@ impl Platform for Gtk {
     type Toggle = Toggle;
     type Stack = GtkStack;
     type Window = Window;
+    type Picker = Picker;
     type List = ListView;
     type Flex = Flex;
 

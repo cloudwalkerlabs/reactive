@@ -120,8 +120,16 @@ fn widgets_demo(ctx: &mut SetupContext) {
                             })
                         })
                         .with_child(move |_| {
-                            Label::new(move || format!("{:?}", ALIGNMENTS[alignment.read()]))
-                                .font_size(14.0)
+                            let selection = alignment.clone().map_value(Some);
+                            Picker::new(
+                                ALIGNMENTS
+                                    .iter()
+                                    .map(|choice| format!("{choice:?}"))
+                                    .collect::<Vec<_>>()
+                                    .into_signal(),
+                                selection,
+                                move |index| alignment.update(index),
+                            )
                         })
                 }
             })

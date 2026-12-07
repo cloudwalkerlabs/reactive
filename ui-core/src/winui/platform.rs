@@ -5,6 +5,7 @@ use super::flex::Flex;
 use super::image::{Image, WinImageCodec};
 use super::label::Label;
 use super::list::List;
+use super::picker::Picker;
 use super::progress_indicator::ProgressIndicator;
 use super::scroll_view::ScrollView;
 use super::slider::Slider;
@@ -33,6 +34,7 @@ impl Platform for WinUI {
     type Toggle = Toggle;
     type Stack = Stack;
     type Window = Window;
+    type Picker = Picker;
     type List = List;
     type Flex = Flex;
 

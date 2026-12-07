@@ -5,6 +5,7 @@ mod image;
 mod label;
 mod list;
 mod panel;
+mod picker;
 pub mod platform;
 mod progress_indicator;
 #[cfg(debug_assertions)]

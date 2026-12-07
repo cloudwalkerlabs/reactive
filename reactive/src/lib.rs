@@ -83,6 +83,7 @@ pub mod ui {
     pub type ProgressIndicator = <DefaultPlatform as Platform>::ProgressIndicator;
     pub type Slider = <DefaultPlatform as Platform>::Slider;
     pub type Toggle = <DefaultPlatform as Platform>::Toggle;
+    pub type Picker = <DefaultPlatform as Platform>::Picker;
     pub type ScrollView = <DefaultPlatform as Platform>::ScrollView;
     pub type Stack = <DefaultPlatform as Platform>::Stack;
     pub type TextInput = <DefaultPlatform as Platform>::TextInput;
@@ -108,8 +109,8 @@ pub mod prelude {
     };
     pub use ui_core::widgets::{
         Button as _, Divider as _, Flex as _, Image as _, ImageCodec as _, Label as _, List as _,
-        ProgressIndicator as _, ScrollView as _, Slider as _, Stack as _, TextInput as _,
-        Toggle as _, Window as _,
+        Picker as _, ProgressIndicator as _, ScrollView as _, Slider as _, Stack as _,
+        TextInput as _, Toggle as _, Window as _,
     };
 }
 

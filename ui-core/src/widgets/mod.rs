@@ -25,6 +25,7 @@ pub(crate) mod list_state;
 mod modifier;
 mod native;
 mod nav_stack;
+mod picker;
 mod platform;
 mod progress_indicator;
 pub(crate) mod scroll_view;
@@ -58,6 +59,7 @@ pub use list_state::{ListState, ScrollAlign};
 pub use modifier::*;
 pub use native::*;
 pub use nav_stack::NavStack;
+pub use picker::Picker;
 pub use platform::{APP_LIFECYCLE, AppLifecycle, Platform};
 #[cfg(any(feature = "android", feature = "uikit"))]
 pub(crate) use platform::{HostLifecycle, MobileLifecycle};

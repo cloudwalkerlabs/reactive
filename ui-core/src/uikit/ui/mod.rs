@@ -10,6 +10,7 @@ pub mod flex;
 pub mod image;
 pub mod label;
 pub mod list;
+pub mod picker;
 pub mod platform;
 pub mod progress_indicator;
 pub mod scroll_view;

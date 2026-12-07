@@ -39,7 +39,7 @@ public final class NativeCallback implements View.OnClickListener, SeekBar.OnSee
     @Override
     public void onStopTrackingTouch(SeekBar seekBar) {}
 
-    private void invoke() {
+    void invoke() {
         if (handle != 0) {
             nativeInvoke(handle);
         }
