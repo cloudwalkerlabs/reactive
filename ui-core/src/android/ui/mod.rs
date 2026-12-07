@@ -18,6 +18,7 @@ pub mod scroll_view;
 pub mod secure_input;
 pub mod slider;
 pub mod stack;
+mod surface;
 pub mod text_input;
 pub mod toggle;
 pub mod window;

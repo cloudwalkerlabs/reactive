@@ -96,7 +96,7 @@ Everything needed to build and ship a real multi-screen app rather than single-s
   - [x] Semantic and explicit `Color`, `Label` color, font weight and ellipsis, and `Image` content fit.
   - [x] Reactive `COLOR_SCHEME` (Light/Dark) context signal in hosted views.
   - [x] Native `Button` roles.
-  - [ ] Container surface props (`background`, `corner_radius`, `border`, `opacity`) without introducing wrapper views.
+  - [x] `SurfaceStyle` for backgrounds, corners, borders, and opacity on Flex and Stack.
   - [ ] Reactive `WINDOW_INSETS` (`safe_area` + `ime` keyboard overlap) and opt-in edge-to-edge `Window` mode.
 - [ ] **Navigation, modals and multi-screen flows** ([navigation-and-modals.md](./navigation-and-modals.md)):
   - [x] Shared `HostedView` primitive (generalizing `ListRow`'s private-registry host) for mounting and disposing subtrees.

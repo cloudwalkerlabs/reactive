@@ -27,6 +27,7 @@ pub trait Stack: Component + Sized + 'static {
     fn new() -> Self;
     fn alignment(self, alignment: impl Signal<Value = Alignment> + 'static) -> Self;
     fn child(self, child: impl Component + 'static) -> Self;
+    fn surface_style(self, style: impl Signal<Value = super::SurfaceStyle> + 'static) -> Self;
 }
 
 impl Alignment {

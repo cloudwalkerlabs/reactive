@@ -19,6 +19,7 @@ use taffy::{AvailableSpace, Size};
 type Layout = StackLayout<Retained<UIView>>;
 
 pub struct Stack {
+    surface: Option<crate::widgets::surface::SurfaceSignal>,
     children: Vec<BoxedComponent>,
     alignment: Option<Box<dyn Signal<Value = Alignment>>>,
 }
@@ -166,6 +167,7 @@ impl NativeViewRegistry<Retained<UIView>> for ViewRegistry {
 impl widgets::Stack for Stack {
     fn new() -> Self {
         Self {
+            surface: None,
             children: Vec::new(),
             alignment: None,
         }
@@ -173,6 +175,14 @@ impl widgets::Stack for Stack {
 
     fn alignment(mut self, alignment: impl Signal<Value = Alignment> + 'static) -> Self {
         self.alignment = Some(Box::new(alignment));
+        self
+    }
+
+    fn surface_style(
+        mut self,
+        style: impl Signal<Value = crate::widgets::SurfaceStyle> + 'static,
+    ) -> Self {
+        self.surface = Some(Box::new(style));
         self
     }
 
@@ -185,6 +195,7 @@ impl widgets::Stack for Stack {
 impl Component for Stack {
     fn setup(self: Box<Self>, ctx: &mut SetupContext) {
         let Self {
+            surface,
             children,
             alignment,
         } = *self;
@@ -204,6 +215,10 @@ impl Component for Stack {
             &super::VIEW_REGISTRY_KEY,
         )
         .setup_in_component(ctx);
+
+        if let Some(surface) = surface {
+            super::surface::bind(ctx, view.clone().into_super(), surface);
+        }
 
         // Re-layout when a child's modifier read during layout changes.
         let weak = Weak::from_retained(&view);

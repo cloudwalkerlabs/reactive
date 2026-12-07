@@ -410,6 +410,7 @@ fn size_that_fits(v: &NSView, width: CGFloat, height: CGFloat) -> Size<f32> {
 impl Component for Flex {
     fn setup(self: Box<Self>, ctx: &mut SetupContext) {
         let Self {
+            surface,
             props,
             children,
             modifier,
@@ -446,6 +447,10 @@ impl Component for Flex {
             )
             .setup_in_component(ctx)
         };
+
+        if let Some(surface) = surface {
+            super::surface::bind(ctx, my_view.clone().into_super().into_super(), surface);
+        }
 
         let my_view_weak = Weak::from_retained(&my_view);
         // Re-layout when a signal read during layout (e.g. a modifier) changes.

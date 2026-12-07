@@ -395,6 +395,7 @@ fn measure_native_view(
 impl Component for Flex {
     fn setup(self: Box<Self>, ctx: &mut SetupContext) {
         let Self {
+            surface,
             props,
             children,
             modifier,
@@ -431,6 +432,10 @@ impl Component for Flex {
             &super::VIEW_REGISTRY_KEY,
         )
         .setup_in_component(ctx);
+
+        if let Some(surface) = surface {
+            super::surface::bind(ctx, flex_view.clone().upcast(), surface);
+        }
 
         ctx.create_effect({
             let layout = layout.clone();

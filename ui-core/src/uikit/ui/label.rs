@@ -28,30 +28,8 @@ pub static PROP_FONT_SIZE: Prop<Label, Retained<UILabel>, f64> = Prop::new(|view
 pub static PROP_ALIGNMENT: Prop<Label, Retained<UILabel>, NSTextAlignment> =
     Prop::new(|view, alignment| view.setTextAlignment(alignment));
 
-static PROP_COLOR: Prop<Label, Retained<UILabel>, Color> = Prop::new(|view, color| {
-    use objc2::{ClassType, msg_send};
-    use objc2_ui_kit::UIColor;
-    let color: Retained<UIColor> = unsafe {
-        let class = UIColor::class();
-        match color {
-            Color::Label => msg_send![class, labelColor],
-            Color::SecondaryLabel => msg_send![class, secondaryLabelColor],
-            Color::Background => msg_send![class, systemBackgroundColor],
-            Color::SecondaryBackground => msg_send![class, secondarySystemBackgroundColor],
-            Color::Accent => msg_send![class, systemBlueColor],
-            Color::Destructive => msg_send![class, systemRedColor],
-            Color::Separator => msg_send![class, separatorColor],
-            Color::Rgba { r, g, b, a } => UIColor::colorWithRed_green_blue_alpha(
-                r.clamp(0.0, 1.0).into(),
-                g.clamp(0.0, 1.0).into(),
-                b.clamp(0.0, 1.0).into(),
-                a.clamp(0.0, 1.0).into(),
-            ),
-        }
-    };
-    unsafe {
-        view.setTextColor(Some(&color));
-    }
+static PROP_COLOR: Prop<Label, Retained<UILabel>, Color> = Prop::new(|view, color| unsafe {
+    view.setTextColor(Some(&native_color(color)));
 });
 
 static PROP_MAX_LINES: Prop<Label, Retained<UILabel>, Option<usize>> = Prop::new(|view, lines| {
@@ -127,5 +105,28 @@ impl crate::widgets::Label for Label {
                 TextAlignment::Trailing => NSTextAlignment::Right,
             }),
         )
+    }
+}
+
+pub(super) fn native_color(color: Color) -> Retained<objc2_ui_kit::UIColor> {
+    use objc2::{ClassType, msg_send};
+    use objc2_ui_kit::UIColor;
+    unsafe {
+        let class = UIColor::class();
+        match color {
+            Color::Label => msg_send![class, labelColor],
+            Color::SecondaryLabel => msg_send![class, secondaryLabelColor],
+            Color::Background => msg_send![class, systemBackgroundColor],
+            Color::SecondaryBackground => msg_send![class, secondarySystemBackgroundColor],
+            Color::Accent => msg_send![class, systemBlueColor],
+            Color::Destructive => msg_send![class, systemRedColor],
+            Color::Separator => msg_send![class, separatorColor],
+            Color::Rgba { r, g, b, a } => UIColor::colorWithRed_green_blue_alpha(
+                r.clamp(0.0, 1.0).into(),
+                g.clamp(0.0, 1.0).into(),
+                b.clamp(0.0, 1.0).into(),
+                a.clamp(0.0, 1.0).into(),
+            ),
+        }
     }
 }

@@ -6,7 +6,10 @@
 //! (`MeasureOverride` and `ArrangeOverride`), delegating directly to a Rust
 //! [`PanelLayout`].
 
-use naui_winui3::Microsoft::UI::Xaml::Controls::{IPanelFactory, IPanelFactory_Vtbl, Panel};
+use crate::widgets::surface::SurfaceSignal;
+use naui_winui3::Microsoft::UI::Xaml::Controls::{
+    Border, IPanelFactory, IPanelFactory_Vtbl, Panel,
+};
 use naui_winui3::Microsoft::UI::Xaml::{
     IFrameworkElementOverrides, IFrameworkElementOverrides_Impl, UIElement,
 };
@@ -16,7 +19,7 @@ use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
-use windows::Foundation::Size as WinSize;
+use windows::Foundation::{Rect, Size as WinSize};
 use windows_core::imp::WeakRefCount;
 use windows_core::{HSTRING, IInspectable_Vtbl, Result, implement};
 
@@ -46,6 +49,7 @@ struct ReactivePanelImpl {
     /// cycle between the native `Panel` and layout states that retain the
     /// `Panel` (or its containing `ScrollViewer`).
     layout: Weak<dyn PanelLayout>,
+    decoration: Option<Border>,
 }
 
 impl ChildClass for ReactivePanelImpl {
@@ -71,6 +75,9 @@ impl ChildClass for ReactivePanelImpl {
 
 impl IFrameworkElementOverrides_Impl for ReactivePanelImpl_Impl {
     fn MeasureOverride(&self, available_size: &WinSize) -> Result<WinSize> {
+        if let Some(decoration) = &self.decoration {
+            super::ignore_error(decoration.Measure(*available_size));
+        }
         Ok(self
             .layout
             .upgrade()
@@ -82,6 +89,14 @@ impl IFrameworkElementOverrides_Impl for ReactivePanelImpl_Impl {
             return Ok(*final_size);
         };
         let prev = IN_ARRANGE.replace(true);
+        if let Some(decoration) = &self.decoration {
+            super::ignore_error(decoration.Arrange(Rect {
+                X: 0.0,
+                Y: 0.0,
+                Width: final_size.Width,
+                Height: final_size.Height,
+            }));
+        }
         let result = layout.arrange(*final_size);
         IN_ARRANGE.set(prev);
         Ok(result)
@@ -99,10 +114,33 @@ impl IFrameworkElementOverrides_Impl for ReactivePanelImpl_Impl {
 /// Creates a custom WinUI `Panel` backed by `layout` and registers `layout` in
 /// the thread-local lookup table until `ctx`'s component is disposed.
 pub(crate) fn create_panel(ctx: &SetupContext, layout: Rc<dyn PanelLayout>) -> Panel {
+    create_styled_panel(ctx, layout, None)
+}
+
+pub(crate) fn create_styled_panel(
+    ctx: &SetupContext,
+    layout: Rc<dyn PanelLayout>,
+    surface: Option<SurfaceSignal>,
+) -> Panel {
+    let decoration = surface.as_ref().map(|_| {
+        let border = Border::new().expect("failed to create WinUI panel surface");
+        super::ignore_error(border.SetIsHitTestVisible(false));
+        border
+    });
     let panel = Compose::compose(ReactivePanelImpl {
         layout: Rc::downgrade(&layout),
+        decoration: decoration.clone(),
     })
     .expect("failed to compose WinUI Panel");
+
+    // WinUI Panel has no border or corner radius. Arrange the native
+    // decoration behind the layout children without wrapping them.
+    if let (Some(decoration), Some(surface)) = (decoration, surface) {
+        if let Ok(children) = panel.Children() {
+            super::ignore_error(children.InsertAt(0, &decoration));
+        }
+        super::surface::bind(ctx, panel.clone(), decoration, surface);
+    }
 
     let key = super::com_identity(&panel);
     ATTACHED_LAYOUTS.with(|map| {

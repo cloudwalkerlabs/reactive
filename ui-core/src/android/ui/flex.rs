@@ -257,6 +257,7 @@ pub(crate) fn display_density(ctx: &SetupContext) -> f32 {
 impl Component for Flex {
     fn setup(self: Box<Self>, ctx: &mut SetupContext) {
         let Self {
+            surface,
             props,
             children,
             modifier,
@@ -293,6 +294,10 @@ impl Component for Flex {
             &VIEW_REGISTRY_KEY,
         )
         .setup_in_component(ctx);
+
+        if let Some(surface) = surface {
+            super::surface::bind(ctx, layout.0.clone(), surface);
+        }
 
         ctx.create_effect({
             let state = state.clone();

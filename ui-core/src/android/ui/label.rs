@@ -26,20 +26,11 @@ const TEXT_ALIGNMENT_VIEW_START: i32 = 5;
 const TEXT_ALIGNMENT_VIEW_END: i32 = 6;
 
 static PROP_COLOR: Prop<Label, TextView, Color> = Prop::new(|view, color| {
-    let color = match color {
-        Color::Label => semantic_color(view, "textColorPrimary", 0xff000000),
-        Color::SecondaryLabel => semantic_color(view, "textColorSecondary", 0xff606060),
-        Color::Background => semantic_color(view, "colorBackground", 0xffffffff),
-        Color::SecondaryBackground => semantic_color(view, "colorBackgroundFloating", 0xfff6f6f6),
-        Color::Accent => semantic_color(view, "colorAccent", 0xff0067c0),
-        Color::Destructive => semantic_color(view, "colorError", 0xffb3261e),
-        Color::Separator => semantic_color(view, "colorControlNormal", 0xff808080),
-        Color::Rgba { .. } => {
-            let [r, g, b, a] = color.rgba8().unwrap();
-            u32::from_be_bytes([a, r, g, b])
-        }
-    };
-    view.call_void("setTextColor", "(I)V", &[JValue::Int(color as i32)]);
+    view.call_void(
+        "setTextColor",
+        "(I)V",
+        &[JValue::Int(native_color(view, color) as i32)],
+    );
 });
 
 static PROP_MAX_LINES: Prop<Label, TextView, Option<usize>> = Prop::new(|view, lines| {
@@ -195,4 +186,20 @@ pub(super) fn semantic_color(view: &JavaObject, attribute: &str, fallback: u32) 
         let _ = env.delete_local_ref(object);
     }
     value as u32
+}
+
+pub(super) fn native_color(view: &JavaObject, color: Color) -> u32 {
+    match color {
+        Color::Label => semantic_color(view, "textColorPrimary", 0xff000000),
+        Color::SecondaryLabel => semantic_color(view, "textColorSecondary", 0xff606060),
+        Color::Background => semantic_color(view, "colorBackground", 0xffffffff),
+        Color::SecondaryBackground => semantic_color(view, "colorBackgroundFloating", 0xfff6f6f6),
+        Color::Accent => semantic_color(view, "colorAccent", 0xff0067c0),
+        Color::Destructive => semantic_color(view, "colorError", 0xffb3261e),
+        Color::Separator => semantic_color(view, "colorControlNormal", 0xff808080),
+        Color::Rgba { .. } => {
+            let [r, g, b, a] = color.rgba8().unwrap();
+            u32::from_be_bytes([a, r, g, b])
+        }
+    }
 }

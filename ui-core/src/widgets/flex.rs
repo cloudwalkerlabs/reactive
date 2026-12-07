@@ -113,6 +113,7 @@ pub struct CommonFlex<N> {
     pub(crate) props: Box<dyn Signal<Value = FlexProps>>,
     pub(crate) children: Vec<BoxedComponent>,
     pub(crate) modifier: Modifier,
+    pub(crate) surface: Option<super::surface::SurfaceSignal>,
     pub(crate) phantom_data: PhantomData<N>,
 }
 
@@ -120,6 +121,7 @@ pub trait Flex: WithModifier + Component + 'static {
     fn new(props: impl Signal<Value = FlexProps> + 'static) -> Self;
 
     fn with_child<C: Component + 'static>(self, factory: impl FnOnce(FlexScope) -> C) -> Self;
+    fn surface_style(self, style: impl Signal<Value = super::SurfaceStyle> + 'static) -> Self;
 }
 
 impl<N> WithModifier for CommonFlex<N> {
@@ -138,12 +140,18 @@ where
             props: Box::new(props),
             children: Default::default(),
             modifier: Default::default(),
+            surface: None,
             phantom_data: Default::default(),
         }
     }
 
     fn with_child<C: Component + 'static>(mut self, factory: impl FnOnce(FlexScope) -> C) -> Self {
         self.children.push(Box::new(factory(FlexScope)));
+        self
+    }
+
+    fn surface_style(mut self, style: impl Signal<Value = super::SurfaceStyle> + 'static) -> Self {
+        self.surface = Some(Box::new(style));
         self
     }
 }

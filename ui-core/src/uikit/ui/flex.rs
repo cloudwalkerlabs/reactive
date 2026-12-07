@@ -322,6 +322,7 @@ impl NativeViewRegistry<Retained<UIView>> for ViewRegistry {
 impl Component for Flex {
     fn setup(self: Box<Self>, ctx: &mut SetupContext) {
         let Self {
+            surface,
             props,
             children,
             modifier,
@@ -353,6 +354,10 @@ impl Component for Flex {
             &super::VIEW_REGISTRY_KEY,
         )
         .setup_in_component(ctx);
+
+        if let Some(surface) = surface {
+            super::surface::bind(ctx, view.clone().into_super(), surface);
+        }
 
         // Re-layout when a signal read during layout (e.g. a modifier) changes.
         let weak = Weak::from_retained(&view);

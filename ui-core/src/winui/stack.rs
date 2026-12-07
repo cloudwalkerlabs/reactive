@@ -2,7 +2,7 @@
 //! children overlap in component order, each at its fixed or measured size
 //! (clamped to the stack), placed by [`Alignment`].
 
-use super::panel::{PanelLayout, create_panel};
+use super::panel::{PanelLayout, create_styled_panel};
 use crate::widgets::{self, Alignment, Modifier, NativeView, NativeViewRegistry, StackLayout};
 use naui_winui3::Microsoft::UI::Xaml::Controls::Panel;
 use reactive_core::{
@@ -13,6 +13,7 @@ use std::rc::Rc;
 use windows::Foundation::{Rect, Size as WinSize};
 
 pub struct Stack {
+    surface: Option<crate::widgets::surface::SurfaceSignal>,
     children: Vec<BoxedComponent>,
     alignment: Option<Box<dyn Signal<Value = Alignment>>>,
 }
@@ -164,6 +165,7 @@ impl NativeViewRegistry<super::NativeViewHandle> for StackRegistry {
 impl widgets::Stack for Stack {
     fn new() -> Self {
         Self {
+            surface: None,
             children: Vec::new(),
             alignment: None,
         }
@@ -171,6 +173,14 @@ impl widgets::Stack for Stack {
 
     fn alignment(mut self, alignment: impl Signal<Value = Alignment> + 'static) -> Self {
         self.alignment = Some(Box::new(alignment));
+        self
+    }
+
+    fn surface_style(
+        mut self,
+        style: impl Signal<Value = crate::widgets::SurfaceStyle> + 'static,
+    ) -> Self {
+        self.surface = Some(Box::new(style));
         self
     }
 
@@ -183,6 +193,7 @@ impl widgets::Stack for Stack {
 impl Component for Stack {
     fn setup(self: Box<Self>, ctx: &mut SetupContext) {
         let Self {
+            surface,
             children,
             alignment,
         } = *self;
@@ -203,7 +214,7 @@ impl Component for Stack {
             tracker,
         });
 
-        let panel = create_panel(ctx, state.clone());
+        let panel = create_styled_panel(ctx, state.clone(), surface);
         *panel_slot.borrow_mut() = Some(panel.clone());
         *state.panel.borrow_mut() = Some(panel.clone());
 

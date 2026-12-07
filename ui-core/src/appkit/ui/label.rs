@@ -33,23 +33,7 @@ pub static PROP_FONT_SIZE: Prop<Label, Retained<NSTextField>, f64> = Prop::new(|
 });
 
 static PROP_COLOR: Prop<Label, Retained<NSTextField>, Color> = Prop::new(|view, color| {
-    use objc2_app_kit::NSColor;
-    let color = match color {
-        Color::Label => NSColor::labelColor(),
-        Color::SecondaryLabel => NSColor::secondaryLabelColor(),
-        Color::Background => NSColor::windowBackgroundColor(),
-        Color::SecondaryBackground => NSColor::controlBackgroundColor(),
-        Color::Accent => NSColor::controlAccentColor(),
-        Color::Destructive => NSColor::systemRedColor(),
-        Color::Separator => NSColor::separatorColor(),
-        Color::Rgba { r, g, b, a } => NSColor::colorWithSRGBRed_green_blue_alpha(
-            r.clamp(0.0, 1.0).into(),
-            g.clamp(0.0, 1.0).into(),
-            b.clamp(0.0, 1.0).into(),
-            a.clamp(0.0, 1.0).into(),
-        ),
-    };
-    view.setTextColor(Some(&color));
+    view.setTextColor(Some(&native_color(color)));
 });
 
 static PROP_MAX_LINES: Prop<Label, Retained<NSTextField>, Option<usize>> =
@@ -127,5 +111,24 @@ impl crate::widgets::Label for Label {
                 TextAlignment::Trailing => NSTextAlignment::Right,
             }),
         )
+    }
+}
+
+pub(super) fn native_color(color: Color) -> Retained<objc2_app_kit::NSColor> {
+    use objc2_app_kit::NSColor;
+    match color {
+        Color::Label => NSColor::labelColor(),
+        Color::SecondaryLabel => NSColor::secondaryLabelColor(),
+        Color::Background => NSColor::windowBackgroundColor(),
+        Color::SecondaryBackground => NSColor::controlBackgroundColor(),
+        Color::Accent => NSColor::controlAccentColor(),
+        Color::Destructive => NSColor::systemRedColor(),
+        Color::Separator => NSColor::separatorColor(),
+        Color::Rgba { r, g, b, a } => NSColor::colorWithSRGBRed_green_blue_alpha(
+            r.clamp(0.0, 1.0).into(),
+            g.clamp(0.0, 1.0).into(),
+            b.clamp(0.0, 1.0).into(),
+            a.clamp(0.0, 1.0).into(),
+        ),
     }
 }

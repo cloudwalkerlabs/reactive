@@ -79,19 +79,7 @@ impl widgets::Label for Label {
             #[allow(deprecated)]
             style.add_provider(&provider, gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION);
             ctx.create_effect(move |_, _| {
-                let value = match color.read() {
-                    Color::Label => "@theme_fg_color".to_string(),
-                    Color::SecondaryLabel => "alpha(@theme_fg_color, 0.65)".to_string(),
-                    Color::Background => "@theme_bg_color".to_string(),
-                    Color::SecondaryBackground => "@theme_base_color".to_string(),
-                    Color::Accent => "@theme_selected_bg_color".to_string(),
-                    Color::Destructive => "@error_color".to_string(),
-                    Color::Separator => "alpha(@theme_fg_color, 0.25)".to_string(),
-                    value @ Color::Rgba { .. } => {
-                        let [r, g, b, a] = value.rgba8().unwrap();
-                        format!("rgba({r}, {g}, {b}, {})", f32::from(a) / 255.0)
-                    }
-                };
+                let value = css_color(color.read());
                 provider.load_from_string(&format!("label {{ color: {value}; }}"));
             });
         })
@@ -118,5 +106,21 @@ impl widgets::Label for Label {
                 TextAlignment::Trailing => 1.0,
             }),
         )
+    }
+}
+
+pub(super) fn css_color(color: Color) -> String {
+    match color {
+        Color::Label => "@theme_fg_color".to_string(),
+        Color::SecondaryLabel => "alpha(@theme_fg_color, 0.65)".to_string(),
+        Color::Background => "@theme_bg_color".to_string(),
+        Color::SecondaryBackground => "@theme_base_color".to_string(),
+        Color::Accent => "@theme_selected_bg_color".to_string(),
+        Color::Destructive => "@error_color".to_string(),
+        Color::Separator => "alpha(@theme_fg_color, 0.25)".to_string(),
+        value @ Color::Rgba { .. } => {
+            let [r, g, b, a] = value.rgba8().unwrap();
+            format!("rgba({r}, {g}, {b}, {})", f32::from(a) / 255.0)
+        }
     }
 }

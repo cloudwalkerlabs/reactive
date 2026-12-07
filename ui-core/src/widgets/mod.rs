@@ -34,6 +34,7 @@ pub(crate) mod scroll_view;
 pub(crate) mod secure_input;
 mod slider;
 mod stack;
+pub(crate) mod surface;
 pub mod taffy;
 mod taffy_modifier;
 #[cfg(test)]
@@ -73,6 +74,7 @@ pub use scroll_view::{ScrollDirection, ScrollView};
 pub use secure_input::SecureInput;
 pub use slider::Slider;
 pub use stack::*;
+pub use surface::SurfaceStyle;
 pub use text_editor::*;
 pub use text_input::*;
 pub use toggle::Toggle;
