@@ -18,6 +18,7 @@ fn text_demo(ctx: &mut SetupContext) {
     let email = TextEditor::new(ctx, "");
     let email_focus = FocusHandle::new(ctx);
     let submitted = ctx.create_signal(String::new());
+    let password = TextEditor::new(ctx, "sample");
     let editor = TextEditor::new(ctx, "Hello, editor").with_edit_filter({
         let shout = shout.clone();
         move |_, edit| {
@@ -174,6 +175,11 @@ fn text_demo(ctx: &mut SetupContext) {
                     value => format!("Submitted: {value}"),
                 })
                 .font_size(13.0)
+            })
+            .with_child(move |_| {
+                SecureInput::new(password)
+                    .placeholder("Password")
+                    .modifier(Modifier::new().height(36usize))
             }),
     );
 }

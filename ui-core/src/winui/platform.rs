@@ -6,8 +6,10 @@ use super::image::{Image, WinImageCodec};
 use super::label::Label;
 use super::list::List;
 use super::picker::Picker;
+use super::pressable::Pressable;
 use super::progress_indicator::ProgressIndicator;
 use super::scroll_view::ScrollView;
+use super::secure_input::SecureInput;
 use super::slider::Slider;
 use super::stack::Stack;
 use super::text_input::TextInput;
@@ -24,10 +26,12 @@ impl Platform for WinUI {
 
     type ImageCodec = WinImageCodec;
     type Button = Button;
+    type Pressable = Pressable;
     type Divider = Divider;
     type Label = Label;
     type Image = Image;
     type ProgressIndicator = ProgressIndicator;
+    type SecureInput = SecureInput;
     type TextInput = TextInput;
     type Slider = Slider;
     type ScrollView = ScrollView;

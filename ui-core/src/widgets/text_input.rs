@@ -27,10 +27,12 @@ pub enum ReturnKey {
 }
 
 #[cfg(any(
+    test,
     feature = "android",
     feature = "appkit",
     feature = "gtk",
-    feature = "uikit"
+    feature = "uikit",
+    feature = "winui"
 ))]
 pub(crate) fn contains_line_break(text: &str) -> bool {
     text.contains(['\r', '\n', '\u{0085}', '\u{2028}', '\u{2029}'])

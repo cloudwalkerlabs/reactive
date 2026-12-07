@@ -1,5 +1,5 @@
 use super::{
-    Button, Divider, Flex, Image, ImageCodec, Label, List, NativeViewRegistry, Picker,
+    Button, Divider, Flex, Image, ImageCodec, Label, List, NativeViewRegistry, Picker, Pressable,
     ProgressIndicator, ScrollView, Slider, Stack, TextInput, Toggle, Window,
 };
 use reactive_core::{ContextKey, SetupContext};
@@ -122,11 +122,13 @@ pub trait Platform: 'static {
 
     type ImageCodec: ImageCodec;
     type Button: Button;
+    type Pressable: Pressable;
     type Divider: Divider;
     type Label: Label;
     type Image: Image<NativeHandle = <Self::ImageCodec as ImageCodec>::NativeHandle>;
     type ProgressIndicator: ProgressIndicator;
     type TextInput: TextInput;
+    type SecureInput: super::SecureInput;
     type Slider: Slider;
     type Toggle: Toggle;
     type Picker: Picker;

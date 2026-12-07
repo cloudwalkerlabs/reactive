@@ -30,7 +30,7 @@ use objc2::{ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, define_cl
 use objc2_foundation::{NSObjectProtocol, NSPoint, NSRange, NSString};
 use objc2_ui_kit::{
     UIColor, UIFont, UIKeyboardType, UILabel, UIReturnKeyType, UIScrollViewDelegate, UITextInput,
-    UITextInputDelegate, UITextInputTraits, UITextView, UITextViewDelegate,
+    UITextInputDelegate, UITextView, UITextViewDelegate,
 };
 use reactive_core::{Component, SetupContext, Signal};
 use std::cell::{Cell, OnceCell};
@@ -68,10 +68,11 @@ struct Shared {
     pasting: Cell<bool>,
 }
 
-#[derive(Default)]
 struct Ivars {
     shared: OnceCell<Shared>,
     report_focus: OnceCell<Box<dyn Fn(bool)>>,
+    keyboard: UIKeyboardType,
+    return_key: UIReturnKeyType,
 }
 
 define_class!(
@@ -84,6 +85,16 @@ define_class!(
     unsafe impl NSObjectProtocol for ReactiveTextView {}
 
     impl ReactiveTextView {
+        #[unsafe(method(keyboardType))]
+        fn keyboard_type(&self) -> UIKeyboardType {
+            self.ivars().keyboard
+        }
+
+        #[unsafe(method(returnKeyType))]
+        fn return_key_type(&self) -> UIReturnKeyType {
+            self.ivars().return_key
+        }
+
         #[unsafe(method(becomeFirstResponder))]
         fn become_first_responder(&self) -> bool {
             let focused = unsafe { msg_send![super(self), becomeFirstResponder] };
@@ -282,8 +293,15 @@ impl ReactiveTextView {
         editor: TextEditor,
         single_line: bool,
         submit: Option<Box<dyn Fn()>>,
+        keyboard: UIKeyboardType,
+        return_key: UIReturnKeyType,
     ) -> Retained<Self> {
-        let this = Self::alloc(mtm).set_ivars(Ivars::default());
+        let this = Self::alloc(mtm).set_ivars(Ivars {
+            shared: OnceCell::new(),
+            report_focus: OnceCell::new(),
+            keyboard,
+            return_key,
+        });
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
         let _ = this.ivars().shared.set(Shared {
             editor,
@@ -514,6 +532,22 @@ impl Component for TextInput {
             Some((key, callback)) => (key, Some(callback)),
             None => (ReturnKey::Default, None),
         };
+        let return_key = match return_key {
+            ReturnKey::Default => UIReturnKeyType::Default,
+            ReturnKey::Done => UIReturnKeyType::Done,
+            ReturnKey::Next => UIReturnKeyType::Next,
+            ReturnKey::Search => UIReturnKeyType::Search,
+            ReturnKey::Send => UIReturnKeyType::Send,
+            ReturnKey::Go => UIReturnKeyType::Go,
+        };
+        let keyboard = match keyboard {
+            KeyboardType::Default => UIKeyboardType::Default,
+            KeyboardType::Email => UIKeyboardType::EmailAddress,
+            KeyboardType::Number => UIKeyboardType::NumberPad,
+            KeyboardType::Decimal => UIKeyboardType::DecimalPad,
+            KeyboardType::Phone => UIKeyboardType::PhonePad,
+            KeyboardType::Url => UIKeyboardType::URL,
+        };
         let text_view = NativeView::from_parts(
             move |_| {
                 ReactiveTextView::new(
@@ -521,6 +555,8 @@ impl Component for TextInput {
                     editor,
                     single_line,
                     on_submit,
+                    keyboard,
+                    return_key,
                 )
             },
             |v| v.into_super().into_super().into_super(),
@@ -532,27 +568,6 @@ impl Component for TextInput {
 
         if single_line {
             text_view.textContainer().setMaximumNumberOfLines(1);
-            let key = match return_key {
-                ReturnKey::Default => UIReturnKeyType::Default,
-                ReturnKey::Done => UIReturnKeyType::Done,
-                ReturnKey::Next => UIReturnKeyType::Next,
-                ReturnKey::Search => UIReturnKeyType::Search,
-                ReturnKey::Send => UIReturnKeyType::Send,
-                ReturnKey::Go => UIReturnKeyType::Go,
-            };
-            text_view.setReturnKeyType(key);
-        }
-
-        if keyboard != KeyboardType::Default {
-            let keyboard = match keyboard {
-                KeyboardType::Default => UIKeyboardType::Default,
-                KeyboardType::Email => UIKeyboardType::EmailAddress,
-                KeyboardType::Number => UIKeyboardType::NumberPad,
-                KeyboardType::Decimal => UIKeyboardType::DecimalPad,
-                KeyboardType::Phone => UIKeyboardType::PhonePad,
-                KeyboardType::Url => UIKeyboardType::URL,
-            };
-            text_view.setKeyboardType(keyboard);
         }
 
         if enabled.is_some() || read_only.is_some() {

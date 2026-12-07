@@ -39,12 +39,20 @@ pub struct TextInput {
     font_size: Option<Box<dyn Signal<Value = f64>>>,
     focus: Option<FocusHandle>,
     single_line: bool,
+    secure: bool,
     submit: Option<(ReturnKey, Box<dyn Fn()>)>,
     keyboard: KeyboardType,
     placeholder: Option<Box<dyn Signal<Value = String>>>,
     enabled: Option<Box<dyn Signal<Value = bool>>>,
     read_only: Option<Box<dyn Signal<Value = bool>>>,
     modifier: Modifier,
+}
+
+impl TextInput {
+    pub(crate) fn secure(mut self) -> Self {
+        self.secure = true;
+        self
+    }
 }
 
 struct Shared {
@@ -349,6 +357,7 @@ impl Component for TextInput {
             font_size,
             focus,
             single_line,
+            secure,
             submit,
             keyboard,
             placeholder,
@@ -410,7 +419,9 @@ impl Component for TextInput {
             view.call_void("setInputSingleLine", "(I)V", &[JValue::Int(key)]);
         }
 
-        if keyboard != KeyboardType::Default {
+        if secure {
+            view.call_void("setSecureInput", "()V", &[]);
+        } else if keyboard != KeyboardType::Default {
             let hint = match keyboard {
                 KeyboardType::Default => 0,
                 KeyboardType::Email => 1,
@@ -482,6 +493,7 @@ impl crate::widgets::TextInput for TextInput {
             font_size: None,
             focus: None,
             single_line: false,
+            secure: false,
             submit: None,
             keyboard: KeyboardType::Default,
             placeholder: None,

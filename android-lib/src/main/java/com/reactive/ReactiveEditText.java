@@ -5,6 +5,7 @@ import android.text.Editable;
 import android.text.InputFilter;
 import android.text.InputType;
 import android.text.SpannableStringBuilder;
+import android.text.method.PasswordTransformationMethod;
 import android.text.Spanned;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -161,6 +162,11 @@ public final class ReactiveEditText extends EditText {
         if (handle != 0) {
             nativeFocusChanged(handle, focused);
         }
+    }
+
+    public void setSecureInput() {
+        setRawInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        setTransformationMethod(PasswordTransformationMethod.getInstance());
     }
 
     /**

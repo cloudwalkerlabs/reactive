@@ -73,6 +73,7 @@ pub mod ui {
     use ui_core::widgets::Platform;
 
     pub type Button = <DefaultPlatform as Platform>::Button;
+    pub type Pressable = <DefaultPlatform as Platform>::Pressable;
     pub type Divider = <DefaultPlatform as Platform>::Divider;
     pub type Flex = <DefaultPlatform as Platform>::Flex;
     pub type Image = <DefaultPlatform as Platform>::Image;
@@ -87,6 +88,7 @@ pub mod ui {
     pub type ScrollView = <DefaultPlatform as Platform>::ScrollView;
     pub type Stack = <DefaultPlatform as Platform>::Stack;
     pub type TextInput = <DefaultPlatform as Platform>::TextInput;
+    pub type SecureInput = <DefaultPlatform as Platform>::SecureInput;
     pub type Window = <DefaultPlatform as Platform>::Window;
 }
 
@@ -110,8 +112,8 @@ pub mod prelude {
     };
     pub use ui_core::widgets::{
         Button as _, Divider as _, Flex as _, Image as _, ImageCodec as _, Label as _, List as _,
-        Picker as _, ProgressIndicator as _, ScrollView as _, Slider as _, Stack as _,
-        TextInput as _, Toggle as _, Window as _,
+        Picker as _, Pressable as _, ProgressIndicator as _, ScrollView as _, SecureInput as _,
+        Slider as _, Stack as _, TextInput as _, Toggle as _, Window as _,
     };
 }
 

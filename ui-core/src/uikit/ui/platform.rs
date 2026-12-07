@@ -5,8 +5,10 @@ use super::image::{Image, UIImageCodec};
 use super::label::Label;
 use super::list::ListView;
 use super::picker::Picker;
+use super::pressable::Pressable;
 use super::progress_indicator::ProgressIndicator;
 use super::scroll_view::ScrollView;
+use super::secure_input::SecureInput;
 use super::slider::Slider;
 use super::stack::Stack;
 use super::text_view::TextInput;
@@ -25,10 +27,12 @@ impl Platform for UIKit {
 
     type ImageCodec = UIImageCodec;
     type Button = Button;
+    type Pressable = Pressable;
     type Divider = Divider;
     type Label = Label;
     type Image = Image;
     type ProgressIndicator = ProgressIndicator;
+    type SecureInput = SecureInput;
     type TextInput = TextInput;
     type Slider = Slider;
     type ScrollView = ScrollView;

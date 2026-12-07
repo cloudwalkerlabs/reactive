@@ -278,6 +278,13 @@ pub(crate) fn invalidate_layout(view: &NSView) {
             None => {
                 parent.invalidateIntrinsicContentSize();
                 parent.setNeedsLayout(true);
+                if parent
+                    .downcast_ref::<super::pressable::PressableButton>()
+                    .is_some()
+                {
+                    current = unsafe { parent.superview() };
+                    continue;
+                }
                 if let Some(scroll) = parent.enclosingScrollView()
                     && let Some(scroll) =
                         scroll.downcast_ref::<super::scroll_view::ReactiveScrollView>()

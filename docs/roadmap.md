@@ -83,15 +83,15 @@ The layout model is the heart of the framework, so it comes before widget breadt
 
 Everything needed to build and ship a real multi-screen app rather than single-screen demos. Research docs capture the proposed Rust APIs, platform mappings and repo integration details.
 
-- [ ] **Forms, focus and everyday controls** ([forms-and-interaction.md](./forms-and-interaction.md)):
+- [x] **Forms, focus and everyday controls** ([forms-and-interaction.md](./forms-and-interaction.md)):
   - [x] `TextInput` placeholder, enabled and read-only state on all five backends.
   - [x] App-owned `FocusHandle` (`is_focused`, `request_focus`, `blur`) for form navigation and dismissing mobile keyboards.
   - [x] Native `Toggle` (switch) and `Divider` (separator) on all five backends.
   - [x] Single-line text entry and return-key submission. Keyboard hints on Android, UIKit, and GTK.
-  - [ ] Secure text entry.
+  - [x] `SecureInput` with a native password field and `TextEditor` text on all five backends.
   - [x] Non-virtualized `ScrollView` with a retained child subtree on all five backends.
   - [x] Native `Picker` with reactive choices and selection on all five backends.
-  - [ ] Tappable rows/cards (`Pressable` or custom-content `Button`).
+  - [x] `Pressable` for native button behavior around custom row or card content.
 - [ ] **Styling, theming and mobile insets** ([styling-and-insets.md](./styling-and-insets.md)):
   - Semantic `Color` + reactive `COLOR_SCHEME` (Light/Dark) context signal.
   - Extend existing widgets: `Label` (`color`, `font_weight`, `max_lines`/ellipsis), `Button` (`role`), `Image` (`content_fit`), and container surface props (`background`, `corner_radius`, `border`, `opacity`) without introducing wrapper views.

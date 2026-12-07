@@ -33,6 +33,9 @@ pub(crate) fn invalidate_layout(view: &UIView) {
             && parent
                 .downcast_ref::<super::stack::ReactiveStackView>()
                 .is_none()
+            && parent
+                .downcast_ref::<super::pressable::PressableButton>()
+                .is_none()
         {
             break;
         }

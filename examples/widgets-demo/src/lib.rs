@@ -115,9 +115,15 @@ fn widgets_demo(ctx: &mut SetupContext) {
                     let next = alignment.clone();
                     Flex::new(row.into_signal())
                         .with_child(move |_| {
-                            Button::new("Next alignment", move || {
-                                next.update((next.read() + 1) % ALIGNMENTS.len())
-                            })
+                            Pressable::new(
+                                move |_| {
+                                    Flex::new(row.into_signal())
+                                        .modifier(Modifier::new().paddings(EdgeInsets::all(6)))
+                                        .with_child(|_| Label::new("Next alignment"))
+                                        .with_child(|_| Label::new("›"))
+                                },
+                                move || next.update((next.read() + 1) % ALIGNMENTS.len()),
+                            )
                         })
                         .with_child(move |_| {
                             let selection = alignment.clone().map_value(Some);
