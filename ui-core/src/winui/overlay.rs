@@ -19,12 +19,40 @@ use windows_future::AsyncOperationCompletedHandler;
 
 struct AlertDispatch {
     open: StoredSignal<bool>,
-    active: Rc<RefCell<Option<ContentDialog>>>,
+    active: Rc<RefCell<Option<(usize, ContentDialog)>>>,
     primary: Option<AlertAction>,
     secondary: Option<AlertAction>,
     cancel: Option<AlertAction>,
     chosen_overflow: Rc<RefCell<Option<AlertAction>>>,
     overflow_ids: Vec<usize>,
+}
+
+/// Completes a presentation only if `id` is still the active presentation.
+/// Returns `true` when `id` matched and cleared `active`, or `false` when
+/// another presentation has already replaced it (or it was already closed).
+fn take_if_active<D>(active: &RefCell<Option<(usize, D)>>, id: usize) -> Option<D> {
+    let mut slot = active.borrow_mut();
+    if slot.as_ref().is_some_and(|(current, _)| *current == id) {
+        slot.take().map(|(_, dialog)| dialog)
+    } else {
+        None
+    }
+}
+
+/// Rolls back a failed presentation. When `started` is `true` (e.g. `ShowAsync`
+/// succeeded but attaching the completion handler failed), `hide` is called on
+/// the presented dialog before dropping its handle.
+fn rollback_presentation<D>(
+    active: &RefCell<Option<(usize, D)>>,
+    id: usize,
+    started: bool,
+    hide: impl FnOnce(&D),
+) {
+    if let Some(dialog) = take_if_active(active, id)
+        && started
+    {
+        hide(&dialog);
+    }
 }
 
 thread_local! {
@@ -62,12 +90,15 @@ impl AlertPlatform for super::WinUI {
         let actions = Rc::new(alert.resolved_actions());
         let title = alert.title;
         let message = alert.message;
-        let active: Rc<RefCell<Option<ContentDialog>>> = Rc::new(RefCell::new(None));
+        let active: Rc<RefCell<Option<(usize, ContentDialog)>>> = Rc::new(RefCell::new(None));
 
         ctx.on_cleanup({
             let active = active.clone();
             move || {
-                if let Some(dialog) = active.borrow_mut().take() {
+                if let Some((id, dialog)) = active.borrow_mut().take() {
+                    if let Some(dispatch) = ALERTS.with(|alerts| alerts.borrow_mut().remove(&id)) {
+                        clear_overflow_actions(&dispatch.overflow_ids);
+                    }
                     super::ignore_error(dialog.Hide());
                 }
             }
@@ -189,45 +220,64 @@ impl AlertPlatform for super::WinUI {
                     );
                 });
 
-                *active.borrow_mut() = Some(dialog.clone());
-                let presented = dialog.ShowAsync().and_then(|op| {
-                    op.SetCompleted(&AsyncOperationCompletedHandler::new(move |op, _| {
-                        if let Some(dispatch) =
-                            ALERTS.with(|alerts| alerts.borrow_mut().remove(&id))
-                        {
-                            clear_overflow_actions(&dispatch.overflow_ids);
-                            let was_active = dispatch.active.borrow_mut().take().is_some();
-                            if !was_active {
-                                return Ok(());
-                            }
-                            dispatch.open.update_if_changes(false);
-                            if let Some(action) = dispatch.chosen_overflow.borrow_mut().take() {
-                                (action.on_press)();
-                            } else if let Some(op) = op.as_ref()
-                                && let Ok(result) = op.GetResults()
-                            {
-                                let chosen = match result {
-                                    ContentDialogResult::Primary => dispatch.primary,
-                                    ContentDialogResult::Secondary => dispatch.secondary,
-                                    _ => dispatch.cancel,
-                                };
-                                if let Some(action) = chosen {
-                                    (action.on_press)();
+                *active.borrow_mut() = Some((id, dialog.clone()));
+                match dialog.ShowAsync() {
+                    Ok(op) => {
+                        if let Err(err) =
+                            op.SetCompleted(&AsyncOperationCompletedHandler::new(move |op, _| {
+                                if let Some(dispatch) =
+                                    ALERTS.with(|alerts| alerts.borrow_mut().remove(&id))
+                                {
+                                    clear_overflow_actions(&dispatch.overflow_ids);
+                                    if take_if_active(&dispatch.active, id).is_none() {
+                                        return Ok(());
+                                    }
+                                    dispatch.open.update_if_changes(false);
+                                    if let Some(action) =
+                                        dispatch.chosen_overflow.borrow_mut().take()
+                                    {
+                                        (action.on_press)();
+                                    } else if let Some(op) = op.as_ref()
+                                        && let Ok(result) = op.GetResults()
+                                    {
+                                        let chosen = match result {
+                                            ContentDialogResult::Primary => dispatch.primary,
+                                            ContentDialogResult::Secondary => dispatch.secondary,
+                                            _ => dispatch.cancel,
+                                        };
+                                        if let Some(action) = chosen {
+                                            (action.on_press)();
+                                        }
+                                    }
                                 }
-                            }
+                                Ok(())
+                            }))
+                        {
+                            tracing::warn!(
+                                ?err,
+                                "WinUI ContentDialog SetCompleted failed; hiding dialog"
+                            );
+                            ALERTS.with(|alerts| alerts.borrow_mut().remove(&id));
+                            clear_overflow_actions(&overflow_ids);
+                            rollback_presentation(&active, id, true, |d| {
+                                super::ignore_error(d.Hide());
+                            });
+                            open.update_if_changes(false);
                         }
-                        Ok(())
-                    }))
-                });
-                if let Err(err) = presented {
-                    tracing::warn!(?err, "WinUI ContentDialog presentation failed");
-                    ALERTS.with(|alerts| alerts.borrow_mut().remove(&id));
-                    clear_overflow_actions(&overflow_ids);
-                    let _ = active.borrow_mut().take();
-                    open.update_if_changes(false);
+                    }
+                    Err(err) => {
+                        tracing::warn!(?err, "WinUI ContentDialog ShowAsync failed");
+                        ALERTS.with(|alerts| alerts.borrow_mut().remove(&id));
+                        clear_overflow_actions(&overflow_ids);
+                        rollback_presentation(&active, id, false, |_| {});
+                        open.update_if_changes(false);
+                    }
                 }
             } else if !should_open && is_open {
-                if let Some(dialog) = active.borrow_mut().take() {
+                if let Some((id, dialog)) = active.borrow_mut().take() {
+                    if let Some(dispatch) = ALERTS.with(|alerts| alerts.borrow_mut().remove(&id)) {
+                        clear_overflow_actions(&dispatch.overflow_ids);
+                    }
                     super::ignore_error(dialog.Hide());
                 }
             }
@@ -267,22 +317,33 @@ impl SheetPlatform for super::WinUI {
                         .borrow_mut()
                         .insert(id, (dismissed.clone(), on_native_dismiss.clone()));
                 });
-                let presented = dialog.ShowAsync().and_then(|op| {
-                    op.SetCompleted(&AsyncOperationCompletedHandler::new(move |_, _| {
-                        if let Some((dismissed, on_dismiss)) =
-                            SHEETS.with(|sheets| sheets.borrow_mut().remove(&id))
-                            && !dismissed.replace(true)
+                match dialog.ShowAsync() {
+                    Ok(op) => {
+                        if let Err(err) =
+                            op.SetCompleted(&AsyncOperationCompletedHandler::new(move |_, _| {
+                                if let Some((dismissed, on_dismiss)) =
+                                    SHEETS.with(|sheets| sheets.borrow_mut().remove(&id))
+                                    && !dismissed.replace(true)
+                                {
+                                    on_dismiss();
+                                }
+                                Ok(())
+                            }))
                         {
-                            on_dismiss();
+                            tracing::warn!(?err, "WinUI sheet SetCompleted failed; hiding dialog");
+                            SHEETS.with(|sheets| sheets.borrow_mut().remove(&id));
+                            super::ignore_error(dialog.Hide());
+                            if !dismissed.replace(true) {
+                                on_native_dismiss();
+                            }
                         }
-                        Ok(())
-                    }))
-                });
-                if let Err(err) = presented {
-                    tracing::warn!(?err, "WinUI sheet ContentDialog presentation failed");
-                    SHEETS.with(|sheets| sheets.borrow_mut().remove(&id));
-                    if !dismissed.replace(true) {
-                        on_native_dismiss();
+                    }
+                    Err(err) => {
+                        tracing::warn!(?err, "WinUI sheet ShowAsync failed");
+                        SHEETS.with(|sheets| sheets.borrow_mut().remove(&id));
+                        if !dismissed.replace(true) {
+                            on_native_dismiss();
+                        }
                     }
                 }
                 WinUISheetHandle {
@@ -366,5 +427,40 @@ impl ContextMenuPlatform for super::WinUI {
             &super::VIEW_REGISTRY_KEY,
         )
         .setup_in_component(ctx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rollback_hides_dialog_only_when_presentation_started() {
+        let active: RefCell<Option<(usize, &'static str)>> = RefCell::new(Some((1, "A")));
+        let mut hidden = Vec::new();
+        rollback_presentation(&active, 1, false, |d| hidden.push(*d));
+        assert!(active.borrow().is_none());
+        assert!(hidden.is_empty());
+
+        *active.borrow_mut() = Some((2, "B"));
+        rollback_presentation(&active, 2, true, |d| hidden.push(*d));
+        assert!(active.borrow().is_none());
+        assert_eq!(hidden, vec!["B"]);
+    }
+
+    #[test]
+    fn delayed_completion_of_closed_dialog_does_not_clear_reopened_dialog() {
+        let active: RefCell<Option<(usize, &'static str)>> = RefCell::new(Some((1, "A")));
+        // Programmatically close A and reopen B before A's completion fires.
+        assert_eq!(take_if_active(&active, 1), Some("A"));
+        *active.borrow_mut() = Some((2, "B"));
+
+        // Delayed completion for A arrives: must NOT clear B.
+        assert_eq!(take_if_active(&active, 1), None);
+        assert_eq!(*active.borrow(), Some((2, "B")));
+
+        // Completion for B arrives: clears B.
+        assert_eq!(take_if_active(&active, 2), Some("B"));
+        assert!(active.borrow().is_none());
     }
 }

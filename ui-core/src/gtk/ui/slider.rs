@@ -125,6 +125,8 @@ mod tests {
     #[derive(Clone, Default)]
     struct FakeScale(Rc<RefCell<FakeScaleInner>>);
 
+    impl crate::widgets::NativeAccessibility for FakeScale {}
+
     #[derive(Default)]
     struct FakeScaleInner {
         lower: f64,
