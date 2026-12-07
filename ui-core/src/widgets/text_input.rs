@@ -1,4 +1,4 @@
-use crate::widgets::{TextEditor, WithModifier};
+use crate::widgets::{FocusHandle, TextEditor, WithModifier};
 use reactive_core::{Component, Signal};
 
 /// An editable text view that projects a [`TextEditor`].
@@ -11,4 +11,7 @@ pub trait TextInput: Component + WithModifier + Sized + 'static {
     fn new(editor: TextEditor) -> Self;
 
     fn font_size(self, size: impl Signal<Value = f64> + 'static) -> Self;
+
+    /// Connects app-owned keyboard focus to this input.
+    fn focus(self, focus: FocusHandle) -> Self;
 }

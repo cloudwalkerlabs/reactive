@@ -21,7 +21,8 @@
 
 use crate::encoding::{byte_to_codepoint, codepoint_to_byte};
 use crate::widgets::{
-    Edit, EditOrigin, Modifier, NativeView, Selection, TextEditor, TextInput, WithModifier,
+    Edit, EditOrigin, FocusHandle, Modifier, NativeView, Selection, TextEditor, TextInput,
+    WithModifier,
 };
 use gtk4::prelude::*;
 use reactive_core::{Component, SetupContext, Signal};
@@ -31,6 +32,7 @@ use std::rc::{Rc, Weak};
 pub struct GtkTextInputWidget {
     editor: TextEditor,
     font_size: Option<Box<dyn Signal<Value = f64>>>,
+    focus: Option<FocusHandle>,
     modifier: Modifier,
 }
 
@@ -223,6 +225,7 @@ impl Component for GtkTextInputWidget {
         let Self {
             editor,
             font_size,
+            focus,
             modifier,
         } = *self;
 
@@ -234,6 +237,25 @@ impl Component for GtkTextInputWidget {
             &super::VIEW_REGISTRY_KEY,
         )
         .setup_in_component(ctx);
+
+        if let Some(focus) = focus {
+            let view = text_view.clone();
+            if let Some(report) = focus.bind(ctx, move |focused| {
+                if focused {
+                    view.grab_focus();
+                } else if view.has_focus()
+                    && let Some(root) = view.root()
+                {
+                    root.set_focus(gtk4::Widget::NONE);
+                }
+            }) {
+                report(text_view.has_focus());
+                let handler =
+                    text_view.connect_has_focus_notify(move |view| report(view.has_focus()));
+                let view = text_view.clone();
+                ctx.on_cleanup(move || view.disconnect(handler));
+            }
+        }
 
         // The effect below owns `shared`, which owns the view and so the
         // buffer: the buffer's handlers hold it weakly, or they would keep
@@ -391,8 +413,14 @@ impl TextInput for GtkTextInputWidget {
         Self {
             editor,
             font_size: None,
+            focus: None,
             modifier: Modifier::default(),
         }
+    }
+
+    fn focus(mut self, focus: FocusHandle) -> Self {
+        self.focus = Some(focus);
+        self
     }
 
     fn font_size(mut self, size: impl Signal<Value = f64> + 'static) -> Self {

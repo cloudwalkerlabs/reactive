@@ -66,6 +66,28 @@ public final class ReactiveEditText extends EditText {
         applying = was;
     }
 
+    public void setInputFocused(boolean focused) {
+        InputMethodManager input = getContext().getSystemService(InputMethodManager.class);
+        if (focused) {
+            if (requestFocus() && input != null) {
+                input.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT);
+            }
+        } else if (hasFocus()) {
+            if (input != null) {
+                input.hideSoftInputFromWindow(getWindowToken(), 0);
+            }
+            clearFocus();
+        }
+    }
+
+    @Override
+    protected void onFocusChanged(boolean focused, int direction, android.graphics.Rect previous) {
+        super.onFocusChanged(focused, direction, previous);
+        if (handle != 0) {
+            nativeFocusChanged(handle, focused);
+        }
+    }
+
     /**
      * Rust is about to replay app edits. Any composition refers to the old
      * text, so drop it and make the input method start over.
@@ -192,6 +214,8 @@ public final class ReactiveEditText extends EditText {
     private static native void nativeSelectionChanged(long handle, int start, int end);
 
     private static native void nativeEndBatchEdit(long handle, boolean composing);
+
+    private static native void nativeFocusChanged(long handle, boolean focused);
 
     private static native void nativeRelease(long handle);
 }

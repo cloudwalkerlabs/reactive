@@ -13,6 +13,7 @@ fn app(ctx: &mut SetupContext) {
 
 fn text_demo(ctx: &mut SetupContext) {
     let shout = ctx.create_signal(false);
+    let focus = FocusHandle::new(ctx);
     let editor = TextEditor::new(ctx, "Hello, editor").with_edit_filter({
         let shout = shout.clone();
         move |_, edit| {
@@ -48,13 +49,36 @@ fn text_demo(ctx: &mut SetupContext) {
             })
             .with_child({
                 let editor = editor.clone();
+                let focus = focus.clone();
                 move |flex| {
-                    TextInput::new(editor).font_size(16.0).modifier(
-                        Modifier::new()
-                            .height(140usize)
-                            .with(flex.flex_shrink(), 0.0_f32),
-                    )
+                    TextInput::new(editor)
+                        .font_size(16.0)
+                        .focus(focus)
+                        .modifier(
+                            Modifier::new()
+                                .height(140usize)
+                                .with(flex.flex_shrink(), 0.0_f32),
+                        )
                 }
+            })
+            .with_child(move |_| {
+                let is_focused = focus.is_focused();
+                Flex::new(toolbar.into_signal())
+                    .with_child({
+                        let focus = focus.clone();
+                        move |_| Button::new("Focus editor", move || focus.request_focus())
+                    })
+                    .with_child(move |_| Button::new("Blur editor", move || focus.blur()))
+                    .with_child(move |_| {
+                        Label::new(move || {
+                            if is_focused.read() {
+                                "Focused"
+                            } else {
+                                "Unfocused"
+                            }
+                            .to_string()
+                        })
+                    })
             })
             .with_child({
                 let editor = editor.clone();

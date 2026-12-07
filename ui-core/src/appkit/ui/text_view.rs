@@ -13,7 +13,9 @@
 
 use super::flex::invalidate_layout;
 use crate::encoding::{byte_to_utf16_offset, utf16_to_byte_offset};
-use crate::widgets::{Edit, EditOrigin, Modifier, NativeView, Selection, TextEditor, WithModifier};
+use crate::widgets::{
+    Edit, EditOrigin, FocusHandle, Modifier, NativeView, Selection, TextEditor, WithModifier,
+};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
@@ -26,6 +28,7 @@ use std::ops::Range;
 pub struct TextInput {
     editor: TextEditor,
     font_size: Option<Box<dyn Signal<Value = f64>>>,
+    focus: Option<FocusHandle>,
     modifier: Modifier,
 }
 
@@ -44,6 +47,7 @@ struct Shared {
 #[derive(Default)]
 struct Ivars {
     shared: OnceCell<Shared>,
+    report_focus: OnceCell<Box<dyn Fn(bool)>>,
 }
 
 define_class!(
@@ -56,6 +60,25 @@ define_class!(
     unsafe impl NSObjectProtocol for ReactiveTextView {}
 
     impl ReactiveTextView {
+        #[unsafe(method(becomeFirstResponder))]
+        fn become_first_responder(&self) -> bool {
+            let focused = unsafe { msg_send![super(self), becomeFirstResponder] };
+            if focused && let Some(report) = self.ivars().report_focus.get() {
+                report(true);
+            }
+            focused
+        }
+
+        #[unsafe(method(resignFirstResponder))]
+        fn resign_first_responder(&self) -> bool {
+            let resigned = unsafe { msg_send![super(self), resignFirstResponder] };
+            if resigned && let Some(report) = self.ivars().report_focus.get() {
+                report(false);
+            }
+            resigned
+        }
+
+
         #[unsafe(method(setMarkedText:selectedRange:replacementRange:))]
         unsafe fn set_marked_text(
             &self,
@@ -150,6 +173,12 @@ impl ReactiveTextView {
         this.setAllowsUndo(false);
         this.setDelegate(Some(ProtocolObject::from_ref(&*this)));
         this
+    }
+
+    fn has_keyboard_focus(&self) -> bool {
+        self.window()
+            .and_then(|window| window.firstResponder())
+            .is_some_and(|responder| Retained::as_ptr(&responder).cast::<Self>() == self)
     }
 
     fn propose_edit(&self, range: NSRange, replacement: Option<&NSString>) -> bool {
@@ -294,6 +323,7 @@ impl Component for TextInput {
         let Self {
             editor,
             font_size,
+            focus,
             modifier,
         } = *self;
 
@@ -305,6 +335,23 @@ impl Component for TextInput {
             &super::VIEW_REGISTRY_KEY,
         )
         .setup_in_component(ctx);
+
+        if let Some(focus) = focus {
+            let view = text_view.clone();
+            let apply = move |focused| {
+                if let Some(window) = view.window() {
+                    if focused {
+                        window.makeFirstResponder(Some(&view));
+                    } else if view.has_keyboard_focus() {
+                        window.makeFirstResponder(None);
+                    }
+                }
+            };
+            if let Some(report) = focus.bind(ctx, apply) {
+                report(text_view.has_keyboard_focus());
+                let _ = text_view.ivars().report_focus.set(Box::new(report));
+            }
+        }
 
         if let Some(font_size) = font_size {
             let text_view = text_view.clone();
@@ -336,8 +383,14 @@ impl crate::widgets::TextInput for TextInput {
         Self {
             editor,
             font_size: None,
+            focus: None,
             modifier: Modifier::default(),
         }
+    }
+
+    fn focus(mut self, focus: FocusHandle) -> Self {
+        self.focus = Some(focus);
+        self
     }
 
     fn font_size(mut self, size: impl Signal<Value = f64> + 'static) -> Self {

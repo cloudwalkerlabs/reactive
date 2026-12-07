@@ -2,14 +2,16 @@
 
 use crate::Prop;
 use crate::encoding::{byte_to_utf16_offset, utf16_to_byte_offset};
-use crate::widgets::{self, Edit, EditOrigin, NativeView, Selection, TextEditor};
+use crate::widgets::{self, Edit, EditOrigin, FocusHandle, NativeView, Selection, TextEditor};
 use naui_winui3::Microsoft::UI::Xaml::Controls::{
     TextBox, TextChangedEventArgs, TextChangedEventHandler, TextCompositionEndedEventArgs,
     TextCompositionStartedEventArgs,
 };
-use naui_winui3::Microsoft::UI::Xaml::{RoutedEventArgs, RoutedEventHandler, TextWrapping};
+use naui_winui3::Microsoft::UI::Xaml::{
+    FocusState, RoutedEventArgs, RoutedEventHandler, TextWrapping,
+};
 use reactive_core::Signal;
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 use windows::Foundation::TypedEventHandler;
 use windows_core::{IInspectable, Ref};
@@ -27,6 +29,7 @@ struct TextInputState {
     last_revision: Cell<u64>,
     suppress: Cell<bool>,
     composing: Cell<bool>,
+    report_focus: OnceCell<Box<dyn Fn(bool)>>,
 }
 
 impl TextInputState {
@@ -197,6 +200,14 @@ fn with_state(id: usize, f: impl FnOnce(&TextInputState)) {
     }
 }
 
+fn focus_changed(id: usize, focused: bool) {
+    with_state(id, |state| {
+        if let Some(report) = state.report_focus.get() {
+            report(focused);
+        }
+    });
+}
+
 fn remove_state(id: usize) {
     STATES.with(|slots| {
         if let Some(slot) = slots.borrow_mut().get_mut(id) {
@@ -227,6 +238,7 @@ impl widgets::TextInput for TextInput {
                     last_revision: Cell::new(initial.revision),
                     suppress: Cell::new(false),
                     composing: Cell::new(false),
+                    report_focus: OnceCell::new(),
                 });
                 let state_id = insert_state(Rc::clone(&state));
 
@@ -303,4 +315,54 @@ impl widgets::TextInput for TextInput {
     fn font_size(self, size: impl Signal<Value = f64> + 'static) -> Self {
         self.bind(PROP_FONT_SIZE, size)
     }
+
+    fn focus(self, focus: FocusHandle) -> Self {
+        self.bind_setup(move |textbox, ctx| {
+            let Some(id) = STATES.with(|slots| {
+                slots
+                    .borrow()
+                    .iter()
+                    .position(|slot| slot.as_ref().is_some_and(|state| state.textbox == textbox))
+            }) else {
+                return;
+            };
+            let view = textbox.clone();
+            let Some(report) = focus.bind(ctx, move |focused| {
+                if focused {
+                    super::ignore_error(view.Focus(FocusState::Programmatic));
+                } else if has_focus(&view) && view.IsEnabled().unwrap_or(false) {
+                    // XAML moves focus when the current control becomes disabled.
+                    super::ignore_error(view.SetIsEnabled(false));
+                    super::ignore_error(view.SetIsEnabled(true));
+                }
+            }) else {
+                return;
+            };
+            report(has_focus(&textbox));
+            with_state(id, |state| {
+                let _ = state.report_focus.set(Box::new(report));
+            });
+            let got = textbox.GotFocus(&RoutedEventHandler::new(move |_, _| {
+                focus_changed(id, true);
+                Ok(())
+            }));
+            let lost = textbox.LostFocus(&RoutedEventHandler::new(move |_, _| {
+                focus_changed(id, false);
+                Ok(())
+            }));
+            ctx.on_cleanup(move || {
+                if let Ok(token) = got {
+                    super::ignore_error(textbox.RemoveGotFocus(token));
+                }
+                if let Ok(token) = lost {
+                    super::ignore_error(textbox.RemoveLostFocus(token));
+                }
+            });
+        })
+    }
+}
+
+fn has_focus(view: &TextBox) -> bool {
+    view.FocusState()
+        .is_ok_and(|state| state != FocusState::Unfocused)
 }

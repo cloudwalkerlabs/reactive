@@ -77,14 +77,17 @@ where
     }
 
     pub fn bind<FrameworkType: 'static, ValueType: 'static>(
-        mut self,
+        self,
         prop: Prop<FrameworkType, N, ValueType>,
         value: impl Signal<Value = ValueType> + 'static,
     ) -> Self {
-        self.prop_binders.push(Box::new(move |view: N, ctx| {
+        self.bind_setup(move |view, ctx| {
             prop.bind(ctx, view, value);
-        }));
+        })
+    }
 
+    pub(crate) fn bind_setup(mut self, setup: impl FnOnce(N, &mut SetupContext) + 'static) -> Self {
+        self.prop_binders.push(Box::new(setup));
         self
     }
 }

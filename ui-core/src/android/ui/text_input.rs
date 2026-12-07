@@ -18,7 +18,9 @@ use crate::android::JavaObject;
 use crate::android::app::register;
 use crate::android::java::env;
 use crate::encoding::{byte_to_utf16_offset, utf16_to_byte_offset};
-use crate::widgets::{Edit, EditOrigin, Modifier, NativeView, Selection, TextEditor, WithModifier};
+use crate::widgets::{
+    Edit, EditOrigin, FocusHandle, Modifier, NativeView, Selection, TextEditor, WithModifier,
+};
 use jni::JNIEnv;
 use jni::objects::{JClass, JString, JValue};
 use jni::sys::{jboolean, jint, jlong};
@@ -33,12 +35,14 @@ const CLASS: &str = "com/reactive/ReactiveEditText";
 pub struct TextInput {
     editor: TextEditor,
     font_size: Option<Box<dyn Signal<Value = f64>>>,
+    focus: Option<FocusHandle>,
     modifier: Modifier,
 }
 
 struct Shared {
     editor: TextEditor,
     view: OnceCell<EditTextView>,
+    report_focus: OnceCell<Box<dyn Fn(bool)>>,
     /// The editor revision the view shows. `None` until the first sync.
     synced: Cell<Option<u64>>,
     /// Set when a native edit was rejected or replaced. The input method
@@ -272,6 +276,17 @@ extern "system" fn native_end_batch_edit(
     unsafe { shared_from_handle(handle) }.end_batch_edit(composing != 0);
 }
 
+extern "system" fn native_focus_changed(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    focused: jboolean,
+) {
+    if let Some(report) = unsafe { shared_from_handle(handle) }.report_focus.get() {
+        report(focused != 0);
+    }
+}
+
 extern "system" fn native_release(_env: JNIEnv, _class: JClass, handle: jlong) {
     drop(unsafe { Box::from_raw(handle as *mut Rc<Shared>) });
 }
@@ -296,6 +311,11 @@ pub(crate) fn register_natives(env: &mut JNIEnv) {
                 "(JZ)V",
                 native_end_batch_edit as *mut c_void,
             ),
+            (
+                "nativeFocusChanged",
+                "(JZ)V",
+                native_focus_changed as *mut c_void,
+            ),
             ("nativeRelease", "(J)V", native_release as *mut c_void),
         ],
     );
@@ -306,12 +326,14 @@ impl Component for TextInput {
         let Self {
             editor,
             font_size,
+            focus,
             modifier,
         } = *self;
 
         let shared = Rc::new(Shared {
             editor,
             view: OnceCell::new(),
+            report_focus: OnceCell::new(),
             synced: Cell::new(None),
             overridden: Cell::new(false),
         });
@@ -343,6 +365,16 @@ impl Component for TextInput {
         )
         .setup_in_component(ctx);
 
+        if let Some(focus) = focus {
+            let focus_view = view.clone();
+            if let Some(report) = focus.bind(ctx, move |focused| {
+                focus_view.call_void("setInputFocused", "(Z)V", &[JValue::Bool(focused.into())]);
+            }) {
+                report(view.call("hasFocus", "()Z", &[]).z().expect("boolean"));
+                let _ = shared.report_focus.set(Box::new(report));
+            }
+        }
+
         if let Some(font_size) = font_size {
             ctx.create_effect(move |_, _| {
                 // Size in `sp`, so the user's font scale is respected.
@@ -373,8 +405,14 @@ impl crate::widgets::TextInput for TextInput {
         Self {
             editor,
             font_size: None,
+            focus: None,
             modifier: Modifier::default(),
         }
+    }
+
+    fn focus(mut self, focus: FocusHandle) -> Self {
+        self.focus = Some(focus);
+        self
     }
 
     fn font_size(mut self, size: impl Signal<Value = f64> + 'static) -> Self {
