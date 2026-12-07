@@ -600,6 +600,21 @@ impl ViewportModel {
             })
         )
     }
+
+    fn anchor_span(&self) -> Option<(f32, f32)> {
+        let anchor = self.anchor?;
+        if self.extents.is_empty() {
+            return None;
+        }
+        Some(self.item_span(anchor.index.min(self.extents.len() - 1)))
+    }
+}
+
+fn span_shifted(prev: Option<(f32, f32)>, next: Option<(f32, f32)>) -> bool {
+    match (prev, next) {
+        (Some((ps, pe)), Some((ns, ne))) => (ns - ps).abs() > 0.5 || (ne - pe).abs() > 0.5,
+        _ => false,
+    }
 }
 
 /// Coordinates [`ViewportModel`] with the host's layout passes, `ViewChanged`
@@ -641,8 +656,12 @@ impl ScrollCoordinator {
     }
 
     fn on_data_updated(&mut self, old_indices: &[Option<usize>], content_changed: &[bool]) {
+        let prev_span = self.model.anchor_span();
         self.model.remap(old_indices, content_changed);
         self.layout_dirty = true;
+        if span_shifted(prev_span, self.model.anchor_span()) {
+            self.pending_reconcile = true;
+        }
     }
 
     fn on_scroll_signal(&mut self) -> bool {
@@ -655,12 +674,9 @@ impl ScrollCoordinator {
     }
 
     fn on_measure_end(&mut self, measured: &[(usize, f32)]) -> f32 {
-        let prev_estimate = self.model.estimated;
+        let prev_span = self.model.anchor_span();
         self.model.record_measurements(measured);
-        if (self.model.estimated - prev_estimate).abs() > 0.5
-            && self.model.anchor.is_some()
-            && self.programmatic_move.is_none()
-        {
+        if span_shifted(prev_span, self.model.anchor_span()) && self.programmatic_move.is_none() {
             self.pending_reconcile = true;
         }
         self.model.total_extent()
@@ -699,12 +715,25 @@ impl ScrollCoordinator {
             self.pending_reconcile = true;
             true
         } else {
-            false
+            self.pending_reconcile
         };
 
         ViewChangedEffect {
             ranges,
             schedule_reconcile,
+        }
+    }
+
+    /// Feeds the outcome of the native `ChangeViewWithOptionalAnimation` call
+    /// back into the coordinator. If the view rejected the move (returned
+    /// `false` or an error), no `ViewChanged` completion is owed, so clear the
+    /// in-flight move and re-anchor to the live viewport offset so ordinary
+    /// anchoring and future reconciliations are not suppressed.
+    fn on_scroll_result(&mut self, started: bool, current_offset: f64, viewport: f64) {
+        if !started {
+            self.programmatic_move = None;
+            self.pending_reconcile = false;
+            self.model.on_user_scroll(current_offset, viewport);
         }
     }
 
@@ -945,23 +974,25 @@ impl<I: Clone + 'static, Comp: ListComparator<I> + 'static> ListPanelState<I, Co
                 }
             }
             ReconcileAction::ScrollTo { target, animated } => {
-                if let Ok(boxed) =
-                    PropertyValue::CreateDouble(target).and_then(|v| v.cast::<IReference<f64>>())
-                {
-                    let sv = self.scroll_viewer.borrow();
-                    if let Some(sv) = sv.as_ref() {
-                        match self.orientation {
-                            ListOrientation::Vertical => {
-                                let _ = sv
-                                    .ChangeViewWithOptionalAnimation(None, &boxed, None, !animated);
-                            }
-                            ListOrientation::Horizontal => {
-                                let _ = sv
-                                    .ChangeViewWithOptionalAnimation(&boxed, None, None, !animated);
-                            }
-                        }
-                    }
-                }
+                let started = PropertyValue::CreateDouble(target)
+                    .and_then(|v| v.cast::<IReference<f64>>())
+                    .ok()
+                    .and_then(|boxed| {
+                        let sv = self.scroll_viewer.borrow();
+                        let sv = sv.as_ref()?;
+                        let res =
+                            match self.orientation {
+                                ListOrientation::Vertical => sv
+                                    .ChangeViewWithOptionalAnimation(None, &boxed, None, !animated),
+                                ListOrientation::Horizontal => sv
+                                    .ChangeViewWithOptionalAnimation(&boxed, None, None, !animated),
+                            };
+                        res.ok()
+                    })
+                    .unwrap_or(false);
+                self.coord
+                    .borrow_mut()
+                    .on_scroll_result(started, current_offset, viewport);
             }
         }
     }
@@ -1669,5 +1700,129 @@ mod tests {
             ReconcileAction::Settled
         );
         assert!(!coord.model.has_active_request());
+    }
+
+    #[test]
+    fn coordinator_recovers_when_native_scroll_is_rejected() {
+        let mut coord = ScrollCoordinator::new(false);
+        let viewport = 480.0;
+        let row_h = 40.0;
+
+        let initial_indices = vec![None; 2_000];
+        let unchanged = vec![false; 2_000];
+        coord.on_data_updated(&initial_indices, &unchanged);
+        let ranges = coord.on_measure_begin(0.0, viewport as f32);
+        let measured: Vec<_> = ranges.iter().map(|i| (i, row_h)).collect();
+        coord.on_measure_end(&measured);
+        assert!(!coord.on_arrange_end());
+
+        // App requests an animated scroll_to(1000).
+        assert!(coord.on_scroll_signal());
+        let req = ScrollRequest {
+            index: 1_000,
+            align: ScrollAlign::Start,
+            animated: true,
+            offset: 0.0,
+        };
+        let max_offset = (coord.model.total_extent() as f64 - viewport).max(0.0);
+        assert_eq!(
+            coord.on_flush(0.0, viewport, max_offset, Some(req)),
+            ReconcileAction::MeasureDestination
+        );
+
+        let prep_ranges = coord.on_measure_begin(0.0, viewport as f32);
+        let measured: Vec<_> = prep_ranges.iter().map(|i| (i, row_h)).collect();
+        coord.on_measure_end(&measured);
+        assert!(coord.on_arrange_end());
+
+        let max_offset = (coord.model.total_extent() as f64 - viewport).max(0.0);
+        let target = coord.model.item_span(1_000).0 as f64;
+        assert_eq!(
+            coord.on_flush(0.0, viewport, max_offset, None),
+            ReconcileAction::ScrollTo {
+                target,
+                animated: true,
+            }
+        );
+
+        // Native ChangeView rejects the move (returns false or Err) — no
+        // ViewChanged callback will ever arrive.
+        coord.on_scroll_result(false, 0.0, viewport);
+        assert!(!coord.awaiting_animation_completion());
+        assert!(!coord.model.has_active_request());
+
+        // Ordinary user scrolling and estimate-shift anchoring must work
+        // immediately without being suppressed by the rejected move.
+        let user_offset = 20_000.0;
+        let scroll_effect = coord.on_view_changed(user_offset, viewport, false);
+        assert!(scroll_effect.ranges.contains(500));
+        let user_ranges = coord.on_measure_begin(user_offset as f32, viewport as f32);
+        let taller: Vec<_> = user_ranges.iter().map(|i| (i, 120.0)).collect();
+        coord.on_measure_end(&taller);
+        assert!(
+            coord.on_arrange_end(),
+            "ordinary viewport anchoring must schedule reconciliation after a rejected move"
+        );
+        let new_max = (coord.model.total_extent() as f64 - viewport).max(0.0);
+        let expected_anchor_offset = coord.model.item_span(500).0 as f64;
+        assert_eq!(
+            coord.on_flush(user_offset, viewport, new_max, None),
+            ReconcileAction::ScrollTo {
+                target: expected_anchor_offset,
+                animated: false,
+            }
+        );
+    }
+
+    #[test]
+    fn coordinator_reconciles_remapped_anchor_after_data_prepend_with_unchanged_estimate() {
+        let mut coord = ScrollCoordinator::new(false);
+        let viewport = 480.0;
+        let row_h = 40.0;
+
+        // Initial 2,000 uniform 40-DIP rows.
+        let initial_indices = vec![None; 2_000];
+        let unchanged = vec![false; 2_000];
+        coord.on_data_updated(&initial_indices, &unchanged);
+        let ranges = coord.on_measure_begin(0.0, viewport as f32);
+        let measured: Vec<_> = ranges.iter().map(|i| (i, row_h)).collect();
+        coord.on_measure_end(&measured);
+        assert!(!coord.on_arrange_end());
+
+        // User scrolls to index 500 (20,000 DIP).
+        let native_offset = 500.0 * row_h as f64;
+        let effect = coord.on_view_changed(native_offset, viewport, false);
+        assert!(effect.ranges.contains(500));
+        let ranges = coord.on_measure_begin(native_offset as f32, viewport as f32);
+        let measured: Vec<_> = ranges.iter().map(|i| (i, row_h)).collect();
+        coord.on_measure_end(&measured);
+        assert!(!coord.on_arrange_end());
+
+        // Prepend 100 uniform 40-DIP rows: index 500 remaps to index 600,
+        // while the row-size estimate stays 40.0 DIP.
+        let mut prepend_indices = vec![None; 100];
+        prepend_indices.extend((0..2_000).map(Some));
+        let prepend_changed = vec![false; 2_100];
+        coord.on_data_updated(&prepend_indices, &prepend_changed);
+
+        // Next measure & arrange run at the unchanged native offset (20,000 DIP),
+        // realizing 596..616 around the remapped anchor (index 600).
+        let ranges = coord.on_measure_begin(native_offset as f32, viewport as f32);
+        assert!(ranges.contains(600));
+        let measured: Vec<_> = ranges.iter().map(|i| (i, row_h)).collect();
+        coord.on_measure_end(&measured);
+        assert!(
+            coord.on_arrange_end(),
+            "arrange must schedule reconciliation when the remapped anchor's coordinate shifted"
+        );
+
+        let max_offset = (coord.model.total_extent() as f64 - viewport).max(0.0);
+        assert_eq!(
+            coord.on_flush(native_offset, viewport, max_offset, None),
+            ReconcileAction::ScrollTo {
+                target: 600.0 * row_h as f64,
+                animated: false,
+            }
+        );
     }
 }
