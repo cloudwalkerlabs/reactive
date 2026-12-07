@@ -41,5 +41,7 @@ impl Platform for Android {
         panic!("use ui_core::android_main! to start an Android app");
     }
 
-    fn register_back_handler(_on_back: impl FnMut() -> bool + 'static) {}
+    fn register_back_handler(on_back: impl FnMut() -> bool + 'static) {
+        super::super::app::register_back_handler(on_back);
+    }
 }

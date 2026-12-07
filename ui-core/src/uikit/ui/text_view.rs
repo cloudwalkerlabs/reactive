@@ -49,6 +49,8 @@ struct Shared {
     marking: Cell<bool>,
     /// Set when the delegate saw an edit while marked text was being set.
     proposed_while_marking: Cell<bool>,
+    /// Defer selection and composition callbacks until native insertion returns.
+    inserting: Cell<bool>,
 }
 
 #[derive(Default)]
@@ -71,6 +73,58 @@ define_class!(
         #[unsafe(method(undoManager))]
         fn undo_manager(&self) -> *mut AnyObject {
             std::ptr::null_mut()
+        }
+
+        #[unsafe(method(insertText:))]
+        fn insert_text(&self, text: &NSString) {
+            let shared = self.shared();
+            if shared.applying.get() || shared.inserting.get() {
+                unsafe { let _: () = msg_send![super(self), insertText: text]; }
+                return;
+            }
+
+            self.sync();
+            let composing = self.markedTextRange().is_some();
+            let before = self.text().to_string();
+            #[allow(deprecated)] // `selectedRanges` needs iOS 26.
+            let selection = self.selectedRange();
+            shared.inserting.set(true);
+            unsafe { let _: () = msg_send![super(self), insertText: text]; }
+            shared.inserting.set(false);
+
+            // UIKit can insert through UIKeyInput without invoking its delegate.
+            // Reconcile against the current model so delegate-mediated edits
+            // still pass through the filter exactly once.
+            let actual = self.text().to_string();
+            let expected = shared.editor.with_state_untracked(|state| state.text.clone());
+            if let Some(mut edit) = Edit::between(&expected, &actual) {
+                if !composing && expected == before {
+                    // Prefer the actual selection for insertions among repeated
+                    // characters, where a text diff alone cannot place the caret.
+                    let range = byte_range(&before, selection);
+                    let inserted = text.to_string();
+                    if actual.strip_prefix(&before[..range.start])
+                        .and_then(|tail| tail.strip_suffix(&before[range.end..]))
+                        == Some(inserted.as_str())
+                    {
+                        edit = Edit::new(range, inserted);
+                    }
+                }
+                let origin = if composing { EditOrigin::Composition } else { EditOrigin::User };
+                shared.editor.propose_edit(edit, origin);
+                shared.synced.set(Some(shared.editor.revision()));
+                let decided = shared.editor.with_state_untracked(|state| state.text.clone());
+                if let Some(correction) = Edit::between(&actual, &decided) {
+                    self.apply_edits(actual, [correction]);
+                }
+                self.show_selection();
+            }
+            if self.text().to_string() != before {
+                invalidate_layout(self);
+            }
+            if self.markedTextRange().is_none() {
+                self.end_composition();
+            }
         }
 
         #[unsafe(method(setMarkedText:selectedRange:))]
@@ -118,7 +172,9 @@ define_class!(
             unsafe {
                 let _: () = msg_send![super(self), unmarkText];
             }
-            self.end_composition();
+            if !self.shared().inserting.get() {
+                self.end_composition();
+            }
         }
     }
 
@@ -137,7 +193,7 @@ define_class!(
 
         #[unsafe(method(textViewDidChange:))]
         fn text_did_change(&self, _text_view: &UITextView) {
-            if self.shared().applying.get() {
+            if self.shared().applying.get() || self.shared().inserting.get() {
                 return;
             }
             if self.markedTextRange().is_none() {
@@ -149,7 +205,7 @@ define_class!(
         #[unsafe(method(textViewDidChangeSelection:))]
         fn did_change_selection(&self, _text_view: &UITextView) {
             let shared = self.shared();
-            if shared.applying.get() {
+            if shared.applying.get() || shared.inserting.get() {
                 return;
             }
             if self.sync() {
@@ -183,6 +239,7 @@ impl ReactiveTextView {
             applying: Cell::new(false),
             marking: Cell::new(false),
             proposed_while_marking: Cell::new(false),
+            inserting: Cell::new(false),
         });
         unsafe { this.setDelegate(Some(ProtocolObject::from_ref(&*this))) };
         this
@@ -353,7 +410,7 @@ impl ReactiveTextView {
 
 fn byte_range(text: &str, range: NSRange) -> Range<usize> {
     utf16_to_byte_offset(text, range.location)
-        ..utf16_to_byte_offset(text, range.location + range.length)
+        ..utf16_to_byte_offset(text, range.location.saturating_add(range.length))
 }
 
 fn utf16_range(text: &str, range: Range<usize>) -> NSRange {

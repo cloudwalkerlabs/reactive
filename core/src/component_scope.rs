@@ -71,6 +71,7 @@ impl ComponentScope {
 #[derive(Default)]
 pub struct ComponentScope {
     pub(crate) parent: Option<ComponentId>,
+    pub(crate) creation_order: u64,
     pub(crate) active_effects: Vec<Effect>,
     /// Closures with no signal deps and no future — can never be re-triggered,
     /// kept only so their captured state lives as long as the component.

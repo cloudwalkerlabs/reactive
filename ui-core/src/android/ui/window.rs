@@ -11,6 +11,13 @@ pub type Window = CommonWindow<JavaObject>;
 
 struct ContentRegistry(ContentFrame);
 
+pub(crate) fn install_registry(ctx: &SetupContext, frame: ContentFrame) {
+    ctx.set_static_context(
+        &VIEW_REGISTRY_KEY,
+        Rc::new(ContentRegistry(frame)) as Rc<dyn NativeViewRegistry<_>>,
+    );
+}
+
 impl NativeViewRegistry<JavaObject> for ContentRegistry {
     fn update_view(&self, _component_id: ComponentId, view: JavaObject, _modifier: Modifier) {
         let parent = view.call_object("getParent", "()Landroid/view/ViewParent;", &[]);
@@ -50,10 +57,7 @@ impl Component for Window {
 
         ctx.create_effect(move |_, _| activity.set_text("setTitle", &title.read()));
 
-        ctx.set_static_context(
-            &VIEW_REGISTRY_KEY,
-            Rc::new(ContentRegistry(frame)) as Rc<dyn NativeViewRegistry<_>>,
-        );
+        install_registry(ctx, frame);
         ctx.boxed_child(child);
     }
 }

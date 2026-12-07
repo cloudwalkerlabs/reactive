@@ -119,18 +119,18 @@ Implementations:
 
 Two-phase execution to avoid nested borrows:
 
-1. **Collect** — Traverse component tree DFS; partition effects into dirty/needs-poll/keep using dirty signal intersection
+1. **Collect** — Look up components subscribed to dirty signals, add components with woken futures, and visit these components in tree order
 2. **Execute** — Run dirty effects with `&ReactiveScope` available; poll in-flight futures via custom `Waker`; push effects back
 
 Effects are physically moved out of `ComponentScope.active_effects` via `extract_if` during tick, executed, then pushed back. No `Option`-wrapping needed.
 
-**Waker**: Each future gets a `FutureWaker` that sets an `Arc<AtomicBool>` flag and calls the scheduler waker (e.g., GCD on macOS).
+**Waker**: Each future gets a `FutureWaker` that sets an `Arc<AtomicBool>` flag, queues the owning component, and calls the scheduler waker (e.g., GCD on macOS).
 
 ### Dependency Tracking (`reactive_scope/trackers.rs`)
 
 **`FunctionTracker`** (`reactive_scope/effects.rs`, from `SetupContext::create_fn_tracking`) — tracks signals read by code outside any effect (platform layout passes) via `run_tracking(f)`. Reads accumulate across runs; when one changes, the tick clears the set and calls the callback once. State lives in `ComponentScope.fn_trackings` and dies with the component.
 
-**`DirtySignalSet`**: `Rc<RefCell<SortedVec<SignalId>>>` + waker. `mark_dirty(id)` adds ID and wakes scheduler.
+**`DirtySignalSet`** holds dirty signal IDs, the scheduler waker, and a reverse index from each signal to its subscribed components. Writes with no subscribers skip the scheduler wake.
 
 **`ActiveSignalTracker`**: Stack of `SortedVec<SignalId>` tracking contexts. `on_accessed(id)` records accesses. `run_tracking(f)` push/run/pop, returns accessed signals.
 

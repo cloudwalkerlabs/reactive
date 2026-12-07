@@ -27,6 +27,8 @@
 //! plus a `src/main.rs` containing `fn main() { my_app::run() }` for desktop.
 //! `cargo reactive new` generates both.
 
+mod diagnostics;
+
 /// The reactive runtime: signals, effects, components and control flow.
 pub use reactive_core as core;
 
@@ -95,10 +97,10 @@ pub mod prelude {
         SetupContext, Show, Signal, SignalExt, StoredSignal, Switch,
     };
     pub use ui_core::widgets::{
-        AlignContent, AlignItems, Alignment, CommonModifiers, EdgeInsets, Edit, EditDecision,
-        EditorState, FlexDirection, FlexProps, FlexUnit, FlexWrap, JustifyContent, LazyListBuilder,
-        ListComparator, ListData, ListOrientation, ListState, Modifier, Platform, ScrollAlign,
-        Selection, TextAlignment, TextEditor, WithModifier,
+        APP_LIFECYCLE, AlignContent, AlignItems, Alignment, AppLifecycle, CommonModifiers,
+        EdgeInsets, Edit, EditDecision, EditorState, FlexDirection, FlexProps, FlexUnit, FlexWrap,
+        JustifyContent, LazyListBuilder, ListComparator, ListData, ListOrientation, ListState,
+        Modifier, Platform, ScrollAlign, Selection, TextAlignment, TextEditor, WithModifier,
     };
     pub use ui_core::widgets::{
         Button as _, Flex as _, Image as _, ImageCodec as _, Label as _, List as _,
@@ -108,6 +110,9 @@ pub mod prelude {
 
 /// Declares the app's entry point. Call it once, in the crate root of the app
 /// library, with a `fn(&mut SetupContext)` that builds the component tree.
+/// Use `app!(state = setup_state, view = setup_view)` to initialize shared
+/// state once. Contexts provided during `setup_state` are visible to each view
+/// and retained across Android activity recreation and iOS scene reconnection.
 ///
 /// It generates:
 /// - `pub fn run()`, which starts the platform main loop and blocks until the
@@ -118,9 +123,16 @@ pub mod prelude {
 ///   calls.
 #[macro_export]
 macro_rules! app {
-    ($setup:expr) => {
-        fn __reactive_setup(ctx: &mut $crate::core::SetupContext) {
+    ($setup:expr $(,)?) => {
+        $crate::app!(state = |_| {}, view = $setup);
+    };
+    (state = $state:expr, view = $setup:expr $(,)?) => {
+        fn __reactive_state(ctx: &mut $crate::core::SetupContext) {
             $crate::__private::init();
+            ($state)(ctx)
+        }
+
+        fn __reactive_setup(ctx: &mut $crate::core::SetupContext) {
             ($setup)(ctx)
         }
 
@@ -131,7 +143,7 @@ macro_rules! app {
                 Some(id) => id,
                 None => ::std::concat!("rs.reactive.", ::std::env!("CARGO_PKG_NAME")),
             };
-            $crate::__private::run(ID, __reactive_setup)
+            $crate::__private::run_with_state(ID, __reactive_state, __reactive_setup)
         }
 
         #[cfg(target_os = "android")]
@@ -140,7 +152,13 @@ macro_rules! app {
             vm: *mut $crate::__private::jni::sys::JavaVM,
             _reserved: *mut ::std::ffi::c_void,
         ) -> $crate::__private::jni::sys::jint {
-            unsafe { $crate::__private::android_on_load(vm, __reactive_setup) }
+            unsafe {
+                $crate::__private::android_on_load_with_state(
+                    vm,
+                    __reactive_state,
+                    __reactive_setup,
+                )
+            }
         }
 
         #[cfg(target_os = "ios")]
@@ -160,9 +178,13 @@ pub mod __private {
     pub use ui_core::android::__jni as jni;
     #[cfg(target_os = "android")]
     pub use ui_core::android::on_load as android_on_load;
+    #[cfg(target_os = "android")]
+    pub use ui_core::android::on_load_with_state as android_on_load_with_state;
 
     /// Runs on the main thread before the app's setup function.
     pub fn init() {
+        static LOGGING: std::sync::Once = std::sync::Once::new();
+        LOGGING.call_once(super::diagnostics::install);
         #[cfg(feature = "tokio")]
         enter_tokio();
     }
@@ -186,7 +208,7 @@ pub mod __private {
     }
 
     #[cfg(any(target_os = "linux", all(target_os = "macos", feature = "gtk")))]
-    pub fn run(app_id: &str, setup: fn(&mut SetupContext)) {
+    pub fn run(app_id: &str, setup: impl FnOnce(&mut SetupContext) + 'static) {
         ui_core::gtk::run_app_with_id(app_id, setup);
     }
 
@@ -194,7 +216,26 @@ pub mod __private {
     // the UI is rebuilt on every connect.
     #[cfg(target_os = "ios")]
     pub fn run(_app_id: &str, setup: fn(&mut SetupContext)) {
+        init();
         ui_core::uikit::run_app_reconnectable(setup);
+    }
+
+    #[cfg(target_os = "ios")]
+    pub fn run_with_state(
+        _app_id: &str,
+        state: fn(&mut SetupContext),
+        view: fn(&mut SetupContext),
+    ) {
+        init();
+        ui_core::uikit::run_app_with_state(state, view);
+    }
+
+    #[cfg(not(target_os = "ios"))]
+    pub fn run_with_state(app_id: &str, state: fn(&mut SetupContext), view: fn(&mut SetupContext)) {
+        run(app_id, move |ctx| {
+            state(ctx);
+            ctx.child(view);
+        });
     }
 
     #[cfg(not(any(
@@ -202,7 +243,7 @@ pub mod __private {
         target_os = "ios",
         all(target_os = "macos", feature = "gtk")
     )))]
-    pub fn run(_app_id: &str, setup: fn(&mut SetupContext)) {
+    pub fn run(_app_id: &str, setup: impl FnOnce(&mut SetupContext) + 'static) {
         use ui_core::widgets::Platform;
         <crate::DefaultPlatform as Platform>::run_app(setup);
     }

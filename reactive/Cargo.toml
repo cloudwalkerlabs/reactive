@@ -15,10 +15,17 @@ tokio = ["dep:tokio"]
 [dependencies]
 reactive_core = { path = "../core", package = "core" }
 ui-core = { path = "../ui-core" }
+tracing-subscriber = "0.3.23"
 tokio = { version = "1.52.2", features = ["rt", "rt-multi-thread"], optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 ui-core = { path = "../ui-core", features = ["appkit"] }
+
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+tracing-oslog = "0.3.0"
+
+[target.'cfg(any(target_os = "ios", target_os = "android"))'.dependencies.tracing]
+version = "0.1.44"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ui-core = { path = "../ui-core", features = ["gtk"] }

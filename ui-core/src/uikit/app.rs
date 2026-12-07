@@ -2,12 +2,13 @@
 //!
 //! [`run_app`] stores the setup function and calls `UIApplicationMain` with
 //! `ReactiveAppDelegate`. Every connecting `UIWindowScene` gets its own
-//! [`ReactiveScope`], built by the setup function in
+//! component subtree, built by the setup function in
 //! `scene:willConnectToSession:options:` and disposed in `sceneDidDisconnect:`.
 //! Ticks run on the GCD main queue (see `crate::apple::app_loop`).
 
 use super::ui::WINDOW_SCENE;
-use crate::apple::app_loop::{AppLoop, TICK_WAKER};
+use crate::apple::app_loop::{AppLoop, TICK_WAKER, tick_now};
+use crate::widgets::{AppLifecycle, HostLifecycle, MobileLifecycle};
 use objc2::rc::{Allocated, Retained};
 use objc2::runtime::AnyObject;
 use objc2::{
@@ -20,7 +21,7 @@ use objc2_ui_kit::{
     UIWindowSceneDelegate,
 };
 use reactive_core::{ComponentId, ReactiveScope, SetupContext};
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;
 
 /// Name of the scene configuration returned by `ReactiveAppDelegate`; matches
@@ -37,6 +38,8 @@ enum AppSetup {
 }
 
 thread_local! {
+    static APP: OnceCell<AppState> = const { OnceCell::new() };
+    static STATE_SETUP: RefCell<Option<BoxedSetup>> = const { RefCell::new(None) };
     static APP_SETUP: RefCell<Option<AppSetup>> = const { RefCell::new(None) };
 }
 
@@ -60,18 +63,28 @@ fn take_setup() -> Option<BoxedSetup> {
 /// is nothing to rebuild it with and the new scene stays empty. Use
 /// [`run_app_reconnectable`] to rebuild the tree for every scene.
 pub fn run_app(setup: impl FnOnce(&mut SetupContext) + 'static) -> ! {
-    start(AppSetup::Once(Some(Box::new(setup))))
+    start(AppSetup::Once(Some(Box::new(setup))), |_| {})
 }
 
 /// Like [`run_app`], but runs `setup` again for every scene that connects,
 /// so the UI is rebuilt after iOS disconnects and reconnects the scene.
 pub fn run_app_reconnectable(setup: impl Fn(&mut SetupContext) + 'static) -> ! {
-    start(AppSetup::Reconnectable(Rc::new(setup)))
+    run_app_with_state(|_| {}, setup)
 }
 
-fn start(setup: AppSetup) -> ! {
+/// Builds app state once and mounts each scene as a child of that state.
+/// Values provided as contexts in `state` are visible in each scene setup.
+pub fn run_app_with_state(
+    state: impl FnOnce(&mut SetupContext) + 'static,
+    view: impl Fn(&mut SetupContext) + 'static,
+) -> ! {
+    start(AppSetup::Reconnectable(Rc::new(view)), state)
+}
+
+fn start(setup: AppSetup, state: impl FnOnce(&mut SetupContext) + 'static) -> ! {
     let mtm = MainThreadMarker::new().expect("run_app must be called on the main thread");
     APP_SETUP.with(|slot| *slot.borrow_mut() = Some(setup));
+    STATE_SETUP.with(|slot| *slot.borrow_mut() = Some(Box::new(state)));
 
     // UIKit looks both classes up by name, so register them first.
     let _ = ReactiveSceneDelegate::class();
@@ -121,9 +134,18 @@ define_class!(
     }
 );
 
-struct SceneState {
-    app_loop: AppLoop,
+struct AppState {
+    app_loop: Rc<AppLoop>,
     root: ComponentId,
+    scope: ReactiveScope,
+    lifecycle: Rc<MobileLifecycle>,
+}
+
+struct SceneState {
+    app_loop: Rc<AppLoop>,
+    root: ComponentId,
+    scope: ReactiveScope,
+    lifecycle: Rc<HostLifecycle>,
 }
 
 define_class!(
@@ -162,6 +184,26 @@ define_class!(
         fn scene_did_disconnect(&self, _scene: &UIScene) {
             self.disconnect();
         }
+
+        #[unsafe(method(sceneWillEnterForeground:))]
+        fn will_enter_foreground(&self, _scene: &UIScene) {
+            self.lifecycle_changed(AppLifecycle::Inactive);
+        }
+
+        #[unsafe(method(sceneDidBecomeActive:))]
+        fn did_become_active(&self, _scene: &UIScene) {
+            self.lifecycle_changed(AppLifecycle::Active);
+        }
+
+        #[unsafe(method(sceneWillResignActive:))]
+        fn will_resign_active(&self, _scene: &UIScene) {
+            self.lifecycle_changed(AppLifecycle::Inactive);
+        }
+
+        #[unsafe(method(sceneDidEnterBackground:))]
+        fn did_enter_background(&self, _scene: &UIScene) {
+            self.lifecycle_changed(AppLifecycle::Background);
+        }
     }
 
     unsafe impl UIWindowSceneDelegate for ReactiveSceneDelegate {}
@@ -185,27 +227,68 @@ impl ReactiveSceneDelegate {
         // A delegate serves one scene, but be safe if UIKit reuses it.
         self.disconnect();
 
-        let scope = ReactiveScope::default();
-        let app_loop = AppLoop::new(scope.clone(), self.mtm());
-        let mut ctx = SetupContext::new_root(&scope);
-        ctx.set_static_context(&WINDOW_SCENE, window_scene.retain());
-        ctx.set_static_context(&TICK_WAKER, app_loop.waker());
-        setup(&mut ctx);
+        let (scope, app_loop, app_root, app_lifecycle) = APP.with(|app| {
+            let app = app.get_or_init(|| {
+                let scope = ReactiveScope::default();
+                let app_loop = Rc::new(AppLoop::new(scope.clone(), self.mtm()));
+                let mut ctx = SetupContext::new_root(&scope);
+                ctx.set_static_context(&TICK_WAKER, app_loop.waker());
+                let lifecycle = MobileLifecycle::new(&ctx);
+                let state = STATE_SETUP.with(|slot| slot.borrow_mut().take());
+                if let Some(state) = state {
+                    state(&mut ctx);
+                }
+                AppState {
+                    app_loop,
+                    scope,
+                    root: ctx.component_id(),
+                    lifecycle,
+                }
+            });
+            (
+                app.scope.clone(),
+                app.app_loop.clone(),
+                app.root,
+                app.lifecycle.clone(),
+            )
+        });
+        let (root, lifecycle) = scope.setup_child(app_root, |ctx| {
+            let lifecycle = Rc::new(app_lifecycle.host(ctx));
+            ctx.set_static_context(&WINDOW_SCENE, window_scene.retain());
+            setup(ctx);
+            lifecycle
+        });
         app_loop.schedule_tick();
 
         self.ivars().replace(Some(SceneState {
             app_loop,
-            root: ctx.component_id(),
+            root,
+            scope,
+            lifecycle,
         }));
+    }
+
+    fn lifecycle_changed(&self, value: AppLifecycle) {
+        let Some((lifecycle, scope, waker)) = self.ivars().borrow().as_ref().map(|state| {
+            (
+                state.lifecycle.clone(),
+                state.scope.clone(),
+                state.app_loop.waker(),
+            )
+        }) else {
+            return;
+        };
+        lifecycle.update(value);
+        if value == AppLifecycle::Background {
+            tick_now(&scope, &waker);
+        }
     }
 
     fn disconnect(&self) {
         // Release the borrow before running cleanups, which are user code.
         let state = self.ivars().borrow_mut().take();
-        if let Some(state) = state
-            && let Some(scope) = state.app_loop.shutdown()
-        {
-            scope.dispose_component(state.root);
+        if let Some(state) = state {
+            state.scope.dispose_component(state.root);
         }
     }
 }

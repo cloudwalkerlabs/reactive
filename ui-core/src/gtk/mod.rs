@@ -1,46 +1,61 @@
 mod ui;
 pub use ui::*;
 
+use crate::widgets::{APP_LIFECYCLE, AppLifecycle};
 use gtk4::glib;
 use gtk4::prelude::*;
-use reactive_core::{ReactiveScope, SetupContext};
-use std::cell::{Cell, RefCell};
+use reactive_core::{ReactiveScope, SetupContext, StoredSignal};
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::task::{Context, RawWaker, RawWakerVTable, Waker};
+use std::sync::{Arc, Mutex};
+use std::task::{Context, Wake, Waker};
 
 struct AppState {
-    scope: ReactiveScope,
+    scope: Mutex<Option<glib::thread_guard::ThreadGuard<ReactiveScope>>>,
     tick_scheduled: AtomicBool,
 }
 
-fn schedule_tick(state: *mut AppState) {
-    let tick_scheduled = unsafe { &(*state).tick_scheduled };
-    if !tick_scheduled.swap(true, Ordering::SeqCst) {
-        let ptr = state as usize;
-        glib::idle_add_once(move || tick_callback(ptr as *mut AppState));
+impl AppState {
+    fn tick(self: &Arc<Self>) {
+        self.tick_scheduled.store(false, Ordering::Release);
+        let scope = self
+            .scope
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|guard| guard.get_ref().clone());
+        if let Some(scope) = scope {
+            let waker = Waker::from(self.clone());
+            scope.tick(&mut Context::from_waker(&waker));
+        }
     }
 }
 
-fn tick_callback(state: *mut AppState) {
-    let state = unsafe { &mut *state };
-    state.tick_scheduled.store(false, Ordering::SeqCst);
-    let waker = make_waker(state as *mut AppState);
-    let mut cx = Context::from_waker(&waker);
-    state.scope.tick(&mut cx);
+impl Wake for AppState {
+    fn wake(self: Arc<Self>) {
+        self.wake_by_ref();
+    }
+
+    fn wake_by_ref(self: &Arc<Self>) {
+        if !self.tick_scheduled.swap(true, Ordering::AcqRel) {
+            let state = self.clone();
+            glib::idle_add_once(move || state.tick());
+        }
+    }
 }
 
-fn make_waker(state: *mut AppState) -> Waker {
-    let ptr = state as *const ();
-    unsafe { Waker::from_raw(RawWaker::new(ptr, &WAKER_VTABLE)) }
+fn update_lifecycle(app: &gtk4::Application, lifecycle: &StoredSignal<AppLifecycle>) {
+    let windows = app.windows();
+    let value = if windows.iter().any(|window| window.is_active()) {
+        AppLifecycle::Active
+    } else if windows.iter().any(|window| window.is_visible()) {
+        AppLifecycle::Inactive
+    } else {
+        AppLifecycle::Background
+    };
+    lifecycle.update_if_changes(value);
 }
-
-static WAKER_VTABLE: RawWakerVTable = RawWakerVTable::new(
-    |ptr| RawWaker::new(ptr, &WAKER_VTABLE),
-    |ptr| schedule_tick(ptr as *mut AppState),
-    |ptr| schedule_tick(ptr as *mut AppState),
-    |_| {},
-);
 
 /// Start the GTK application with the default application ID. See
 /// [`run_app_with_id`].
@@ -60,27 +75,51 @@ pub fn run_app_with_id(application_id: &str, setup: impl FnOnce(&mut SetupContex
         .build();
 
     let setup = RefCell::new(Some(Box::new(setup) as Box<dyn FnOnce(&mut SetupContext)>));
-    let state_ptr: Rc<Cell<usize>> = Rc::new(Cell::new(0));
-    let state_ptr2 = Rc::clone(&state_ptr);
+    let state = Rc::new(RefCell::new(None));
+    let active_state = state.clone();
 
-    app.connect_activate(move |_app| {
+    app.connect_activate(move |app| {
         if let Some(setup_fn) = setup.borrow_mut().take() {
             let scope = ReactiveScope::default();
-            setup_fn(&mut SetupContext::new_root(&scope));
-            let state = Box::into_raw(Box::new(AppState {
-                scope,
+            let mut ctx = SetupContext::new_root(&scope);
+            let lifecycle = ctx.provide_context(&APP_LIFECYCLE, AppLifecycle::Inactive);
+            let root = ctx.component_id();
+            let on_window_added = lifecycle.clone();
+            app.connect_window_added(move |_, window| {
+                let lifecycle = on_window_added.clone();
+                let window_changed = move |window: &gtk4::Window| {
+                    if let Some(app) = window.application() {
+                        update_lifecycle(&app, &lifecycle);
+                    }
+                };
+                window.connect_is_active_notify(window_changed.clone());
+                window.connect_visible_notify(window_changed);
+            });
+            app.connect_window_removed({
+                let lifecycle = lifecycle.clone();
+                move |app, _| update_lifecycle(app, &lifecycle)
+            });
+            let scheduler = Arc::new(AppState {
+                scope: Mutex::new(Some(glib::thread_guard::ThreadGuard::new(scope.clone()))),
                 tick_scheduled: AtomicBool::new(false),
-            }));
-            state_ptr2.set(state as usize);
-            schedule_tick(state);
+            });
+            active_state.replace(Some(scheduler.clone()));
+            let shutdown_scheduler = scheduler.clone();
+            app.connect_shutdown(move |_| {
+                lifecycle.update_if_changes(AppLifecycle::Background);
+                shutdown_scheduler.tick();
+                scope.dispose_component(root);
+            });
+            setup_fn(&mut ctx);
+            scheduler.wake();
         }
     });
 
     app.run();
 
-    let ptr = state_ptr.get();
-    if ptr != 0 {
-        unsafe { drop(Box::from_raw(ptr as *mut AppState)) };
+    if let Some(scheduler) = state.borrow_mut().take() {
+        let scope = scheduler.scope.lock().unwrap().take();
+        drop(scope);
     }
 }
 

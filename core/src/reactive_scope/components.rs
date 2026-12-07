@@ -9,6 +9,8 @@ impl ReactiveScope {
         let mut data = self.0.borrow_mut();
         let mut component = ComponentScope::default();
         component.parent = parent;
+        component.creation_order = data.next_component_order;
+        data.next_component_order += 1;
         let component_id = data.components.insert(component);
         match parent.and_then(|p| data.components.get_mut(p)) {
             Some(parent_scope) => parent_scope.children.push(component_id),
@@ -24,6 +26,23 @@ impl ReactiveScope {
         let component = {
             let mut data = self.0.borrow_mut();
             let component = data.components.remove(id);
+            if let Some(component) = &component {
+                for effect in &component.active_effects {
+                    data.dirty_signals.update_subscriptions(
+                        id,
+                        &effect.signal_accessed,
+                        &Default::default(),
+                    );
+                }
+                for tracker in &component.fn_trackings {
+                    data.dirty_signals.update_subscriptions(
+                        id,
+                        &tracker.signals.take(),
+                        &Default::default(),
+                    );
+                }
+                data.ready_futures.lock().unwrap().remove(&id);
+            }
             // Unlink from the parent, unless the parent is going too. Without
             // this, a parent that outlives many children (a list recycling
             // rows) keeps their ids forever.
@@ -130,6 +149,19 @@ impl<'a> Iterator for AncestorIter<'a> {
 }
 
 impl ReactiveScopeData {
+    pub(super) fn order_path(&self, id: ComponentId) -> Option<SmallVec<[u64; 8]>> {
+        let mut path: SmallVec<_> = self
+            .ancestors_of(id)
+            .map(|owner| {
+                self.components
+                    .get(owner)
+                    .map(|component| component.creation_order)
+            })
+            .collect::<Option<_>>()?;
+        path.reverse();
+        Some(path)
+    }
+
     fn ancestors_of(&self, component_id: ComponentId) -> AncestorIter<'_> {
         AncestorIter {
             current: Some(component_id),

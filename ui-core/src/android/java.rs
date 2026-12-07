@@ -38,16 +38,15 @@ pub(crate) fn env() -> JNIEnv<'static> {
 /// Unwraps a JNI result. A pending Java exception is printed to logcat and
 /// cleared before panicking, so it never leaks into unrelated JNI calls.
 pub(crate) fn check<T>(env: &JNIEnv, result: Result<T>, what: &str) -> T {
-    match result {
-        Ok(value) => value,
-        Err(err) => {
-            if matches!(err, Error::JavaException) {
-                let _ = env.exception_describe();
-                let _ = env.exception_clear();
-            }
-            panic!("JNI call failed ({what}): {err}");
-        }
+    clear_exception(env, result).unwrap_or_else(|err| panic!("JNI call failed ({what}): {err}"))
+}
+
+fn clear_exception<T>(env: &JNIEnv, result: Result<T>) -> Result<T> {
+    if matches!(result, Err(Error::JavaException)) {
+        let _ = env.exception_describe();
+        let _ = env.exception_clear();
     }
+    result
 }
 
 /// A global reference to a Java object.
@@ -93,9 +92,16 @@ impl JavaObject {
     }
 
     pub fn call(&self, name: &str, sig: &str, args: &[JValue]) -> JValueOwned<'static> {
+        self.try_call(name, sig, args)
+            .unwrap_or_else(|err| panic!("JNI call failed ({name}): {err}"))
+    }
+
+    /// Calls a Java method whose failure the caller can handle. A pending Java
+    /// exception is logged and cleared before returning the error.
+    pub fn try_call(&self, name: &str, sig: &str, args: &[JValue]) -> Result<JValueOwned<'static>> {
         let mut env = env();
         let result = env.call_method(self.as_obj(), name, sig, args);
-        check(&env, result, name)
+        clear_exception(&env, result)
     }
 
     pub fn call_void(&self, name: &str, sig: &str, args: &[JValue]) {

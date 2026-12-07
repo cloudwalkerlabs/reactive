@@ -2,10 +2,11 @@ use crate::apple_view_props;
 use crate::widgets::{CommonModifiers, CommonWindow, EdgeInsets, Modifier, NativeViewRegistry};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
-use objc2::{MainThreadOnly, define_class, msg_send};
+use objc2::{DefinedClass, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::*;
 use objc2_foundation::*;
 use reactive_core::{Component, ComponentId, IntoSignal, SetupContext, Signal, StoredSignal};
+use std::cell::RefCell;
 use std::rc::Rc;
 
 define_class!(
@@ -40,6 +41,99 @@ apple_view_props! {
 
 struct WindowViewRegistry {
     current_view: StoredSignal<Option<(Retained<NSView>, Modifier)>>,
+}
+
+define_class!(
+    #[unsafe(super(NSView))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "ReactiveMountedView"]
+    #[ivars = RefCell<Option<(Retained<NSView>, EdgeInsets)>>]
+    struct MountHost;
+
+    impl MountHost {
+        #[unsafe(method(layout))]
+        fn layout(&self) {
+            unsafe { let _: () = msg_send![super(self), layout]; }
+            self.layout_content();
+        }
+
+        #[unsafe(method(setFrameSize:))]
+        fn set_frame_size(&self, size: NSSize) {
+            unsafe { let _: () = msg_send![super(self), setFrameSize: size]; }
+            self.setNeedsLayout(true);
+        }
+    }
+);
+
+impl MountHost {
+    fn new(mtm: MainThreadMarker, frame: NSRect) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(RefCell::new(None));
+        unsafe { msg_send![super(this), initWithFrame: frame] }
+    }
+
+    fn set_content(&self, content: Option<(Retained<NSView>, EdgeInsets)>) {
+        let previous = self.ivars().replace(content.clone());
+        if previous.as_ref().map(|(view, _)| view) != content.as_ref().map(|(view, _)| view) {
+            if let Some((view, _)) = previous {
+                view.removeFromSuperview();
+            }
+            if let Some((view, _)) = &content {
+                self.addSubview(view);
+            }
+        }
+        self.layout_content();
+    }
+
+    fn layout_content(&self) {
+        let Some((view, padding)) = self.ivars().borrow().clone() else {
+            return;
+        };
+        let bounds = self.bounds();
+        view.setFrame(NSRect::new(
+            NSPoint::new(
+                bounds.origin.x + padding.left as f64,
+                bounds.origin.y + padding.bottom as f64,
+            ),
+            NSSize::new(
+                (bounds.size.width - padding.left as f64 - padding.right as f64).max(0.0),
+                (bounds.size.height - padding.top as f64 - padding.bottom as f64).max(0.0),
+            ),
+        ));
+    }
+}
+
+pub use crate::apple::app_loop::MountedView;
+
+/// Mounts a reactive subtree in a region of an existing AppKit view, on the
+/// main thread. Give the host view its size through the native layout system.
+pub fn mount_view(parent: &NSView, setup: impl FnOnce(&mut SetupContext)) -> MountedView {
+    let mtm = MainThreadMarker::new().expect("mount_view must run on the main thread");
+    let host = MountHost::new(mtm, parent.bounds());
+    host.setAutoresizesSubviews(false);
+    host.setAutoresizingMask(
+        NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable,
+    );
+    parent.addSubview(&host);
+    MountedView::new(mtm, |ctx| {
+        let current_view = ctx.create_signal(None);
+        ctx.set_static_context(
+            &super::VIEW_REGISTRY_KEY,
+            Rc::new(WindowViewRegistry {
+                current_view: current_view.clone(),
+            }) as Rc<dyn NativeViewRegistry<_>>,
+        );
+        ctx.on_cleanup({
+            let host = host.clone();
+            move || host.removeFromSuperview()
+        });
+        setup(ctx);
+        ctx.create_effect(move |_, _| {
+            host.set_content(current_view.read().map(|(view, modifier)| {
+                let padding = modifier.get_paddings().read().unwrap_or_default();
+                (view, padding)
+            }));
+        });
+    })
 }
 
 impl NativeViewRegistry<Retained<NSView>> for WindowViewRegistry {

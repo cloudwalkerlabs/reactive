@@ -60,7 +60,10 @@ impl<T> StoredSignal<T> {
         let changed = f(&mut self.0.value.borrow_mut());
         if changed {
             if let Some(scope) = self.0.scope.upgrade() {
-                scope.0.borrow().dirty_signals.mark_dirty(self.id());
+                let data = scope.0.borrow();
+                let id = self.id();
+                data.dirty_signals
+                    .mark_dirty(id, data.active_signal_tracker.is_tracking(id));
             }
         }
     }

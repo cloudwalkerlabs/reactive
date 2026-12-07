@@ -9,6 +9,7 @@
         <activity
             android:name="com.reactive.ReactiveActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:enableOnBackInvokedCallback="true"
             android:exported="true">
             <meta-data
                 android:name="com.reactive.lib_name"

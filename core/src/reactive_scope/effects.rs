@@ -1,4 +1,4 @@
-use super::{ActiveSignalTracker, ReactiveScope};
+use super::{ActiveSignalTracker, ReactiveScope, WeakReactiveScope};
 use crate::component_scope::{BoxedEffectFn, ComponentId, Effect, FnTracking};
 use crate::signal::StoredSignal;
 use crate::signal::stored::ReadStoredSignal;
@@ -16,13 +16,22 @@ use std::rc::{Rc, Weak};
 pub struct FunctionTracker {
     tracker: ActiveSignalTracker,
     state: Weak<FnTracking>,
+    scope: WeakReactiveScope,
+    owner: ComponentId,
 }
 
 impl FunctionTracker {
     pub fn run_tracking<T>(&self, f: impl FnOnce() -> T) -> T {
         let (result, accessed) = self.tracker.run_tracking(f);
-        if let Some(state) = self.state.upgrade() {
-            state.signals.borrow_mut().extend(accessed);
+        if let (Some(state), Some(scope)) = (self.state.upgrade(), self.scope.upgrade()) {
+            let data = scope.0.borrow();
+            if data.components.contains_key(self.owner) {
+                let mut signals = state.signals.borrow_mut();
+                let previous = signals.clone();
+                signals.extend(accessed);
+                data.dirty_signals
+                    .update_subscriptions(self.owner, &previous, &signals);
+            }
         }
 
         result
@@ -50,6 +59,8 @@ impl ReactiveScope {
         FunctionTracker {
             tracker: data.active_signal_tracker.clone(),
             state: weak,
+            scope: self.downgrade(),
+            owner: id,
         }
     }
 
@@ -78,9 +89,7 @@ impl ReactiveScope {
             in_flight,
         };
 
-        if let Some(component) = self.0.borrow_mut().components.get_mut(component_id) {
-            component.push_effect(effect);
-        }
+        self.add_effect(component_id, effect);
     }
 
     pub(crate) fn create_memo<T: 'static>(
@@ -105,11 +114,25 @@ impl ReactiveScope {
             in_flight: None,
         };
 
-        if let Some(component) = self.0.borrow_mut().components.get_mut(component_id) {
-            component.push_effect(effect);
-        }
+        self.add_effect(component_id, effect);
 
         signal.read_only()
+    }
+
+    pub(super) fn add_effect(&self, owner: ComponentId, effect: Effect) {
+        let mut data = self.0.borrow_mut();
+        if data.components.contains_key(owner) {
+            data.dirty_signals.update_subscriptions(
+                owner,
+                &Default::default(),
+                &effect.signal_accessed,
+            );
+            if effect.in_flight.is_some() {
+                data.ready_futures.lock().unwrap().insert(owner);
+                data.dirty_signals.wake();
+            }
+            data.components[owner].push_effect(effect);
+        }
     }
 }
 
@@ -159,6 +182,81 @@ mod tests {
 
     fn tick(scope: &ReactiveScope) {
         scope.tick(&mut Context::from_waker(noop_waker_ref()));
+    }
+
+    #[test]
+    fn unread_signals_do_not_wake_after_dependencies_change_or_owner_is_disposed() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::task::{Wake, Waker};
+
+        struct CountWakes(AtomicUsize);
+        impl Wake for CountWakes {
+            fn wake(self: Arc<Self>) {
+                self.0.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+
+        let scope = ReactiveScope::default();
+        let root = scope.create_child_component(None);
+        let left = scope.create_signal(0);
+        let right = scope.create_signal(0);
+        let use_left = scope.create_signal(true);
+        scope.create_effect(root, {
+            let (left, right, use_left) = (left.clone(), right.clone(), use_left.clone());
+            move |_, _| {
+                if use_left.read() {
+                    left.read()
+                } else {
+                    right.read()
+                }
+            }
+        });
+
+        let wakes = Arc::new(CountWakes(AtomicUsize::new(0)));
+        let waker = Waker::from(wakes.clone());
+        let mut cx = Context::from_waker(&waker);
+        scope.tick(&mut cx);
+
+        right.update(1);
+        assert_eq!(wakes.0.load(Ordering::Relaxed), 0);
+        use_left.update(false);
+        assert_eq!(wakes.0.load(Ordering::Relaxed), 1);
+        scope.tick(&mut cx);
+
+        left.update(1);
+        assert_eq!(wakes.0.load(Ordering::Relaxed), 1);
+        right.update(2);
+        assert_eq!(wakes.0.load(Ordering::Relaxed), 2);
+        scope.dispose_component(root);
+        right.update(3);
+        assert_eq!(wakes.0.load(Ordering::Relaxed), 2);
+    }
+
+    #[test]
+    fn dirty_parent_disposes_queued_child_before_the_child_runs() {
+        let scope = ReactiveScope::default();
+        let parent = scope.create_child_component(None);
+        let child = scope.create_child_component(Some(parent));
+        let signal = scope.create_signal(false);
+        let child_runs = Rc::new(Cell::new(0));
+        scope.create_effect(child, {
+            let (signal, child_runs) = (signal.clone(), child_runs.clone());
+            move |_, _| {
+                signal.read();
+                child_runs.set(child_runs.get() + 1);
+            }
+        });
+        scope.create_effect(parent, {
+            let signal = signal.clone();
+            move |scope, _| {
+                if signal.read() {
+                    scope.dispose_component(child);
+                }
+            }
+        });
+        signal.update(true);
+        tick(&scope);
+        assert_eq!(child_runs.get(), 1);
     }
 
     #[test]

@@ -10,7 +10,7 @@ mod callback;
 mod java;
 pub mod ui;
 
-pub use app::on_load;
+pub use app::{MountedView, mount_view, on_load, on_load_with_state};
 pub use java::JavaObject;
 pub use ui::*;
 

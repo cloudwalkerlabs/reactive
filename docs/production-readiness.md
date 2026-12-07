@@ -1,6 +1,6 @@
 # Production Readiness: Lifecycle, Accessibility, Core Scaling, Packaging and Testing
 
-Status: research, captured 2026-12-06. Not built yet; see the [roadmap](./roadmap.md).
+Research captured 2026-12-06. See the [roadmap](./roadmap.md) for implementation status and [Getting Started](./getting-started.md) for the lifecycle and embedding APIs shipped in Phase 3.
 
 ## Problem
 

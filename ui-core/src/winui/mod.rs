@@ -15,6 +15,7 @@ mod window;
 
 pub use platform::WinUI;
 
+use crate::widgets::{APP_LIFECYCLE, AppLifecycle};
 use naui_winui3::Microsoft::UI::Dispatching::{DispatcherQueue, DispatcherQueueHandler};
 use naui_winui3::Microsoft::UI::Xaml::Controls::XamlControlsResources;
 use naui_winui3::Microsoft::UI::Xaml::Markup::{
@@ -164,7 +165,10 @@ impl IApplicationOverrides_Impl for ReactiveApp_Impl {
                 *slot.borrow_mut() = Some((scope.clone(), Arc::clone(&scheduler)));
             });
 
-            setup(&mut SetupContext::new_root(&scope));
+            let mut ctx = SetupContext::new_root(&scope);
+            let lifecycle = ctx.provide_context(&APP_LIFECYCLE, AppLifecycle::Inactive);
+            ctx.set_static_context(&window::LIFECYCLE, window::Lifecycle::new(lifecycle));
+            setup(&mut ctx);
             scheduler.schedule();
         }
 
