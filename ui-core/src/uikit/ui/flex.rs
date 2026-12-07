@@ -375,10 +375,16 @@ impl Component for Flex {
             view: view.clone(),
         });
 
+        let layout_direction = ctx.use_context(&crate::widgets::LAYOUT_DIRECTION);
         ctx.create_effect({
             let registry = registry.clone();
             move |_, _| {
-                registry.tree.borrow_mut().set_props(props.read());
+                let direction = layout_direction.read().unwrap_or_default();
+                {
+                    let mut tree = registry.tree.borrow_mut();
+                    tree.set_props(props.read());
+                    tree.set_direction(direction);
+                }
                 registry.mark_dirty();
             }
         });

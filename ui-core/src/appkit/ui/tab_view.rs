@@ -40,6 +40,7 @@ impl TabPlatform for super::platform::AppKit {
                     ctx,
                     tabs,
                     |title, view| {
+                        view.setTranslatesAutoresizingMaskIntoConstraints(true);
                         let item = unsafe { NSTabViewItem::initWithIdentifier(mtm.alloc(), None) };
                         item.setLabel(&NSString::from_str(&title));
                         item.setView(Some(&view));

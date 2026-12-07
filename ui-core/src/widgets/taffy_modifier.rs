@@ -88,7 +88,11 @@ impl FlexboxItemStyle for Modifier {
     }
 }
 
-pub struct ModifierAndFlexProps<'a>(pub &'a Modifier, pub &'a super::flex::FlexProps);
+pub struct ModifierAndFlexProps<'a>(
+    pub &'a Modifier,
+    pub &'a super::flex::FlexProps,
+    pub super::locale::LayoutDirection,
+);
 
 impl<'a> CoreStyle for ModifierAndFlexProps<'a> {
     type CustomIdent = Rc<str>;
@@ -110,7 +114,10 @@ impl<'a> CoreStyle for ModifierAndFlexProps<'a> {
     }
 
     fn direction(&self) -> Direction {
-        self.0.direction()
+        match self.2 {
+            super::locale::LayoutDirection::Ltr => Direction::Ltr,
+            super::locale::LayoutDirection::Rtl => Direction::Rtl,
+        }
     }
 
     fn overflow(&self) -> Point<Overflow> {

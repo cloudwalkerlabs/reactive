@@ -16,6 +16,7 @@ impl NavigationPlatform for super::platform::AppKit {
                     {
                         let container = container.clone();
                         move |_, view| {
+                            view.setTranslatesAutoresizingMaskIntoConstraints(true);
                             view.setFrame(container.bounds());
                             view.setAutoresizingMask(
                                 NSAutoresizingMaskOptions::ViewWidthSizable

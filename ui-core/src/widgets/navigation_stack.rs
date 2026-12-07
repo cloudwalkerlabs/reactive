@@ -61,11 +61,13 @@ impl<P: NavigationPlatform, R: 'static> Component for NavigationStack<P, R> {
 }
 
 #[cfg(any(
+    test,
     feature = "android",
     feature = "appkit",
     feature = "gtk",
     feature = "uikit",
-    feature = "winui"
+    feature = "winui",
+    feature = "test-utils"
 ))]
 pub(crate) fn bind_routes<P, R, Page>(
     ctx: &SetupContext,
@@ -77,7 +79,8 @@ pub(crate) fn bind_routes<P, R, Page>(
     R: 'static,
     Page: 'static,
 {
-    use super::{HostedView, row_content};
+    use super::HostedView;
+    use super::hosted_view::page_content;
     use reactive_core::Signal;
 
     let parent = ctx.component_id();
@@ -98,7 +101,7 @@ pub(crate) fn bind_routes<P, R, Page>(
         let disposed = mounted.split_off(retained);
         for route in &routes[retained..] {
             let host = HostedView::new(scope, parent, P::native_view_registry_key(), |ctx| {
-                ctx.boxed_child(row_content::<P::Flex>((navigation.content)(route.clone())));
+                ctx.boxed_child(page_content::<P>((navigation.content)(route.clone())));
             });
             let view = host
                 .view()

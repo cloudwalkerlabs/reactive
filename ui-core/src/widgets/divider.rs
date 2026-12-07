@@ -47,7 +47,7 @@ impl<BN: Clone, N: Clone> WithModifier for NativeDivider<BN, N> {
     }
 }
 
-impl<BN: Clone, N: Clone> Component for NativeDivider<BN, N> {
+impl<BN: Clone + crate::widgets::NativeAccessibility, N: Clone> Component for NativeDivider<BN, N> {
     fn setup(self: Box<Self>, ctx: &mut SetupContext) {
         self.view.setup_in_component(ctx);
     }

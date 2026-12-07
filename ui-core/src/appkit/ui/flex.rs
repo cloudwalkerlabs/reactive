@@ -462,12 +462,18 @@ impl Component for Flex {
         });
         my_view.set_layout_tracker(tracker);
 
+        let layout_direction = ctx.use_context(&crate::widgets::LAYOUT_DIRECTION);
         ctx.create_effect({
             let tree = tree.clone();
             move |_, _| {
                 let props = props.read();
+                let direction = layout_direction.read().unwrap_or_default();
                 let root_view = tree.borrow().root_view().cloned();
-                tree.borrow_mut().set_props(props);
+                {
+                    let mut tree = tree.borrow_mut();
+                    tree.set_props(props);
+                    tree.set_direction(direction);
+                }
                 if let Some(root_view) = root_view {
                     root_view.invalidateIntrinsicContentSize();
                     root_view.setNeedsUpdateConstraints(true);

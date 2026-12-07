@@ -3,6 +3,7 @@ use gtk4::Widget;
 use reactive_core::ContextKey;
 use std::rc::Rc;
 
+mod accessibility;
 pub mod button;
 pub mod divider;
 pub mod flex;
@@ -12,6 +13,7 @@ pub mod image_view;
 pub mod label;
 pub mod list_view;
 mod navigation_stack;
+mod overlay;
 pub mod picker;
 pub mod platform;
 pub mod pressable;

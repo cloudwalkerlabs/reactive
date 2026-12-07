@@ -24,6 +24,16 @@ impl Default for SurfaceStyle {
 pub(crate) type SurfaceSignal = Box<dyn Signal<Value = SurfaceStyle>>;
 
 impl SurfaceStyle {
+    #[cfg_attr(
+        not(any(
+            feature = "android",
+            feature = "appkit",
+            feature = "gtk",
+            feature = "uikit",
+            feature = "winui"
+        )),
+        allow(dead_code)
+    )]
     pub(crate) fn normalized(self) -> Self {
         let nonnegative = |value: f32| {
             if value.is_finite() {

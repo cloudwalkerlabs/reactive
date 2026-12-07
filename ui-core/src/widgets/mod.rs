@@ -1,6 +1,9 @@
+mod accessibility;
+mod alert;
 mod button;
 mod color;
 mod common_modifiers;
+mod context_menu;
 mod divider;
 mod flex;
 mod focus;
@@ -23,6 +26,7 @@ mod list_diff;
     allow(dead_code)
 )]
 pub(crate) mod list_state;
+mod locale;
 mod modifier;
 mod native;
 mod nav_stack;
@@ -33,6 +37,7 @@ pub(crate) mod pressable;
 mod progress_indicator;
 pub(crate) mod scroll_view;
 pub(crate) mod secure_input;
+mod sheet;
 mod slider;
 mod stack;
 pub(crate) mod surface;
@@ -46,9 +51,12 @@ pub(crate) mod text_input;
 mod toggle;
 mod window;
 
+pub use accessibility::{Accessibility, AccessibilityRole, NativeAccessibility};
+pub use alert::{Alert, AlertAction, AlertActionRole, AlertPlatform};
 pub use button::{Button, ButtonRole};
 pub use color::{COLOR_SCHEME, Color, ColorScheme};
 pub use common_modifiers::*;
+pub use context_menu::{ContextMenu, ContextMenuPlatform, MenuItem, MenuItemRole};
 pub use divider::{Divider, DividerOrientation, NativeDivider};
 pub use flex::*;
 pub use focus::FocusHandle;
@@ -63,15 +71,18 @@ pub use list::{
 };
 pub use list_diff::{DiffOp, DiffResult, ListUpdate, diff, sequential_updates};
 pub use list_state::{ListState, ScrollAlign};
+pub use locale::{LAYOUT_DIRECTION, LOCALE, LayoutDirection};
 pub use modifier::*;
 pub use native::*;
 pub use nav_stack::NavStack;
 #[cfg(any(
+    test,
     feature = "android",
     feature = "appkit",
     feature = "gtk",
     feature = "uikit",
-    feature = "winui"
+    feature = "winui",
+    feature = "test-utils"
 ))]
 pub(crate) use navigation_stack::bind_routes;
 pub use navigation_stack::{NavigationPlatform, NavigationStack, RouteContent};
@@ -83,6 +94,17 @@ pub use pressable::{NativePressable, Pressable};
 pub use progress_indicator::ProgressIndicator;
 pub use scroll_view::{ScrollDirection, ScrollView};
 pub use secure_input::SecureInput;
+#[cfg(any(
+    test,
+    feature = "android",
+    feature = "appkit",
+    feature = "gtk",
+    feature = "uikit",
+    feature = "winui",
+    feature = "test-utils"
+))]
+pub(crate) use sheet::bind_sheet;
+pub use sheet::{Sheet, SheetPlatform};
 pub use slider::Slider;
 pub use stack::*;
 pub use surface::SurfaceStyle;
@@ -92,11 +114,13 @@ pub use toggle::Toggle;
 pub use window::*;
 
 #[cfg(any(
+    test,
     feature = "android",
     feature = "appkit",
     feature = "gtk",
     feature = "uikit",
-    feature = "winui"
+    feature = "winui",
+    feature = "test-utils"
 ))]
 pub(crate) use tab_view::bind_tabs;
 pub use tab_view::{TabPlatform, TabView};

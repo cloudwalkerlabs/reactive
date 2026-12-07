@@ -299,11 +299,17 @@ impl Component for Flex {
             super::surface::bind(ctx, layout.0.clone(), surface);
         }
 
+        let layout_direction = ctx.use_context(&crate::widgets::LAYOUT_DIRECTION);
         ctx.create_effect({
             let state = state.clone();
             let layout = layout.clone();
             move |_, _| {
-                state.tree.borrow_mut().set_props(props.read());
+                let direction = layout_direction.read().unwrap_or_default();
+                {
+                    let mut tree = state.tree.borrow_mut();
+                    tree.set_props(props.read());
+                    tree.set_direction(direction);
+                }
                 layout.call_void("requestLayout", "()V", &[]);
             }
         });

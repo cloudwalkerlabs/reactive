@@ -379,11 +379,17 @@ impl Component for Flex {
         )
         .setup_in_component(ctx);
 
+        let layout_direction = ctx.use_context(&crate::widgets::LAYOUT_DIRECTION);
         ctx.create_effect({
             let state = Rc::clone(&state);
             let panel = panel.clone();
             move |_, _| {
-                state.tree.borrow_mut().set_props(props.read());
+                let direction = layout_direction.read().unwrap_or_default();
+                {
+                    let mut tree = state.tree.borrow_mut();
+                    tree.set_props(props.read());
+                    tree.set_direction(direction);
+                }
                 state.cached_layout.borrow_mut().take();
                 super::ignore_error(panel.InvalidateMeasure());
             }

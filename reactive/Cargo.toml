@@ -11,6 +11,8 @@ gtk = ["ui-core/gtk"]
 # Enter a multi-threaded tokio runtime on the main thread before setup, so
 # tokio timers and IO work inside resources and effects.
 tokio = ["dep:tokio"]
+# Headless MockPlatform and TestHarness for unit-testing components in `cargo test`.
+test-utils = ["ui-core/test-utils"]
 
 [dependencies]
 reactive_core = { path = "../core", package = "core" }

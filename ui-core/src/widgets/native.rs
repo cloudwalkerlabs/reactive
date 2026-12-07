@@ -1,5 +1,7 @@
 use crate::Prop;
 use crate::widgets::WithModifier;
+use crate::widgets::accessibility::NativeAccessibility;
+use crate::widgets::common_modifiers::CommonModifiers;
 use crate::widgets::modifier::Modifier;
 use reactive_core::{Component, ComponentId, ContextKey, ReactiveScope, SetupContext, Signal};
 use std::rc::Rc;
@@ -20,7 +22,7 @@ pub trait NativeViewRegistry<V> {
 
 impl<BN, N> NativeView<BN, N>
 where
-    BN: Clone + 'static,
+    BN: Clone + NativeAccessibility + 'static,
     N: Clone + 'static,
 {
     pub fn setup_in_component(self, ctx: &mut SetupContext) -> N {
@@ -34,6 +36,7 @@ where
         } = self;
 
         let native_view = create(ctx);
+        let accessibility = modifier.get_accessibility();
         let registry = ctx.use_context(registry_key);
 
         if let Some(registry) = registry.read() {
@@ -41,6 +44,10 @@ where
             let base_view = to_base(native_view.clone());
             registry.update_view(component_id, base_view.clone(), modifier);
             ctx.on_cleanup(move || registry.clear_view(component_id, base_view));
+        }
+
+        if let Some(accessibility) = accessibility {
+            BN::bind_accessibility(ctx, to_base(native_view.clone()), accessibility);
         }
 
         for binder in prop_binders {
@@ -106,7 +113,7 @@ where
 impl<BN, N> Component for NativeView<BN, N>
 where
     N: Clone + 'static,
-    BN: Clone + 'static,
+    BN: Clone + NativeAccessibility + 'static,
 {
     fn setup(self: Box<Self>, ctx: &mut SetupContext) {
         (*self).setup_in_component(ctx);

@@ -18,6 +18,43 @@ pub(crate) fn keep_app_class(env: &JNIEnv, name: &'static str, class: &JClass) {
     APP_CLASSES.lock().unwrap().insert(name, class);
 }
 
+pub(crate) fn app_class(name: &str) -> Option<GlobalRef> {
+    APP_CLASSES.lock().unwrap().get(name).cloned()
+}
+
+pub(crate) fn call_static_void(class: &str, name: &str, sig: &str, args: &[JValue]) {
+    let mut env = env();
+    let result = match app_class(class) {
+        Some(app_class) => {
+            env.call_static_method(<&JClass>::from(app_class.as_obj()), name, sig, args)
+        }
+        None => env.call_static_method(class, name, sig, args),
+    };
+    check(&env, result, name);
+}
+
+pub(crate) fn call_static_object(
+    class: &str,
+    name: &str,
+    sig: &str,
+    args: &[JValue],
+) -> Option<JavaObject> {
+    let mut env = env();
+    let result = match app_class(class) {
+        Some(app_class) => {
+            env.call_static_method(<&JClass>::from(app_class.as_obj()), name, sig, args)
+        }
+        None => env.call_static_method(class, name, sig, args),
+    };
+    let obj = check(&env, result, name).l().expect("object return");
+    if obj.is_null() {
+        return None;
+    }
+    let wrapped = JavaObject::new(&env, &obj);
+    let _ = env.delete_local_ref(obj);
+    Some(wrapped)
+}
+
 pub(crate) fn init_vm(vm: JavaVM) {
     let _ = JAVA_VM.set(vm);
 }

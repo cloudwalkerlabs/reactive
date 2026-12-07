@@ -9,11 +9,13 @@ use crate::widgets::{
 use objc2::rc::{Retained, Weak};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
-use objc2_foundation::{NSNotification, NSNotificationCenter, NSObjectProtocol, NSString, NSValue};
+use objc2_foundation::{
+    NSLocale, NSNotification, NSNotificationCenter, NSObjectProtocol, NSString, NSValue,
+};
 use objc2_ui_kit::{
-    UIColor, UIKeyboardFrameEndUserInfoKey, UIKeyboardWillChangeFrameNotification,
-    UIKeyboardWillHideNotification, UITraitCollection, UITraitEnvironment, UIUserInterfaceStyle,
-    UIView, UIViewController, UIWindow,
+    UIApplication, UIColor, UIKeyboardFrameEndUserInfoKey, UIKeyboardWillChangeFrameNotification,
+    UIKeyboardWillHideNotification, UITraitCollection, UITraitEnvironment,
+    UIUserInterfaceLayoutDirection, UIUserInterfaceStyle, UIView, UIViewController, UIWindow,
 };
 use reactive_core::{Component, ComponentId, SetupContext, Signal, StoredSignal};
 use std::cell::{Cell, OnceCell, RefCell};
@@ -290,6 +292,19 @@ impl Component for Window {
         );
 
         let mtm = MainThreadMarker::new().expect("must be on main thread");
+        let locale = NSLocale::currentLocale()
+            .localeIdentifier()
+            .to_string()
+            .replace('_', "-");
+        let direction = if UIApplication::sharedApplication(mtm).userInterfaceLayoutDirection()
+            == UIUserInterfaceLayoutDirection::RightToLeft
+        {
+            crate::widgets::LayoutDirection::Rtl
+        } else {
+            crate::widgets::LayoutDirection::Ltr
+        };
+        ctx.provide_context(&crate::widgets::LOCALE, locale);
+        ctx.provide_context(&crate::widgets::LAYOUT_DIRECTION, direction);
         let scene = super::window_scene(ctx);
 
         let root_view = RootView::new(mtm, edge_to_edge);

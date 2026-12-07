@@ -32,6 +32,7 @@ winui = [
     "dep:windows-collections",
     "dep:windows-future",
 ]
+test-utils = []
 
 [dependencies]
 reactive_core = { path = "../core", package = "core" }
@@ -44,7 +45,7 @@ tracing = { version = "0.1.44", features = ["async-await"] }
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
 objc2 = { version = "0.6", optional = true }
-objc2-foundation = { version = "0", optional = true, features = ["NSString", "NSGeometry", "NSThread", "NSIndexPath", "NSSet", "NSNotification", "NSOperation", "NSTimer", "NSAttributedString", "NSDictionary", "NSRange"] }
+objc2-foundation = { version = "0", optional = true, features = ["NSString", "NSGeometry", "NSThread", "NSIndexPath", "NSLocale", "NSSet", "NSNotification", "NSOperation", "NSTimer", "NSAttributedString", "NSDictionary", "NSRange"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = { version = "0.6", optional = true }
@@ -52,6 +53,10 @@ objc2-core-graphics = { version = "0.3.2", optional = true, features = ["CGImage
 objc2-core-foundation = { version = "0.3.2", optional = true, features = ["CFData"] }
 objc2-image-io = { version = "0.3.2", optional = true, features = ["CGImageSource"] }
 objc2-app-kit = { version = "0.3", optional = true, features = [
+    "NSAccessibility",
+    "NSAccessibilityConstants",
+    "NSAccessibilityProtocols",
+    "NSAlert",
     "NSApplication",
     "NSRunningApplication",
     "NSWindow",
@@ -91,6 +96,7 @@ objc2-app-kit = { version = "0.3", optional = true, features = [
     "NSViewController",
     "NSLayoutConstraint",
     "NSLayoutAnchor",
+    "NSMenu",
     "NSMenuItem",
     "NSUserInterfaceItemIdentification",
     "block2",
@@ -111,6 +117,7 @@ objc2-ui-kit = { version = "0.3", optional = true, default-features = false, fea
     "objc2-core-graphics",
     "UIActivityIndicatorView",
     "UIAction",
+    "UIAlertController",
     "UIApplication",
     "UIButton",
     "UICollectionView",
@@ -118,18 +125,22 @@ objc2-ui-kit = { version = "0.3", optional = true, default-features = false, fea
     "UICollectionViewCompositionalLayout",
     "UICollectionViewLayout",
     "UIColor",
+    "UIContextMenuConfiguration",
+    "UIContextMenuInteraction",
     "UIControl",
     "UIFont",
     "UIFontDescriptor",
     "UIGeometry",
     "UIImage",
     "UIImageView",
+    "UIInteraction",
     "UIInterface",
     "UILabel",
     "NSParagraphStyle",
     "UIMenu",
     "UIMenuElement",
     "NSTextContainer",
+    "UIPresentationController",
     "UIProgressView",
     "UIResponder",
     "UIScene",
@@ -156,6 +167,7 @@ objc2-ui-kit = { version = "0.3", optional = true, default-features = false, fea
     "UIWindowScene",
     "NSText",
     "UIAccessibility",
+    "UIAccessibilityConstants",
 ] }
 
 [target.'cfg(target_os = "android")'.dependencies]

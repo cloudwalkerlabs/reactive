@@ -3,6 +3,7 @@ use crate::widgets::{
     AppLifecycle, COLOR_SCHEME, ColorScheme, CommonWindow, Modifier, NativeViewRegistry,
 };
 use naui_winui3::IWindowNative;
+use naui_winui3::Microsoft::UI::Windowing::{AppWindow, AppWindowClosingEventArgs};
 use naui_winui3::Microsoft::UI::Xaml::Controls::Border;
 use naui_winui3::Microsoft::UI::Xaml::Media::Brush;
 use naui_winui3::Microsoft::UI::Xaml::{
@@ -26,6 +27,7 @@ use windows_core::{IInspectable, Interface};
 pub type Window = CommonWindow<super::NativeViewHandle>;
 
 pub(super) static LIFECYCLE: ContextKey<Rc<Lifecycle>> = ContextKey::new();
+pub(super) static ROOT_ELEMENT: ContextKey<FrameworkElement> = ContextKey::new();
 
 pub(super) struct Lifecycle {
     signal: StoredSignal<AppLifecycle>,
@@ -146,6 +148,8 @@ fn page_background_brush() -> Option<Brush> {
 thread_local! {
     static THEME_WATCHES: RefCell<HashMap<usize, StoredSignal<ColorScheme>>> = RefCell::new(HashMap::new());
     static NEXT_THEME_WATCH: Cell<usize> = const { Cell::new(0) };
+    static CLOSE_HANDLERS: RefCell<HashMap<usize, Rc<dyn Fn() -> bool>>> = RefCell::new(HashMap::new());
+    static NEXT_CLOSE_HANDLER: Cell<usize> = const { Cell::new(0) };
 }
 
 fn color_scheme(view: &FrameworkElement) -> ColorScheme {
@@ -219,6 +223,7 @@ impl Component for Window {
             title,
             child,
             initial_size: (width, height),
+            on_close_request,
             ..
         } = *self;
 
@@ -226,11 +231,62 @@ impl Component for Window {
         watch_lifecycle(ctx, &window);
         apply_initial_size(&window, width, height);
 
+        if let Some(handler) = on_close_request
+            && let Ok(app_window) = window.AppWindow()
+        {
+            let id = NEXT_CLOSE_HANDLER.with(|next| next.replace(next.get() + 1));
+            CLOSE_HANDLERS.with(|handlers| handlers.borrow_mut().insert(id, handler));
+            let token = app_window.Closing(&TypedEventHandler::<
+                AppWindow,
+                AppWindowClosingEventArgs,
+            >::new(move |_, args| {
+                if let Some(args) = args.as_ref()
+                    && let Some(handler) =
+                        CLOSE_HANDLERS.with(|handlers| handlers.borrow().get(&id).cloned())
+                    && !handler()
+                {
+                    super::ignore_error(args.SetCancel(true));
+                }
+                Ok(())
+            }));
+            ctx.on_cleanup(move || {
+                if let Ok(token) = token {
+                    super::ignore_error(app_window.RemoveClosing(token));
+                }
+                CLOSE_HANDLERS.with(|handlers| handlers.borrow_mut().remove(&id));
+            });
+        }
+
+        ctx.on_cleanup({
+            let window = window.clone();
+            move || {
+                super::ignore_error(window.Close());
+            }
+        });
+
         let root = Border::new().expect("failed to create WinUI root Border");
         if let Some(brush) = page_background_brush() {
             super::ignore_error(root.SetBackground(&brush));
         }
         super::ignore_error(window.SetContent(&root));
+        if let Ok(element) = root.cast::<FrameworkElement>() {
+            ctx.set_static_context(&ROOT_ELEMENT, element);
+        }
+        let locale = std::env::var("LANG")
+            .ok()
+            .map(|raw| raw.split('.').next().unwrap_or("en-US").replace('_', "-"))
+            .filter(|s| !s.is_empty() && s != "C" && s != "POSIX")
+            .unwrap_or_else(|| "en-US".to_string());
+        let direction = if root
+            .FlowDirection()
+            .is_ok_and(|dir| dir == naui_winui3::Microsoft::UI::Xaml::FlowDirection::RightToLeft)
+        {
+            crate::widgets::LayoutDirection::Rtl
+        } else {
+            crate::widgets::LayoutDirection::from_locale(&locale)
+        };
+        ctx.provide_context(&crate::widgets::LOCALE, locale);
+        ctx.provide_context(&crate::widgets::LAYOUT_DIRECTION, direction);
         watch_color_scheme(ctx, &root);
 
         ctx.create_effect({

@@ -36,6 +36,13 @@ pub use reactive_core as core;
 /// components that are generic over [`widgets::Platform`].
 pub use ui_core::widgets;
 
+/// Headless [`MockPlatform`] and [`TestHarness`] for unit-testing reactive
+/// components without a native display or simulator.
+#[cfg(feature = "test-utils")]
+pub mod testing {
+    pub use ui_core::mock::*;
+}
+
 /// Platform backends, for native escape hatches.
 pub mod platform {
     #[cfg(target_os = "android")]
@@ -72,7 +79,9 @@ pub mod ui {
     use super::DefaultPlatform;
     use ui_core::widgets::Platform;
 
+    pub type Alert = ui_core::widgets::Alert<DefaultPlatform>;
     pub type Button = <DefaultPlatform as Platform>::Button;
+    pub type ContextMenu = ui_core::widgets::ContextMenu<DefaultPlatform>;
     pub type Pressable = <DefaultPlatform as Platform>::Pressable;
     pub type Divider = <DefaultPlatform as Platform>::Divider;
     pub type Flex = <DefaultPlatform as Platform>::Flex;
@@ -91,6 +100,7 @@ pub mod ui {
     pub type Stack = <DefaultPlatform as Platform>::Stack;
     pub type TextInput = <DefaultPlatform as Platform>::TextInput;
     pub type SecureInput = <DefaultPlatform as Platform>::SecureInput;
+    pub type Sheet = ui_core::widgets::Sheet<DefaultPlatform>;
     pub type Window = <DefaultPlatform as Platform>::Window;
 }
 
@@ -105,13 +115,14 @@ pub mod prelude {
         SetupContext, Show, Signal, SignalExt, StoredSignal, Switch,
     };
     pub use ui_core::widgets::{
-        APP_LIFECYCLE, AlignContent, AlignItems, Alignment, AppLifecycle, ButtonRole, COLOR_SCHEME,
-        Color, ColorScheme, CommonModifiers, ContentFit, DividerOrientation, EdgeInsets, Edit,
-        EditDecision, EditorState, FlexDirection, FlexProps, FlexUnit, FlexWrap, FocusHandle,
-        FontWeight, JustifyContent, KeyboardType, LazyListBuilder, ListComparator, ListData,
-        ListOrientation, ListState, Modifier, NavStack, Platform, ReturnKey, ScrollAlign,
-        ScrollDirection, Selection, SurfaceStyle, TextAlignment, TextEditor, WINDOW_INSETS,
-        WindowInsets, WithModifier,
+        APP_LIFECYCLE, Accessibility, AccessibilityRole, AlertActionRole, AlignContent, AlignItems,
+        Alignment, AppLifecycle, ButtonRole, COLOR_SCHEME, Color, ColorScheme, CommonModifiers,
+        ContentFit, DividerOrientation, EdgeInsets, Edit, EditDecision, EditorState, FlexDirection,
+        FlexProps, FlexUnit, FlexWrap, FocusHandle, FontWeight, JustifyContent, KeyboardType,
+        LAYOUT_DIRECTION, LOCALE, LayoutDirection, LazyListBuilder, ListComparator, ListData,
+        ListOrientation, ListState, MenuItemRole, Modifier, NavStack, Platform, ReturnKey,
+        ScrollAlign, ScrollDirection, Selection, SurfaceStyle, TextAlignment, TextEditor,
+        WINDOW_INSETS, WindowInsets, WithModifier,
     };
     pub use ui_core::widgets::{
         Button as _, Divider as _, Flex as _, Image as _, ImageCodec as _, Label as _, List as _,

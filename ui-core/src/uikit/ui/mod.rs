@@ -4,6 +4,7 @@ use objc2_ui_kit::{UIView, UIWindowScene};
 use reactive_core::{ContextKey, SetupContext, Signal};
 use std::rc::Rc;
 
+mod accessibility;
 pub mod button;
 mod controller_host;
 pub mod divider;
@@ -12,6 +13,7 @@ pub mod image;
 pub mod label;
 pub mod list;
 mod navigation_stack;
+mod overlay;
 pub mod picker;
 pub mod platform;
 pub mod pressable;

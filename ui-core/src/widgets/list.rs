@@ -276,6 +276,8 @@ mod tests {
     #[derive(Clone, Debug, PartialEq)]
     struct FakeView(Rc<RefCell<String>>);
 
+    impl crate::widgets::NativeAccessibility for FakeView {}
+
     fn fake_row(item: ReadStoredSignal<String>) -> BoxedComponent {
         let view = FakeView(Rc::new(RefCell::new(String::new())));
         Box::new(NativeView::from_parts(

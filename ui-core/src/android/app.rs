@@ -140,6 +140,45 @@ pub fn mount_view(
     let (root, (lifecycle, scheme)) = app.scope.setup_child(app.root, |ctx| {
         let lifecycle = app.lifecycle.host(ctx);
         let scheme = ctx.provide_context(&COLOR_SCHEME, activity_color_scheme(&activity));
+        let locale = java::call_static_object(
+            "com/reactive/ReactiveDialogs",
+            "currentLocale",
+            "()Ljava/lang/String;",
+            &[],
+        )
+        .map(|obj| {
+            let mut env = java::env();
+            let s = env.get_string(obj.as_obj().into());
+            java::check(&env, s, "currentLocale").into()
+        })
+        .unwrap_or_else(|| "en-US".to_string());
+        let rtl = {
+            let mut env = java::env();
+            let res = match java::app_class("com/reactive/ReactiveDialogs") {
+                Some(cls) => env.call_static_method(
+                    <&jni::objects::JClass>::from(cls.as_obj()),
+                    "isRtl",
+                    "(Landroid/app/Activity;)Z",
+                    &[jni::objects::JValue::Object(activity.as_obj())],
+                ),
+                None => env.call_static_method(
+                    "com/reactive/ReactiveDialogs",
+                    "isRtl",
+                    "(Landroid/app/Activity;)Z",
+                    &[jni::objects::JValue::Object(activity.as_obj())],
+                ),
+            };
+            java::check(&env, res, "isRtl").z().unwrap_or(false)
+        };
+        ctx.provide_context(&crate::widgets::LOCALE, locale);
+        ctx.provide_context(
+            &crate::widgets::LAYOUT_DIRECTION,
+            if rtl {
+                crate::widgets::LayoutDirection::Rtl
+            } else {
+                crate::widgets::LayoutDirection::Ltr
+            },
+        );
         ctx.set_static_context(&ACTIVITY, activity);
         install_registry(ctx, parent);
         setup(ctx);
@@ -238,6 +277,7 @@ unsafe fn register_app(vm: *mut jni::sys::JavaVM, state: Setup, view: Setup) -> 
     super::ui::layout::register_natives(&mut env);
     super::callback::register_natives(&mut env);
     super::ui::list::register_natives(&mut env);
+    super::ui::overlay::register_class(&mut env);
     super::ui::picker::register_class(&mut env);
     super::ui::pressable::register_class(&mut env);
     super::ui::text_input::register_natives(&mut env);
@@ -281,6 +321,45 @@ extern "system" fn native_create(env: JNIEnv, activity: JObject) -> jlong {
     let (root, (lifecycle, scheme)) = app.scope.setup_child(app.root, |ctx| {
         let lifecycle = app.lifecycle.host(ctx);
         let scheme = ctx.provide_context(&COLOR_SCHEME, activity_color_scheme(&activity));
+        let locale = java::call_static_object(
+            "com/reactive/ReactiveDialogs",
+            "currentLocale",
+            "()Ljava/lang/String;",
+            &[],
+        )
+        .map(|obj| {
+            let mut env = java::env();
+            let s = env.get_string(obj.as_obj().into());
+            java::check(&env, s, "currentLocale").into()
+        })
+        .unwrap_or_else(|| "en-US".to_string());
+        let rtl = {
+            let mut env = java::env();
+            let res = match java::app_class("com/reactive/ReactiveDialogs") {
+                Some(cls) => env.call_static_method(
+                    <&jni::objects::JClass>::from(cls.as_obj()),
+                    "isRtl",
+                    "(Landroid/app/Activity;)Z",
+                    &[jni::objects::JValue::Object(activity.as_obj())],
+                ),
+                None => env.call_static_method(
+                    "com/reactive/ReactiveDialogs",
+                    "isRtl",
+                    "(Landroid/app/Activity;)Z",
+                    &[jni::objects::JValue::Object(activity.as_obj())],
+                ),
+            };
+            java::check(&env, res, "isRtl").z().unwrap_or(false)
+        };
+        ctx.provide_context(&crate::widgets::LOCALE, locale);
+        ctx.provide_context(
+            &crate::widgets::LAYOUT_DIRECTION,
+            if rtl {
+                crate::widgets::LayoutDirection::Rtl
+            } else {
+                crate::widgets::LayoutDirection::Ltr
+            },
+        );
         ctx.set_static_context(&ACTIVITY, activity);
         ctx.set_static_context(&TICK_WAKER, app.waker.clone());
         ctx.set_static_context(&ACTIVITY_BACK, back.clone());

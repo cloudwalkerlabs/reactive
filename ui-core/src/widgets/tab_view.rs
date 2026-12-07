@@ -61,11 +61,13 @@ impl<P: TabPlatform> Component for TabView<P> {
 }
 
 #[cfg(any(
+    test,
     feature = "android",
     feature = "appkit",
     feature = "gtk",
     feature = "uikit",
-    feature = "winui"
+    feature = "winui",
+    feature = "test-utils"
 ))]
 pub(crate) fn bind_tabs<P: Platform>(
     ctx: &SetupContext,
@@ -73,7 +75,8 @@ pub(crate) fn bind_tabs<P: Platform>(
     mut add: impl FnMut(String, P::NativeViewHandle),
     mut select: impl FnMut(usize) + 'static,
 ) {
-    use super::{HostedView, row_content};
+    use super::HostedView;
+    use super::hosted_view::page_content;
     use reactive_core::Signal;
     let count = tabs.tabs.len();
     for (title, content) in tabs.tabs {
@@ -82,7 +85,7 @@ pub(crate) fn bind_tabs<P: Platform>(
             ctx.component_id(),
             P::native_view_registry_key(),
             |ctx| {
-                ctx.boxed_child(row_content::<P::Flex>(content));
+                ctx.boxed_child(page_content::<P>(content));
             },
         );
         add(

@@ -18,7 +18,9 @@ impl<BN: Clone, N: Clone> NativePressable<BN, N> {
     }
 }
 
-impl<BN: Clone, N: Clone> Component for NativePressable<BN, N> {
+impl<BN: Clone + crate::widgets::NativeAccessibility, N: Clone> Component
+    for NativePressable<BN, N>
+{
     fn setup(self: Box<Self>, ctx: &mut SetupContext) {
         self.0.setup_in_component(ctx);
     }

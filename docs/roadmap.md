@@ -102,12 +102,12 @@ Everything needed to build and ship a real multi-screen app rather than single-s
   - [x] Shared `HostedView` primitive (generalizing `ListRow`'s private-registry host) for mounting and disposing subtrees.
   - [x] App-owned `NavStack<R>` route state.
   - [x] `NavigationStack` with iOS interactive swipe-back and Android back-handler integration.
-  - [ ] `TabView` native implementations are in the draft. Native selection and state retention validation are pending.
-  - [ ] Transient native surfaces: `Alert`, `Sheet` / bottom sheet, context menus, and desktop secondary `Window` close-request hooks.
-- [ ] **Accessibility, localization and app testing** ([production-readiness.md](./production-readiness.md)):
-  - `Accessibility` metadata (`label`, `hint`, `role`, `hidden`) on `NativeView` for VoiceOver, TalkBack and AT-SPI.
-  - `LOCALE` and `LAYOUT_DIRECTION` (RTL) signals wired into Taffy.
-  - Headless `MockPlatform` + `TestHarness` so app authors can unit-test components in `cargo test`.
+  - [ ] `TabView` native implementations across all five backends and headless `TestHarness` coverage. Live native selection/screenshot validation is pending.
+  - [x] Transient native surfaces: `Alert`, `Sheet` / bottom sheet, `ContextMenu`, and desktop secondary `Window::on_close_request` hooks on all five backends.
+- [x] **Accessibility, localization and app testing** ([production-readiness.md](./production-readiness.md)):
+  - [x] `Accessibility` metadata (`label`, `hint`, `role`, `hidden`) on `NativeView` for VoiceOver, TalkBack, AT-SPI, and UI Automation.
+  - [x] `LOCALE` and `LAYOUT_DIRECTION` (RTL) signals wired into Taffy across all five backends.
+  - [x] Headless `MockPlatform` + `TestHarness` (`test-utils` feature) so app authors can unit-test components in `cargo test`.
 - [x] **Windows backend (WinUI 3)** ([windows-research.md](./windows-research.md)):
   - Native Windows backend in `ui-core/src/winui/` using WinUI 3 (`naui-winui3` + `windows`) with a custom `Panel` subclass for `FlexTaffyContainer`/`StackLayout`, `DispatcherQueue` tick loop, `ScrollViewer` + `ListRow` list with `ListState`, and `TextBox` editor; all four demos (`flex-demo`, `widgets-demo`, `text-demo`, `list-demo`) run on Windows 11, and CI runs `windows-latest`.
   - Follow-up: `DesktopWindowXamlSource` embedding, viewport-virtualized `ItemsRepeater`, and Windows packaging (self-contained / MSIX) in `cargo reactive`.
