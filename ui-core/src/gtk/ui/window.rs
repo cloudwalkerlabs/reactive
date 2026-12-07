@@ -84,9 +84,39 @@ impl Component for Window {
 
         ctx.set_static_context(
             &super::VIEW_REGISTRY_KEY,
-            Rc::new(WindowViewRegistry(app_window)),
+            Rc::new(WindowViewRegistry(app_window.clone())),
         );
 
         ctx.boxed_child(child);
+
+        #[cfg(debug_assertions)]
+        maybe_schedule_screenshot(&app_window);
     }
+}
+
+#[cfg(debug_assertions)]
+fn maybe_schedule_screenshot(window: &gtk4::ApplicationWindow) {
+    use gtk4::prelude::{GskRendererExt, PaintableExt, SnapshotExt, TextureExt, WidgetExt};
+
+    let Ok(path) = std::env::var("REACTIVE_GTK_SCREENSHOT") else {
+        return;
+    };
+    let window = window.clone();
+    glib::timeout_add_local_once(std::time::Duration::from_millis(600), move || {
+        let width = window.width().max(1);
+        let height = window.height().max(1);
+        let paintable = gtk4::WidgetPaintable::new(Some(&window));
+        let snapshot = gtk4::Snapshot::new();
+        paintable.snapshot(&snapshot, width as f64, height as f64);
+        if let Some(node) = snapshot.to_node() {
+            let renderer = gtk4::gsk::CairoRenderer::new();
+            if renderer.realize(None::<&gtk4::gdk::Surface>).is_ok() {
+                let rect = gtk4::graphene::Rect::new(0.0, 0.0, width as f32, height as f32);
+                let texture = renderer.render_texture(&node, Some(&rect));
+                let _ = texture.save_to_png(&path);
+                renderer.unrealize();
+            }
+        }
+        crate::gtk::stop_app();
+    });
 }

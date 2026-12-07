@@ -58,6 +58,8 @@ objc2-app-kit = { version = "0.3", optional = true, features = [
     "NSAccessibilityProtocols",
     "NSAlert",
     "NSApplication",
+    "NSBitmapImageRep",
+    "NSImageRep",
     "NSRunningApplication",
     "NSWindow",
     "NSStackView",

@@ -300,10 +300,39 @@ impl Component for Window {
             });
         }
 
+        #[cfg(debug_assertions)]
+        maybe_schedule_screenshot(&window);
+
         ctx.create_effect(move |_, _| {
             window.setTitle(&NSString::from_str(&title.read()));
         });
     }
+}
+
+#[cfg(debug_assertions)]
+fn maybe_schedule_screenshot(window: &Retained<NSWindow>) {
+    let Ok(path) = std::env::var("REACTIVE_APPKIT_SCREENSHOT") else {
+        return;
+    };
+    let window = window.clone();
+    let block = block2::RcBlock::new(move |_timer: std::ptr::NonNull<NSTimer>| {
+        if let Some(view) = window.contentView() {
+            let bounds = view.bounds();
+            if let Some(rep) = view.bitmapImageRepForCachingDisplayInRect(bounds) {
+                view.cacheDisplayInRect_toBitmapImageRep(bounds, &rep);
+                let empty = NSDictionary::new();
+                if let Some(data) = unsafe {
+                    rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &empty)
+                } {
+                    let bytes = unsafe { data.as_bytes_unchecked() };
+                    let _ = std::fs::write(&path, bytes);
+                }
+            }
+        }
+        crate::appkit::stop_app();
+    });
+    let _timer =
+        unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(0.6, false, &block) };
 }
 
 fn apply_content_view(window: &NSWindow, view: &NSView, paddings: EdgeInsets) {

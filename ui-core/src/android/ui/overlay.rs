@@ -109,8 +109,8 @@ impl AlertPlatform for super::platform::Android {
                 let active_cb = active.clone();
                 let on_dismiss = new_callback(move || {
                     if let Some(handle) = active_cb.borrow_mut().take() {
-                        handle.release_callbacks();
                         open_cb.update_if_changes(false);
+                        handle.release_callbacks();
                     }
                 });
 

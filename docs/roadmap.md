@@ -98,11 +98,11 @@ Everything needed to build and ship a real multi-screen app rather than single-s
   - [x] Native `Button` roles.
   - [x] `SurfaceStyle` for backgrounds, corners, borders, and opacity on Flex and Stack.
   - [x] Reactive `WINDOW_INSETS` (`safe_area` + `ime` keyboard overlap) and opt-in edge-to-edge `Window` mode.
-- [ ] **Navigation, modals and multi-screen flows** ([navigation-and-modals.md](./navigation-and-modals.md)):
+- [x] **Navigation, modals and multi-screen flows** ([navigation-and-modals.md](./navigation-and-modals.md)):
   - [x] Shared `HostedView` primitive (generalizing `ListRow`'s private-registry host) for mounting and disposing subtrees.
   - [x] App-owned `NavStack<R>` route state.
   - [x] `NavigationStack` with iOS interactive swipe-back and Android back-handler integration.
-  - [ ] `TabView` native implementations across all five backends and headless `TestHarness` coverage. Live native selection/screenshot validation is pending.
+  - [x] `TabView` native implementations across all five backends, verified on Android, UIKit, AppKit, GTK, and WinUI 3 plus headless `TestHarness` state-retention tests.
   - [x] Transient native surfaces: `Alert`, `Sheet` / bottom sheet, `ContextMenu`, and desktop secondary `Window::on_close_request` hooks on all five backends.
 - [x] **Accessibility, localization and app testing** ([production-readiness.md](./production-readiness.md)):
   - [x] `Accessibility` metadata (`label`, `hint`, `role`, `hidden`) on `NativeView` for VoiceOver, TalkBack, AT-SPI, and UI Automation.
