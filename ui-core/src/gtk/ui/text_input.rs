@@ -259,17 +259,39 @@ impl Component for GtkTextInputWidget {
             if let Some(report) = focus.bind(ctx, move |focused| {
                 if focused {
                     view.grab_focus();
-                } else if view.has_focus()
+                } else if view.is_focus()
                     && let Some(root) = view.root()
                 {
                     root.set_focus(gtk4::Widget::NONE);
                 }
             }) {
-                report(text_view.has_focus());
-                let handler =
-                    text_view.connect_has_focus_notify(move |view| report(view.has_focus()));
+                // A window keeps its focus widget while another window is active.
+                let binding = Rc::new(RefCell::new(None));
+                let rebind = {
+                    let binding = binding.clone();
+                    let report = Rc::new(report);
+                    move |view: &gtk4::TextView| {
+                        disconnect_focus_window(&binding);
+                        report(view.is_focus());
+                        if let Some(window) = view.root().and_downcast::<gtk4::Window>() {
+                            let weak_view = view.downgrade();
+                            let report = report.clone();
+                            let handler = window.connect_focus_widget_notify(move |_| {
+                                if let Some(view) = weak_view.upgrade() {
+                                    report(view.is_focus());
+                                }
+                            });
+                            *binding.borrow_mut() = Some((window.downgrade(), handler));
+                        }
+                    }
+                };
+                rebind(&text_view);
+                let handler = text_view.connect_root_notify(rebind);
                 let view = text_view.clone();
-                ctx.on_cleanup(move || view.disconnect(handler));
+                ctx.on_cleanup(move || {
+                    view.disconnect(handler);
+                    disconnect_focus_window(&binding);
+                });
             }
         }
 
@@ -428,6 +450,16 @@ impl Component for GtkTextInputWidget {
                 ));
             });
         }
+    }
+}
+
+fn disconnect_focus_window(
+    binding: &RefCell<Option<(glib::WeakRef<gtk4::Window>, glib::SignalHandlerId)>>,
+) {
+    if let Some((window, handler)) = binding.take()
+        && let Some(window) = window.upgrade()
+    {
+        window.disconnect(handler);
     }
 }
 
