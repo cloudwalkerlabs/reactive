@@ -456,6 +456,8 @@ mod tests {
     #[derive(Clone)]
     struct View(Rc<RefCell<String>>);
 
+    impl crate::widgets::NativeAccessibility for View {}
+
     static KEY: ContextKey<Rc<dyn NativeViewRegistry<View>>> = ContextKey::new();
 
     /// Reads the text of each row the fake list shows, in order.

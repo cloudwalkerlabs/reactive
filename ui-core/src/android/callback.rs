@@ -8,14 +8,15 @@ use jni::JNIEnv;
 use jni::objects::{JClass, JValue};
 use jni::sys::jlong;
 use std::ffi::c_void;
+use std::rc::Rc;
 
-type Callback = Box<dyn Fn()>;
+type Callback = Rc<dyn Fn()>;
 
 pub(crate) const CLASS: &str = "com/reactive/NativeCallback";
 
 /// Creates a `NativeCallback` running `f` on the main thread.
 pub(crate) fn new_callback(f: impl Fn() + 'static) -> JavaObject {
-    let handle = Box::into_raw(Box::new(Box::new(f) as Callback));
+    let handle = Box::into_raw(Box::new(Rc::new(f) as Callback));
     JavaObject::construct(CLASS, "(J)V", &[JValue::Long(handle as jlong)])
 }
 
@@ -31,7 +32,9 @@ pub(crate) fn register_natives(env: &mut JNIEnv) {
 }
 
 extern "system" fn native_invoke(_env: JNIEnv, _class: JClass, handle: jlong) {
-    let callback = unsafe { &*(handle as *const Callback) };
+    // Clone the Rc so the closure stays alive even if it calls `release()`
+    // on its own NativeCallback during execution.
+    let callback = unsafe { (&*(handle as *const Callback)).clone() };
     callback();
 }
 

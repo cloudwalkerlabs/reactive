@@ -36,6 +36,13 @@ pub use reactive_core as core;
 /// components that are generic over [`widgets::Platform`].
 pub use ui_core::widgets;
 
+/// Headless [`MockPlatform`] and [`TestHarness`] for unit-testing reactive
+/// components without a native display or simulator.
+#[cfg(feature = "test-utils")]
+pub mod testing {
+    pub use ui_core::mock::*;
+}
+
 /// Platform backends, for native escape hatches.
 pub mod platform {
     #[cfg(target_os = "android")]
@@ -72,7 +79,11 @@ pub mod ui {
     use super::DefaultPlatform;
     use ui_core::widgets::Platform;
 
+    pub type Alert = ui_core::widgets::Alert<DefaultPlatform>;
     pub type Button = <DefaultPlatform as Platform>::Button;
+    pub type ContextMenu = ui_core::widgets::ContextMenu<DefaultPlatform>;
+    pub type Pressable = <DefaultPlatform as Platform>::Pressable;
+    pub type Divider = <DefaultPlatform as Platform>::Divider;
     pub type Flex = <DefaultPlatform as Platform>::Flex;
     pub type Image = <DefaultPlatform as Platform>::Image;
     pub type ImageCodec = <DefaultPlatform as Platform>::ImageCodec;
@@ -81,8 +92,15 @@ pub mod ui {
     pub type LazyList = ui_core::widgets::LazyList<List>;
     pub type ProgressIndicator = <DefaultPlatform as Platform>::ProgressIndicator;
     pub type Slider = <DefaultPlatform as Platform>::Slider;
+    pub type Toggle = <DefaultPlatform as Platform>::Toggle;
+    pub type TabView = ui_core::widgets::TabView<DefaultPlatform>;
+    pub type NavigationStack<R> = ui_core::widgets::NavigationStack<DefaultPlatform, R>;
+    pub type Picker = <DefaultPlatform as Platform>::Picker;
+    pub type ScrollView = <DefaultPlatform as Platform>::ScrollView;
     pub type Stack = <DefaultPlatform as Platform>::Stack;
     pub type TextInput = <DefaultPlatform as Platform>::TextInput;
+    pub type SecureInput = <DefaultPlatform as Platform>::SecureInput;
+    pub type Sheet = ui_core::widgets::Sheet<DefaultPlatform>;
     pub type Window = <DefaultPlatform as Platform>::Window;
 }
 
@@ -97,14 +115,19 @@ pub mod prelude {
         SetupContext, Show, Signal, SignalExt, StoredSignal, Switch,
     };
     pub use ui_core::widgets::{
-        APP_LIFECYCLE, AlignContent, AlignItems, Alignment, AppLifecycle, CommonModifiers,
-        EdgeInsets, Edit, EditDecision, EditorState, FlexDirection, FlexProps, FlexUnit, FlexWrap,
-        JustifyContent, LazyListBuilder, ListComparator, ListData, ListOrientation, ListState,
-        Modifier, Platform, ScrollAlign, Selection, TextAlignment, TextEditor, WithModifier,
+        APP_LIFECYCLE, Accessibility, AccessibilityRole, AlertActionRole, AlignContent, AlignItems,
+        Alignment, AppLifecycle, ButtonRole, COLOR_SCHEME, Color, ColorScheme, CommonModifiers,
+        ContentFit, DividerOrientation, EdgeInsets, Edit, EditDecision, EditorState, FlexDirection,
+        FlexProps, FlexUnit, FlexWrap, FocusHandle, FontWeight, JustifyContent, KeyboardType,
+        LAYOUT_DIRECTION, LOCALE, LayoutDirection, LazyListBuilder, ListComparator, ListData,
+        ListOrientation, ListState, MenuItemRole, Modifier, NavStack, Platform, ReturnKey,
+        ScrollAlign, ScrollDirection, Selection, SurfaceStyle, TextAlignment, TextEditor,
+        WINDOW_INSETS, WindowInsets, WithModifier,
     };
     pub use ui_core::widgets::{
-        Button as _, Flex as _, Image as _, ImageCodec as _, Label as _, List as _,
-        ProgressIndicator as _, Slider as _, Stack as _, TextInput as _, Window as _,
+        Button as _, Divider as _, Flex as _, Image as _, ImageCodec as _, Label as _, List as _,
+        Picker as _, Pressable as _, ProgressIndicator as _, ScrollView as _, SecureInput as _,
+        Slider as _, Stack as _, TextInput as _, Toggle as _, Window as _,
     };
 }
 

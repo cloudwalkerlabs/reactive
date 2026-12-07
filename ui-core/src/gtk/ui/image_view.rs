@@ -24,8 +24,22 @@ pub static PROP_ACCESSIBILITY_LABEL: Prop<ImageView, gtk4::Picture, Option<Strin
         }
     });
 
+static PROP_FIT: Prop<ImageView, gtk4::Picture, crate::widgets::ContentFit> =
+    Prop::new(|view, fit| {
+        use crate::widgets::ContentFit;
+        view.set_content_fit(match fit {
+            ContentFit::Contain => gtk4::ContentFit::Contain,
+            ContentFit::Cover => gtk4::ContentFit::Cover,
+            ContentFit::Fill => gtk4::ContentFit::Fill,
+        });
+    });
+
 impl Image for ImageView {
     type NativeHandle = ImageHandle;
+
+    fn content_fit(self, fit: impl Signal<Value = crate::widgets::ContentFit> + 'static) -> Self {
+        self.bind(PROP_FIT, fit)
+    }
 
     fn new<S: Into<String>>(
         image: impl Signal<Value = ImageHandle> + 'static,

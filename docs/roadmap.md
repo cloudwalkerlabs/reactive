@@ -81,24 +81,33 @@ The layout model is the heart of the framework, so it comes before widget breadt
 
 ## Phase 4: Production app foundations
 
-Everything needed to build and ship a real multi-screen app rather than single-screen demos. Research docs capture the proposed Rust APIs, platform mappings and repo integration details.
+Everything needed to build and ship a real multi-screen app rather than single-screen demos. Research docs capture the proposed Rust APIs, platform mappings and repo integration details. See the [Phase 4 handoff](./phase-4-handoff.md) for validation and remaining work.
 
-- [ ] **Forms, focus and everyday controls** ([forms-and-interaction.md](./forms-and-interaction.md)):
-  - Complete `TextInput`: placeholder, single-line vs. multi-line, secure/password entry, keyboard type, return-key submit action, and enabled/read-only state.
-  - App-owned `FocusHandle` (`is_focused`, `request_focus`, `blur`) for form navigation and dismissing mobile keyboards.
-  - Missing controls: `Toggle` (switch), `Picker` (dropdown), `Divider`, non-virtualized `ScrollView`, and tappable rows/cards (`Pressable` or custom-content `Button`).
-- [ ] **Styling, theming and mobile insets** ([styling-and-insets.md](./styling-and-insets.md)):
-  - Semantic `Color` + reactive `COLOR_SCHEME` (Light/Dark) context signal.
-  - Extend existing widgets: `Label` (`color`, `font_weight`, `max_lines`/ellipsis), `Button` (`role`), `Image` (`content_fit`), and container surface props (`background`, `corner_radius`, `border`, `opacity`) without introducing wrapper views.
-  - Reactive `WINDOW_INSETS` (`safe_area` + `ime` keyboard overlap) and opt-in edge-to-edge `Window` mode.
-- [ ] **Navigation, modals and multi-screen flows** ([navigation-and-modals.md](./navigation-and-modals.md)):
-  - Shared `HostedView` primitive (generalizing `ListRow`'s private-registry host) for mounting/disposing screen subtrees.
-  - App-owned `NavStack<R>` + `NavigationStack` (with iOS interactive swipe-back and Android back-handler integration) and `TabView`.
-  - Transient native surfaces: `Alert`, `Sheet` / bottom sheet, context menus, and desktop secondary `Window` close-request hooks.
-- [ ] **Accessibility, localization and app testing** ([production-readiness.md](./production-readiness.md)):
-  - `Accessibility` metadata (`label`, `hint`, `role`, `hidden`) on `NativeView` for VoiceOver, TalkBack and AT-SPI.
-  - `LOCALE` and `LAYOUT_DIRECTION` (RTL) signals wired into Taffy.
-  - Headless `MockPlatform` + `TestHarness` so app authors can unit-test components in `cargo test`.
+- [x] **Forms, focus and everyday controls** ([forms-and-interaction.md](./forms-and-interaction.md)):
+  - [x] `TextInput` placeholder, enabled and read-only state on all five backends.
+  - [x] App-owned `FocusHandle` (`is_focused`, `request_focus`, `blur`) for form navigation and dismissing mobile keyboards.
+  - [x] Native `Toggle` (switch) and `Divider` (separator) on all five backends.
+  - [x] Single-line text entry and return-key submission. Keyboard hints on Android, UIKit, and GTK.
+  - [x] `SecureInput` with a native password field and `TextEditor` text on all five backends.
+  - [x] Non-virtualized `ScrollView` with a retained child subtree on all five backends.
+  - [x] Native `Picker` with reactive choices and selection on all five backends.
+  - [x] `Pressable` for native button behavior around custom row or card content.
+- [x] **Styling, theming and mobile insets** ([styling-and-insets.md](./styling-and-insets.md)):
+  - [x] Semantic and explicit `Color`, `Label` color, font weight and ellipsis, and `Image` content fit.
+  - [x] Reactive `COLOR_SCHEME` (Light/Dark) context signal in hosted views.
+  - [x] Native `Button` roles.
+  - [x] `SurfaceStyle` for backgrounds, corners, borders, and opacity on Flex and Stack.
+  - [x] Reactive `WINDOW_INSETS` (`safe_area` + `ime` keyboard overlap) and opt-in edge-to-edge `Window` mode.
+- [x] **Navigation, modals and multi-screen flows** ([navigation-and-modals.md](./navigation-and-modals.md)):
+  - [x] Shared `HostedView` primitive (generalizing `ListRow`'s private-registry host) for mounting and disposing subtrees.
+  - [x] App-owned `NavStack<R>` route state.
+  - [x] `NavigationStack` with iOS interactive swipe-back and Android back-handler integration.
+  - [x] `TabView` native implementations across all five backends, verified on Android, UIKit, AppKit, GTK, and WinUI 3 plus headless `TestHarness` state-retention tests.
+  - [x] Transient native surfaces: `Alert`, `Sheet` / bottom sheet, `ContextMenu`, and desktop secondary `Window::on_close_request` hooks on all five backends.
+- [x] **Accessibility, localization and app testing** ([production-readiness.md](./production-readiness.md)):
+  - [x] `Accessibility` metadata (`label`, `hint`, `role`, `hidden`) on `NativeView` for VoiceOver, TalkBack, AT-SPI, and UI Automation.
+  - [x] `LOCALE` and `LAYOUT_DIRECTION` (RTL) signals wired into Taffy across all five backends.
+  - [x] Headless `MockPlatform` + `TestHarness` (`test-utils` feature) so app authors can unit-test components in `cargo test`.
 - [x] **Windows backend (WinUI 3)** ([windows-research.md](./windows-research.md)):
   - Native Windows backend in `ui-core/src/winui/` using WinUI 3 (`naui-winui3` + `windows`) with a custom `Panel` subclass for `FlexTaffyContainer`/`StackLayout`, `DispatcherQueue` tick loop, `ScrollViewer` + `ListRow` list with `ListState`, and `TextBox` editor; all four demos (`flex-demo`, `widgets-demo`, `text-demo`, `list-demo`) run on Windows 11, and CI runs `windows-latest`.
   - Follow-up: `DesktopWindowXamlSource` embedding, viewport-virtualized `ItemsRepeater`, and Windows packaging (self-contained / MSIX) in `cargo reactive`.

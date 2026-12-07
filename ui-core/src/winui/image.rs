@@ -61,8 +61,21 @@ pub static PROP_DESC: Prop<Image, XamlImage, String> = Prop::new(|image, desc| {
     super::ignore_error(AutomationProperties::SetName(image, &super::hstring(desc)));
 });
 
+static PROP_FIT: Prop<Image, XamlImage, widgets::ContentFit> = Prop::new(|view, fit| {
+    use widgets::ContentFit;
+    super::ignore_error(view.SetStretch(match fit {
+        ContentFit::Contain => Stretch::Uniform,
+        ContentFit::Cover => Stretch::UniformToFill,
+        ContentFit::Fill => Stretch::Fill,
+    }));
+});
+
 impl widgets::Image for Image {
     type NativeHandle = WinImage;
+
+    fn content_fit(self, fit: impl Signal<Value = widgets::ContentFit> + 'static) -> Self {
+        self.bind(PROP_FIT, fit)
+    }
 
     fn new<S: Into<String>>(
         image: impl Signal<Value = Self::NativeHandle> + 'static,

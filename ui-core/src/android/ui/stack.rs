@@ -17,6 +17,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 pub struct Stack {
+    surface: Option<crate::widgets::surface::SurfaceSignal>,
     children: Vec<BoxedComponent>,
     alignment: Option<Box<dyn Signal<Value = Alignment>>>,
 }
@@ -139,6 +140,7 @@ impl NativeViewRegistry<JavaObject> for ViewRegistry {
 impl widgets::Stack for Stack {
     fn new() -> Self {
         Self {
+            surface: None,
             children: Vec::new(),
             alignment: None,
         }
@@ -146,6 +148,14 @@ impl widgets::Stack for Stack {
 
     fn alignment(mut self, alignment: impl Signal<Value = Alignment> + 'static) -> Self {
         self.alignment = Some(Box::new(alignment));
+        self
+    }
+
+    fn surface_style(
+        mut self,
+        style: impl Signal<Value = crate::widgets::SurfaceStyle> + 'static,
+    ) -> Self {
+        self.surface = Some(Box::new(style));
         self
     }
 
@@ -158,6 +168,7 @@ impl widgets::Stack for Stack {
 impl Component for Stack {
     fn setup(self: Box<Self>, ctx: &mut SetupContext) {
         let Self {
+            surface,
             children,
             alignment,
         } = *self;
@@ -186,6 +197,10 @@ impl Component for Stack {
             &VIEW_REGISTRY_KEY,
         )
         .setup_in_component(ctx);
+
+        if let Some(surface) = surface {
+            super::surface::bind(ctx, view.0.clone(), surface);
+        }
 
         if let Some(alignment) = alignment {
             let state = state.clone();

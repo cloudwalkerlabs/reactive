@@ -1,8 +1,11 @@
 use crate::Prop;
 use crate::widgets;
-use crate::widgets::{NativeView, TextAlignment};
+use crate::widgets::FontWeight;
+use crate::widgets::{Color, NativeView, TextAlignment};
 use glib::object::Cast;
 use gtk4::pango;
+#[allow(deprecated)]
+use gtk4::prelude::StyleContextExt;
 use gtk4::prelude::WidgetExt;
 use reactive_core::{Signal, SignalExt};
 
@@ -18,10 +21,36 @@ pub static PROP_XALIGN: Prop<Label, gtk4::Label, f32> =
     Prop::new(|label, value| label.set_xalign(value));
 
 pub static PROP_FONT_SIZE: Prop<Label, gtk4::Label, f64> = Prop::new(|label, size| {
-    let attrs = pango::AttrList::new();
+    let attrs = label
+        .attributes()
+        .and_then(|attrs| attrs.copy())
+        .unwrap_or_else(pango::AttrList::new);
     let size_pango = (size * pango::SCALE as f64) as i32;
-    attrs.insert(pango::AttrSize::new(size_pango));
+    attrs.change(pango::AttrSize::new(size_pango));
     label.set_attributes(Some(&attrs));
+});
+
+static PROP_MAX_LINES: Prop<Label, gtk4::Label, Option<usize>> = Prop::new(|view, lines| {
+    view.set_lines(lines.map_or(-1, |lines| lines.clamp(1, i32::MAX as usize) as i32));
+    view.set_ellipsize(if lines.is_some() {
+        pango::EllipsizeMode::End
+    } else {
+        pango::EllipsizeMode::None
+    });
+});
+
+static PROP_WEIGHT: Prop<Label, gtk4::Label, FontWeight> = Prop::new(|view, weight| {
+    let attrs = view
+        .attributes()
+        .and_then(|attrs| attrs.copy())
+        .unwrap_or_else(pango::AttrList::new);
+    attrs.change(pango::AttrInt::new_weight(match weight {
+        FontWeight::Regular => pango::Weight::Normal,
+        FontWeight::Medium => pango::Weight::Medium,
+        FontWeight::Semibold => pango::Weight::Semibold,
+        FontWeight::Bold => pango::Weight::Bold,
+    }));
+    view.set_attributes(Some(&attrs));
 });
 
 impl widgets::Label for Label {
@@ -42,6 +71,28 @@ impl widgets::Label for Label {
         .bind(PROP_TEXT, text)
     }
 
+    fn color(self, color: impl Signal<Value = Color> + 'static) -> Self {
+        self.bind_setup(move |view, ctx| {
+            let provider = gtk4::CssProvider::new();
+            #[allow(deprecated)]
+            let style = view.style_context();
+            #[allow(deprecated)]
+            style.add_provider(&provider, gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION);
+            ctx.create_effect(move |_, _| {
+                let value = css_color(color.read());
+                provider.load_from_string(&format!("label {{ color: {value}; }}"));
+            });
+        })
+    }
+
+    fn max_lines(self, lines: impl Signal<Value = Option<usize>> + 'static) -> Self {
+        self.bind(PROP_MAX_LINES, lines)
+    }
+
+    fn font_weight(self, weight: impl Signal<Value = FontWeight> + 'static) -> Self {
+        self.bind(PROP_WEIGHT, weight)
+    }
+
     fn font_size(self, size: impl Signal<Value = f64> + 'static) -> Self {
         self.bind(PROP_FONT_SIZE, size)
     }
@@ -55,5 +106,21 @@ impl widgets::Label for Label {
                 TextAlignment::Trailing => 1.0,
             }),
         )
+    }
+}
+
+pub(super) fn css_color(color: Color) -> String {
+    match color {
+        Color::Label => "@theme_fg_color".to_string(),
+        Color::SecondaryLabel => "alpha(@theme_fg_color, 0.65)".to_string(),
+        Color::Background => "@theme_bg_color".to_string(),
+        Color::SecondaryBackground => "@theme_base_color".to_string(),
+        Color::Accent => "@theme_selected_bg_color".to_string(),
+        Color::Destructive => "@error_color".to_string(),
+        Color::Separator => "alpha(@theme_fg_color, 0.25)".to_string(),
+        value @ Color::Rgba { .. } => {
+            let [r, g, b, a] = value.rgba8().unwrap();
+            format!("rgba({r}, {g}, {b}, {})", f32::from(a) / 255.0)
+        }
     }
 }

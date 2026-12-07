@@ -1,3 +1,4 @@
+mod appearance;
 mod ui;
 
 pub use ui::window::{MountedView, mount_view};
@@ -29,6 +30,10 @@ pub fn run_app(setup: impl FnOnce(&mut SetupContext)) {
     let app_loop = AppLoop::new(scope.clone(), mtm);
     let mut ctx = SetupContext::new_root(&scope);
     ctx.set_static_context(&TICK_WAKER, app_loop.waker());
+    appearance::watch(&ctx, app.clone().into_super().into_super(), {
+        let app = app.clone();
+        move || app.effectiveAppearance()
+    });
     let lifecycle = ctx.provide_context(&APP_LIFECYCLE, AppLifecycle::Inactive);
     let center = NSNotificationCenter::defaultCenter();
     // These application notifications are posted on the main thread.

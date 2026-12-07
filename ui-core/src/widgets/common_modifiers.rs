@@ -1,3 +1,4 @@
+use crate::widgets::accessibility::Accessibility;
 use crate::widgets::modifier::{Modifier, ModifierKey};
 use reactive_core::{Signal, SignalExt};
 
@@ -96,6 +97,9 @@ pub trait CommonModifiers {
         H: Into<SizeSpec>;
 
     fn get_size(&self) -> impl Signal<Value = (SizeSpec, SizeSpec)> + 'static;
+
+    fn accessibility(self, value: impl Signal<Value = Accessibility> + 'static) -> Self;
+    fn get_accessibility(&self) -> Option<std::rc::Rc<dyn Signal<Value = Accessibility>>>;
 }
 
 static PADDINGS_KEY: ModifierKey<EdgeInsets> =
@@ -106,6 +110,8 @@ static SIZES_KEY: ModifierKey<(SizeSpec, SizeSpec)> =
         let (old_width, old_height) = old_signal.read();
         (old_width.plus(new_width), old_height.plus(new_height))
     });
+
+static ACCESSIBILITY_KEY: ModifierKey<Accessibility> = ModifierKey::new();
 
 impl CommonModifiers for Modifier {
     fn paddings(self, edge_insets: impl Signal<Value = EdgeInsets> + 'static) -> Self {
@@ -132,5 +138,13 @@ impl CommonModifiers for Modifier {
 
     fn get_size(&self) -> impl Signal<Value = (SizeSpec, SizeSpec)> + 'static {
         self.get(&SIZES_KEY).map_value(|v| v.unwrap_or_default())
+    }
+
+    fn accessibility(self, value: impl Signal<Value = Accessibility> + 'static) -> Self {
+        self.with(&ACCESSIBILITY_KEY, value)
+    }
+
+    fn get_accessibility(&self) -> Option<std::rc::Rc<dyn Signal<Value = Accessibility>>> {
+        self.get(&ACCESSIBILITY_KEY)
     }
 }

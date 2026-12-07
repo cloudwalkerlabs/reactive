@@ -2,16 +2,22 @@
 
 use crate::Prop;
 use crate::encoding::{byte_to_utf16_offset, utf16_to_byte_offset};
-use crate::widgets::{self, Edit, EditOrigin, NativeView, Selection, TextEditor};
+use crate::widgets::{
+    self, Edit, EditOrigin, FocusHandle, NativeView, ReturnKey, Selection, TextEditor,
+};
 use naui_winui3::Microsoft::UI::Xaml::Controls::{
     TextBox, TextChangedEventArgs, TextChangedEventHandler, TextCompositionEndedEventArgs,
     TextCompositionStartedEventArgs,
 };
-use naui_winui3::Microsoft::UI::Xaml::{RoutedEventArgs, RoutedEventHandler, TextWrapping};
+use naui_winui3::Microsoft::UI::Xaml::Input::KeyEventHandler;
+use naui_winui3::Microsoft::UI::Xaml::{
+    FocusState, RoutedEventArgs, RoutedEventHandler, TextWrapping,
+};
 use reactive_core::Signal;
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 use windows::Foundation::TypedEventHandler;
+use windows::System::VirtualKey;
 use windows_core::{IInspectable, Ref};
 
 pub type TextInput = NativeView<super::NativeViewHandle, TextBox>;
@@ -21,12 +27,33 @@ pub static PROP_FONT_SIZE: Prop<TextInput, TextBox, f64> = Prop::new(|textbox, s
     super::ignore_error(textbox.InvalidateMeasure());
 });
 
+static PROP_ENABLED: Prop<TextInput, TextBox, bool> =
+    Prop::new(|textbox, enabled| super::ignore_error(textbox.SetIsEnabled(enabled)));
+
+static PROP_READ_ONLY: Prop<TextInput, TextBox, bool> =
+    Prop::new(|textbox, read_only| super::ignore_error(textbox.SetIsReadOnly(read_only)));
+
+static PROP_PLACEHOLDER: Prop<TextInput, TextBox, String> = Prop::new(|textbox, text| {
+    super::ignore_error(textbox.SetPlaceholderText(&super::hstring(&text)));
+});
+
+static PROP_SINGLE_LINE: Prop<TextInput, TextBox, bool> = Prop::new(|textbox, single_line| {
+    super::ignore_error(textbox.SetAcceptsReturn(!single_line));
+    super::ignore_error(textbox.SetTextWrapping(if single_line {
+        TextWrapping::NoWrap
+    } else {
+        TextWrapping::Wrap
+    }));
+});
+
 struct TextInputState {
     textbox: TextBox,
     editor: TextEditor,
     last_revision: Cell<u64>,
     suppress: Cell<bool>,
     composing: Cell<bool>,
+    report_focus: OnceCell<Box<dyn Fn(bool)>>,
+    submit: RefCell<Option<Rc<dyn Fn()>>>,
 }
 
 impl TextInputState {
@@ -197,6 +224,23 @@ fn with_state(id: usize, f: impl FnOnce(&TextInputState)) {
     }
 }
 
+fn state_id(textbox: &TextBox) -> Option<usize> {
+    STATES.with(|slots| {
+        slots
+            .borrow()
+            .iter()
+            .position(|slot| slot.as_ref().is_some_and(|state| &state.textbox == textbox))
+    })
+}
+
+fn focus_changed(id: usize, focused: bool) {
+    with_state(id, |state| {
+        if let Some(report) = state.report_focus.get() {
+            report(focused);
+        }
+    });
+}
+
 fn remove_state(id: usize) {
     STATES.with(|slots| {
         if let Some(slot) = slots.borrow_mut().get_mut(id) {
@@ -227,6 +271,8 @@ impl widgets::TextInput for TextInput {
                     last_revision: Cell::new(initial.revision),
                     suppress: Cell::new(false),
                     composing: Cell::new(false),
+                    report_focus: OnceCell::new(),
+                    submit: RefCell::new(None),
                 });
                 let state_id = insert_state(Rc::clone(&state));
 
@@ -266,6 +312,27 @@ impl widgets::TextInput for TextInput {
                     ))
                     .ok();
 
+                let key_token = textbox.KeyDown(&KeyEventHandler::new(move |_, args| {
+                    if let Some(args) = args.as_ref()
+                        && args.Key().is_ok_and(|key| key == VirtualKey::Enter)
+                    {
+                        with_state(state_id, |state| {
+                            if state.composing.get()
+                                || state.textbox.AcceptsReturn().unwrap_or(true)
+                                || state.textbox.IsReadOnly().unwrap_or(true)
+                            {
+                                return;
+                            }
+                            let submit = state.submit.borrow().clone();
+                            if let Some(submit) = submit {
+                                super::ignore_error(args.SetHandled(true));
+                                submit();
+                            }
+                        });
+                    }
+                    Ok(())
+                }));
+
                 let cleanup_box = textbox.clone();
                 ctx.on_cleanup(move || {
                     if let Some(t) = text_token {
@@ -279,6 +346,9 @@ impl widgets::TextInput for TextInput {
                     }
                     if let Some(t) = comp_end_token {
                         super::ignore_error(cleanup_box.RemoveTextCompositionEnded(t));
+                    }
+                    if let Ok(token) = key_token {
+                        super::ignore_error(cleanup_box.RemoveKeyDown(token));
                     }
                     remove_state(state_id);
                 });
@@ -303,4 +373,75 @@ impl widgets::TextInput for TextInput {
     fn font_size(self, size: impl Signal<Value = f64> + 'static) -> Self {
         self.bind(PROP_FONT_SIZE, size)
     }
+
+    fn enabled(self, enabled: impl Signal<Value = bool> + 'static) -> Self {
+        self.bind(PROP_ENABLED, enabled)
+    }
+
+    fn read_only(self, read_only: impl Signal<Value = bool> + 'static) -> Self {
+        self.bind(PROP_READ_ONLY, read_only)
+    }
+
+    fn placeholder(self, placeholder: impl Signal<Value = String> + 'static) -> Self {
+        self.bind(PROP_PLACEHOLDER, placeholder)
+    }
+
+    fn single_line(self, single_line: bool) -> Self {
+        self.bind(PROP_SINGLE_LINE, single_line)
+    }
+
+    fn return_key(self, _key: ReturnKey, on_submit: impl Fn() + 'static) -> Self {
+        self.bind_setup(move |textbox, _| {
+            if let Some(id) = state_id(&textbox) {
+                with_state(id, |state| {
+                    state.submit.replace(Some(Rc::new(on_submit)));
+                });
+            }
+        })
+    }
+
+    fn focus(self, focus: FocusHandle) -> Self {
+        self.bind_setup(move |textbox, ctx| {
+            let Some(id) = state_id(&textbox) else {
+                return;
+            };
+            let view = textbox.clone();
+            let Some(report) = focus.bind(ctx, move |focused| {
+                if focused {
+                    super::ignore_error(view.Focus(FocusState::Programmatic));
+                } else if has_focus(&view) && view.IsEnabled().unwrap_or(false) {
+                    // XAML moves focus when the current control becomes disabled.
+                    super::ignore_error(view.SetIsEnabled(false));
+                    super::ignore_error(view.SetIsEnabled(true));
+                }
+            }) else {
+                return;
+            };
+            report(has_focus(&textbox));
+            with_state(id, |state| {
+                let _ = state.report_focus.set(Box::new(report));
+            });
+            let got = textbox.GotFocus(&RoutedEventHandler::new(move |_, _| {
+                focus_changed(id, true);
+                Ok(())
+            }));
+            let lost = textbox.LostFocus(&RoutedEventHandler::new(move |_, _| {
+                focus_changed(id, false);
+                Ok(())
+            }));
+            ctx.on_cleanup(move || {
+                if let Ok(token) = got {
+                    super::ignore_error(textbox.RemoveGotFocus(token));
+                }
+                if let Ok(token) = lost {
+                    super::ignore_error(textbox.RemoveLostFocus(token));
+                }
+            });
+        })
+    }
+}
+
+fn has_focus(view: &TextBox) -> bool {
+    view.FocusState()
+        .is_ok_and(|state| state != FocusState::Unfocused)
 }

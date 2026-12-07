@@ -1,5 +1,5 @@
 use crate::widgets::taffy_modifier::ModifierAndFlexProps;
-use crate::widgets::{CommonModifiers, FlexProps, Modifier};
+use crate::widgets::{CommonModifiers, FlexProps, LayoutDirection, Modifier};
 use reactive_core::{ComponentId, ReactiveScope, Signal};
 use taffy::{
     AvailableSpace, Cache, CacheTree, CoreStyle, Layout, LayoutFlexboxContainer, LayoutInput,
@@ -32,6 +32,7 @@ pub struct FlexTaffyContainer<N> {
     children: Vec<NativeViewData<N>>,
     root: Option<NativeViewData<N>>,
     props: FlexProps,
+    direction: LayoutDirection,
     child_measurer: Box<dyn Fn(&N, Size<Option<f32>>, Size<AvailableSpace>) -> Size<f32>>,
 }
 
@@ -141,6 +142,15 @@ impl<N: 'static> FlexTaffyContainer<N> {
         self.clear_cache();
     }
 
+    pub fn set_direction(&mut self, direction: LayoutDirection) {
+        if self.direction == direction {
+            return;
+        }
+
+        self.direction = direction;
+        self.clear_cache();
+    }
+
     pub fn clear_cache(&mut self) {
         if let Some(root) = self.root.as_mut() {
             root.cache.clear();
@@ -243,6 +253,7 @@ impl<N: 'static> FlexTaffyContainer<N> {
             root: None,
             node_id_seq: 1,
             props,
+            direction: LayoutDirection::Ltr,
             child_measurer: Box::new(child_measurer),
         }
     }
@@ -352,7 +363,11 @@ impl<N: 'static> LayoutFlexboxContainer for FlexTaffyContainer<N> {
 
     fn get_flexbox_container_style(&self, node_id: NodeId) -> Self::FlexboxContainerStyle<'_> {
         if ROOT_ID == node_id {
-            ModifierAndFlexProps(&self.root.as_ref().unwrap().modifier, &self.props)
+            ModifierAndFlexProps(
+                &self.root.as_ref().unwrap().modifier,
+                &self.props,
+                self.direction,
+            )
         } else {
             panic!("Invalid node id")
         }

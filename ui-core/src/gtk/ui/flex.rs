@@ -165,6 +165,11 @@ impl ReactiveFlexLayout {
         self.layout_changed();
     }
 
+    fn set_direction(&self, direction: crate::widgets::LayoutDirection) {
+        self.with_tree(|tree| tree.borrow_mut().set_direction(direction));
+        self.layout_changed();
+    }
+
     /// Returns the widget of the next child in component order, if any.
     fn insert_child(
         &self,
@@ -395,6 +400,7 @@ fn measure_native_view(
 impl Component for Flex {
     fn setup(self: Box<Self>, ctx: &mut SetupContext) {
         let Self {
+            surface,
             props,
             children,
             modifier,
@@ -432,11 +438,17 @@ impl Component for Flex {
         )
         .setup_in_component(ctx);
 
+        if let Some(surface) = surface {
+            super::surface::bind(ctx, flex_view.clone().upcast(), surface);
+        }
+
+        let layout_direction = ctx.use_context(&crate::widgets::LAYOUT_DIRECTION);
         ctx.create_effect({
             let layout = layout.clone();
             let flex_view = flex_view.clone();
             move |_, _| {
                 layout.set_props(props.read());
+                layout.set_direction(layout_direction.read().unwrap_or_default());
                 flex_view.queue_resize();
             }
         });

@@ -591,6 +591,30 @@ fn justify_content_and_align_items_place_children() {
     );
 }
 
+#[test]
+fn rtl_layout_direction_mirrors_row_order() {
+    let mut h = Harness::new(FlexProps {
+        align_items: AlignItems::Start,
+        ..row()
+    });
+    let a = h.new_component();
+    let b = h.new_component();
+    h.insert(&a, FakeView::fixed(1, 20.0, 10.0), Modifier::new());
+    h.insert(&b, FakeView::fixed(2, 30.0, 10.0), Modifier::new());
+
+    h.tree.set_direction(crate::widgets::LayoutDirection::Rtl);
+    h.layout(100.0, 40.0);
+
+    // In RTL, the first child starts at the right edge (x = 80), followed by the second (x = 50).
+    assert_eq!(
+        h.frames(),
+        [
+            frame(1, 80.0, 0.0, 20.0, 10.0),
+            frame(2, 50.0, 0.0, 30.0, 10.0),
+        ]
+    );
+}
+
 // Wrap
 
 #[test]

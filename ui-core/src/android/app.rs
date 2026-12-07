@@ -7,11 +7,11 @@
 
 use super::java::{self, JavaObject};
 use super::ui::{ACTIVITY, ContentFrame, TICK_WAKER, window::install_registry};
-use crate::widgets::{AppLifecycle, HostLifecycle, MobileLifecycle};
+use crate::widgets::{AppLifecycle, COLOR_SCHEME, ColorScheme, HostLifecycle, MobileLifecycle};
 use jni::objects::JObject;
 use jni::sys::{JNI_ERR, JNI_VERSION_1_6, jboolean, jint, jlong};
 use jni::{JNIEnv, JavaVM, NativeMethod};
-use reactive_core::{ComponentId, ReactiveScope, SetupContext};
+use reactive_core::{ComponentId, ReactiveScope, SetupContext, StoredSignal};
 use std::cell::{OnceCell, RefCell};
 use std::ffi::{CString, c_char, c_int, c_void};
 use std::io::{PipeReader, PipeWriter, Read, Write};
@@ -94,6 +94,7 @@ struct ActivityState {
     app: Rc<AppState>,
     back: Rc<ActivityBack>,
     lifecycle: HostLifecycle,
+    scheme: StoredSignal<ColorScheme>,
 }
 
 /// Owns a tree mounted in an existing Android view. Drop on the UI thread
@@ -102,9 +103,14 @@ pub struct MountedView {
     root: ComponentId,
     app: Rc<AppState>,
     lifecycle: HostLifecycle,
+    scheme: StoredSignal<ColorScheme>,
 }
 
 impl MountedView {
+    /// Updates appearance when the embedding host handles configuration changes.
+    pub fn set_color_scheme(&self, scheme: ColorScheme) {
+        self.scheme.update_if_changes(scheme);
+    }
     /// Updates the lifecycle signal from the enclosing native host.
     pub fn set_lifecycle(&self, value: AppLifecycle) {
         self.lifecycle.update(value);
@@ -131,17 +137,58 @@ pub fn mount_view(
         .get()
         .expect("load the app library before mounting a view");
     let app = APP.with(|app| app.get_or_init(|| start_app(setup_state)).clone());
-    let (root, lifecycle) = app.scope.setup_child(app.root, |ctx| {
+    let (root, (lifecycle, scheme)) = app.scope.setup_child(app.root, |ctx| {
         let lifecycle = app.lifecycle.host(ctx);
+        let scheme = ctx.provide_context(&COLOR_SCHEME, activity_color_scheme(&activity));
+        let locale = java::call_static_object(
+            "com/reactive/ReactiveDialogs",
+            "currentLocale",
+            "()Ljava/lang/String;",
+            &[],
+        )
+        .map(|obj| {
+            let mut env = java::env();
+            let s = env.get_string(obj.as_obj().into());
+            java::check(&env, s, "currentLocale").into()
+        })
+        .unwrap_or_else(|| "en-US".to_string());
+        let rtl = {
+            let mut env = java::env();
+            let res = match java::app_class("com/reactive/ReactiveDialogs") {
+                Some(cls) => env.call_static_method(
+                    <&jni::objects::JClass>::from(cls.as_obj()),
+                    "isRtl",
+                    "(Landroid/app/Activity;)Z",
+                    &[jni::objects::JValue::Object(activity.as_obj())],
+                ),
+                None => env.call_static_method(
+                    "com/reactive/ReactiveDialogs",
+                    "isRtl",
+                    "(Landroid/app/Activity;)Z",
+                    &[jni::objects::JValue::Object(activity.as_obj())],
+                ),
+            };
+            java::check(&env, res, "isRtl").z().unwrap_or(false)
+        };
+        ctx.provide_context(&crate::widgets::LOCALE, locale);
+        ctx.provide_context(
+            &crate::widgets::LAYOUT_DIRECTION,
+            if rtl {
+                crate::widgets::LayoutDirection::Rtl
+            } else {
+                crate::widgets::LayoutDirection::Ltr
+            },
+        );
         ctx.set_static_context(&ACTIVITY, activity);
         install_registry(ctx, parent);
         setup(ctx);
-        lifecycle
+        (lifecycle, scheme)
     });
     MountedView {
         root,
         app,
         lifecycle,
+        scheme,
     }
 }
 
@@ -150,7 +197,11 @@ type BackHandler = Box<dyn FnMut() -> bool>;
 struct ActivityBack {
     activity: JavaObject,
     handler: RefCell<Option<BackHandler>>,
+    scoped: RefCell<Vec<Rc<dyn Fn() -> bool>>>,
 }
+
+static ACTIVITY_BACK: reactive_core::ContextKey<Rc<ActivityBack>> =
+    reactive_core::ContextKey::new();
 
 thread_local! {
     static APP: OnceCell<Rc<AppState>> = const { OnceCell::new() };
@@ -162,6 +213,23 @@ pub(crate) fn register_back_handler(handler: impl FnMut() -> bool + 'static) {
         back.handler.replace(Some(Box::new(handler)));
         back.activity
             .call_void("enableReactiveBackHandler", "()V", &[]);
+    }
+}
+
+pub(crate) fn register_scoped_back_handler(
+    ctx: &SetupContext,
+    handler: impl Fn() -> bool + 'static,
+) {
+    if let Some(back) = ctx.use_context(&ACTIVITY_BACK).map(|signal| signal.read()) {
+        let handler: Rc<dyn Fn() -> bool> = Rc::new(handler);
+        back.scoped.borrow_mut().push(handler.clone());
+        back.activity
+            .call_void("enableReactiveBackHandler", "()V", &[]);
+        ctx.on_cleanup(move || {
+            back.scoped
+                .borrow_mut()
+                .retain(|registered| !Rc::ptr_eq(registered, &handler));
+        });
     }
 }
 
@@ -199,12 +267,22 @@ unsafe fn register_app(vm: *mut jni::sys::JavaVM, state: Setup, view: Setup) -> 
             ("nativeDestroy", "(J)V", native_destroy as *mut c_void),
             ("nativeLifecycle", "(JI)V", native_lifecycle as *mut c_void),
             ("nativeOnBack", "(J)Z", native_on_back as *mut c_void),
+            (
+                "nativeThemeChanged",
+                "(JI)V",
+                native_theme_changed as *mut c_void,
+            ),
         ],
     );
     super::ui::layout::register_natives(&mut env);
     super::callback::register_natives(&mut env);
     super::ui::list::register_natives(&mut env);
+    super::ui::overlay::register_class(&mut env);
+    super::ui::picker::register_class(&mut env);
+    super::ui::pressable::register_class(&mut env);
     super::ui::text_input::register_natives(&mut env);
+    super::ui::tab_view::register_class(&mut env);
+    super::ui::window::register_natives(&mut env);
 
     java::init_vm(vm);
     let _ = SETUP.set((state, view));
@@ -238,22 +316,109 @@ extern "system" fn native_create(env: JNIEnv, activity: JObject) -> jlong {
     let back = Rc::new(ActivityBack {
         activity: activity.clone(),
         handler: RefCell::new(None),
+        scoped: RefCell::new(Vec::new()),
     });
-    let (root, lifecycle) = app.scope.setup_child(app.root, |ctx| {
+    let (root, (lifecycle, scheme)) = app.scope.setup_child(app.root, |ctx| {
         let lifecycle = app.lifecycle.host(ctx);
+        let scheme = ctx.provide_context(&COLOR_SCHEME, activity_color_scheme(&activity));
+        let locale = java::call_static_object(
+            "com/reactive/ReactiveDialogs",
+            "currentLocale",
+            "()Ljava/lang/String;",
+            &[],
+        )
+        .map(|obj| {
+            let mut env = java::env();
+            let s = env.get_string(obj.as_obj().into());
+            java::check(&env, s, "currentLocale").into()
+        })
+        .unwrap_or_else(|| "en-US".to_string());
+        let rtl = {
+            let mut env = java::env();
+            let res = match java::app_class("com/reactive/ReactiveDialogs") {
+                Some(cls) => env.call_static_method(
+                    <&jni::objects::JClass>::from(cls.as_obj()),
+                    "isRtl",
+                    "(Landroid/app/Activity;)Z",
+                    &[jni::objects::JValue::Object(activity.as_obj())],
+                ),
+                None => env.call_static_method(
+                    "com/reactive/ReactiveDialogs",
+                    "isRtl",
+                    "(Landroid/app/Activity;)Z",
+                    &[jni::objects::JValue::Object(activity.as_obj())],
+                ),
+            };
+            java::check(&env, res, "isRtl").z().unwrap_or(false)
+        };
+        ctx.provide_context(&crate::widgets::LOCALE, locale);
+        ctx.provide_context(
+            &crate::widgets::LAYOUT_DIRECTION,
+            if rtl {
+                crate::widgets::LayoutDirection::Rtl
+            } else {
+                crate::widgets::LayoutDirection::Ltr
+            },
+        );
         ctx.set_static_context(&ACTIVITY, activity);
         ctx.set_static_context(&TICK_WAKER, app.waker.clone());
+        ctx.set_static_context(&ACTIVITY_BACK, back.clone());
         let previous = ACTIVE_BACK.with(|active| active.replace(Rc::downgrade(&back)));
         setup_view(ctx);
         ACTIVE_BACK.with(|active| active.replace(previous));
-        lifecycle
+        (lifecycle, scheme)
     });
     Box::into_raw(Box::new(ActivityState {
         root,
         app,
         back,
         lifecycle,
+        scheme,
     })) as jlong
+}
+
+fn color_scheme(ui_mode: i32) -> ColorScheme {
+    const NIGHT_MASK: i32 = 0x30;
+    const NIGHT_YES: i32 = 0x20;
+    if ui_mode & NIGHT_MASK == NIGHT_YES {
+        ColorScheme::Dark
+    } else {
+        ColorScheme::Light
+    }
+}
+
+fn activity_color_scheme(activity: &JavaObject) -> ColorScheme {
+    let mut env = java::env();
+    let resources = activity
+        .call("getResources", "()Landroid/content/res/Resources;", &[])
+        .l()
+        .expect("activity resources");
+    let configuration = env
+        .call_method(
+            &resources,
+            "getConfiguration",
+            "()Landroid/content/res/Configuration;",
+            &[],
+        )
+        .and_then(|value| value.l());
+    let configuration = java::check(&env, configuration, "activity configuration");
+    let mode = env
+        .get_field(&configuration, "uiMode", "I")
+        .and_then(|value| value.i());
+    let mode = java::check(&env, mode, "configuration UI mode");
+    let _ = env.delete_local_ref(configuration);
+    let _ = env.delete_local_ref(resources);
+    color_scheme(mode)
+}
+
+extern "system" fn native_theme_changed(
+    _env: JNIEnv,
+    _activity: JObject,
+    handle: jlong,
+    ui_mode: jint,
+) {
+    let state = unsafe { &*(handle as *const ActivityState) };
+    state.scheme.update_if_changes(color_scheme(ui_mode));
 }
 
 fn start_app(setup: Setup) -> Rc<AppState> {
@@ -337,6 +502,10 @@ extern "system" fn native_lifecycle(
 
 extern "system" fn native_on_back(_env: JNIEnv, _activity: JObject, handle: jlong) -> jboolean {
     let back = unsafe { &*(handle as *const ActivityState) }.back.clone();
+    let scoped = back.scoped.borrow().clone();
+    if scoped.iter().rev().any(|handler| handler()) {
+        return 1;
+    }
     let Some(mut handler) = back.handler.take() else {
         return 0;
     };

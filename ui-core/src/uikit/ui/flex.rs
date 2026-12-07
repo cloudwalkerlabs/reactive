@@ -33,6 +33,9 @@ pub(crate) fn invalidate_layout(view: &UIView) {
             && parent
                 .downcast_ref::<super::stack::ReactiveStackView>()
                 .is_none()
+            && parent
+                .downcast_ref::<super::pressable::PressableButton>()
+                .is_none()
         {
             break;
         }
@@ -319,6 +322,7 @@ impl NativeViewRegistry<Retained<UIView>> for ViewRegistry {
 impl Component for Flex {
     fn setup(self: Box<Self>, ctx: &mut SetupContext) {
         let Self {
+            surface,
             props,
             children,
             modifier,
@@ -351,6 +355,10 @@ impl Component for Flex {
         )
         .setup_in_component(ctx);
 
+        if let Some(surface) = surface {
+            super::surface::bind(ctx, view.clone().into_super(), surface);
+        }
+
         // Re-layout when a signal read during layout (e.g. a modifier) changes.
         let weak = Weak::from_retained(&view);
         let tracker = ctx.create_fn_tracking(move || {
@@ -367,10 +375,16 @@ impl Component for Flex {
             view: view.clone(),
         });
 
+        let layout_direction = ctx.use_context(&crate::widgets::LAYOUT_DIRECTION);
         ctx.create_effect({
             let registry = registry.clone();
             move |_, _| {
-                registry.tree.borrow_mut().set_props(props.read());
+                let direction = layout_direction.read().unwrap_or_default();
+                {
+                    let mut tree = registry.tree.borrow_mut();
+                    tree.set_props(props.read());
+                    tree.set_direction(direction);
+                }
                 registry.mark_dirty();
             }
         });

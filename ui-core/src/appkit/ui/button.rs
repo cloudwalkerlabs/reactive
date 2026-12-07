@@ -1,5 +1,6 @@
 use super::flex::invalidate_layout;
 use crate::apple::action_target::ActionTarget;
+use crate::widgets::ButtonRole;
 use crate::widgets::NativeView;
 use crate::{Prop, apple_view_props, widgets};
 use objc2::rc::Retained;
@@ -20,6 +21,18 @@ apple_view_props! {
 pub static PROP_TITLE: Prop<Button, Retained<NSButton>, String> = Prop::new(|view, title| {
     view.setTitle(&NSString::from_str(&title));
     invalidate_layout(view);
+});
+
+static PROP_ROLE: Prop<Button, Retained<NSButton>, ButtonRole> = Prop::new(|view, role| {
+    use objc2_app_kit::NSColor;
+    let color = match role {
+        ButtonRole::Primary => Some(NSColor::controlAccentColor()),
+        ButtonRole::Destructive => Some(NSColor::systemRedColor()),
+        _ => None,
+    };
+    view.setBordered(role != ButtonRole::Plain);
+    view.setBezelColor(color.as_deref());
+    super::flex::invalidate_layout(view);
 });
 
 impl widgets::Button for Button {
@@ -45,6 +58,11 @@ impl widgets::Button for Button {
             &super::VIEW_REGISTRY_KEY,
         )
         .bind(PROP_TITLE, title)
+    }
+
+    fn role(self, role: ButtonRole) -> Self {
+        use reactive_core::IntoSignal;
+        self.bind(PROP_ROLE, role.into_signal())
     }
 
     fn enabled(self, value: impl Signal<Value = bool> + 'static) -> Self {

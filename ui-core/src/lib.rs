@@ -52,4 +52,7 @@ pub mod uikit;
 #[cfg(all(feature = "winui", target_os = "windows"))]
 pub mod winui;
 
+#[cfg(any(test, feature = "test-utils"))]
+pub mod mock;
+
 pub use prop::Prop;

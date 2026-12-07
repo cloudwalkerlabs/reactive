@@ -1,6 +1,7 @@
 use super::flex::invalidate_layout;
 use crate::Prop;
 use crate::apple::action_target::ActionTarget;
+use crate::widgets::ButtonRole;
 use crate::widgets::{self, NativeView};
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, sel};
@@ -17,6 +18,21 @@ pub static PROP_TITLE: Prop<Button, Retained<UIButton>, String> = Prop::new(|vie
 
 pub static PROP_ENABLED: Prop<Button, Retained<UIButton>, bool> =
     Prop::new(|view, enabled| view.setEnabled(enabled));
+
+static PROP_ROLE: Prop<Button, Retained<UIButton>, ButtonRole> = Prop::new(|view, role| {
+    use objc2::{ClassType, msg_send};
+    use objc2_ui_kit::{UIColor, UIControlState};
+    let color: Option<Retained<UIColor>> = unsafe {
+        match role {
+            ButtonRole::Primary => Some(msg_send![UIColor::class(), systemBlueColor]),
+            ButtonRole::Destructive => Some(msg_send![UIColor::class(), systemRedColor]),
+            _ => None,
+        }
+    };
+    view.setBackgroundColor(color.as_deref());
+    let foreground = color.as_ref().map(|_| UIColor::whiteColor());
+    view.setTitleColor_forState(foreground.as_deref(), UIControlState::Normal);
+});
 
 impl widgets::Button for Button {
     fn new(title: impl Signal<Value = String> + 'static, on_click: impl Fn() + 'static) -> Self {
@@ -42,6 +58,11 @@ impl widgets::Button for Button {
             &super::VIEW_REGISTRY_KEY,
         )
         .bind(PROP_TITLE, title)
+    }
+
+    fn role(self, role: ButtonRole) -> Self {
+        use reactive_core::IntoSignal;
+        self.bind(PROP_ROLE, role.into_signal())
     }
 
     fn enabled(self, value: impl Signal<Value = bool> + 'static) -> Self {

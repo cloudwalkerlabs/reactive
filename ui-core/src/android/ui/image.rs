@@ -2,6 +2,7 @@ use super::ImageView;
 use crate::Prop;
 use crate::android::JavaObject;
 use crate::android::java;
+use crate::widgets::ContentFit;
 use crate::widgets::{self, ImageCodec, NativeView};
 use jni::objects::JValue;
 use reactive_core::{Signal, SignalExt};
@@ -31,8 +32,35 @@ pub static PROP_CONTENT_DESCRIPTION: Prop<Image, ImageView, Option<String>> =
         ),
     });
 
+static PROP_FIT: Prop<Image, ImageView, ContentFit> = Prop::new(|view, fit| {
+    let mut env = crate::android::java::env();
+    let name = match fit {
+        ContentFit::Contain => "FIT_CENTER",
+        ContentFit::Cover => "CENTER_CROP",
+        ContentFit::Fill => "FIT_XY",
+    };
+    let scale = env
+        .get_static_field(
+            "android/widget/ImageView$ScaleType",
+            name,
+            "Landroid/widget/ImageView$ScaleType;",
+        )
+        .and_then(|value| value.l());
+    let scale = crate::android::java::check(&env, scale, "image scale type");
+    view.call_void(
+        "setScaleType",
+        "(Landroid/widget/ImageView$ScaleType;)V",
+        &[JValue::Object(&scale)],
+    );
+    let _ = env.delete_local_ref(scale);
+});
+
 impl widgets::Image for Image {
     type NativeHandle = Bitmap;
+
+    fn content_fit(self, fit: impl Signal<Value = ContentFit> + 'static) -> Self {
+        self.bind(PROP_FIT, fit)
+    }
 
     fn new<S: Into<String>>(
         image: impl Signal<Value = Bitmap> + 'static,

@@ -278,6 +278,19 @@ pub(crate) fn invalidate_layout(view: &NSView) {
             None => {
                 parent.invalidateIntrinsicContentSize();
                 parent.setNeedsLayout(true);
+                if parent
+                    .downcast_ref::<super::pressable::PressableButton>()
+                    .is_some()
+                {
+                    current = unsafe { parent.superview() };
+                    continue;
+                }
+                if let Some(scroll) = parent.enclosingScrollView()
+                    && let Some(scroll) =
+                        scroll.downcast_ref::<super::scroll_view::ReactiveScrollView>()
+                {
+                    scroll.setNeedsLayout(true);
+                }
                 break;
             }
         }
@@ -397,6 +410,7 @@ fn size_that_fits(v: &NSView, width: CGFloat, height: CGFloat) -> Size<f32> {
 impl Component for Flex {
     fn setup(self: Box<Self>, ctx: &mut SetupContext) {
         let Self {
+            surface,
             props,
             children,
             modifier,
@@ -434,6 +448,10 @@ impl Component for Flex {
             .setup_in_component(ctx)
         };
 
+        if let Some(surface) = surface {
+            super::surface::bind(ctx, my_view.clone().into_super().into_super(), surface);
+        }
+
         let my_view_weak = Weak::from_retained(&my_view);
         // Re-layout when a signal read during layout (e.g. a modifier) changes.
         let tracker = ctx.create_fn_tracking(move || {
@@ -444,12 +462,18 @@ impl Component for Flex {
         });
         my_view.set_layout_tracker(tracker);
 
+        let layout_direction = ctx.use_context(&crate::widgets::LAYOUT_DIRECTION);
         ctx.create_effect({
             let tree = tree.clone();
             move |_, _| {
                 let props = props.read();
+                let direction = layout_direction.read().unwrap_or_default();
                 let root_view = tree.borrow().root_view().cloned();
-                tree.borrow_mut().set_props(props);
+                {
+                    let mut tree = tree.borrow_mut();
+                    tree.set_props(props);
+                    tree.set_direction(direction);
+                }
                 if let Some(root_view) = root_view {
                     root_view.invalidateIntrinsicContentSize();
                     root_view.setNeedsUpdateConstraints(true);

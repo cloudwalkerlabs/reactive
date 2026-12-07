@@ -3,10 +3,14 @@ package com.reactive;
 import android.content.Context;
 import android.text.Editable;
 import android.text.InputFilter;
+import android.text.InputType;
 import android.text.SpannableStringBuilder;
+import android.text.method.PasswordTransformationMethod;
 import android.text.Spanned;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.inputmethod.BaseInputConnection;
+import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 
@@ -32,6 +36,7 @@ public final class ReactiveEditText extends EditText {
 
     /** Set while Rust changes the text or selection itself. */
     private boolean applying;
+    private boolean readOnly;
 
     public ReactiveEditText(Context context, long handle) {
         super(context);
@@ -64,6 +69,104 @@ public final class ReactiveEditText extends EditText {
         applying = true;
         setSelection(start, end);
         applying = was;
+    }
+
+    public void setInputFocused(boolean focused) {
+        InputMethodManager input = getContext().getSystemService(InputMethodManager.class);
+        if (focused) {
+            if (requestFocus() && !readOnly && input != null) {
+                input.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT);
+            }
+        } else if (hasFocus()) {
+            if (input != null) {
+                input.hideSoftInputFromWindow(getWindowToken(), 0);
+            }
+            clearFocus();
+        }
+    }
+
+    public void setInputAccess(boolean enabled, boolean readOnly) {
+        if (!enabled && hasFocus()) {
+            setInputFocused(false);
+        }
+        setEnabled(enabled);
+        if (this.readOnly == readOnly) {
+            return;
+        }
+        this.readOnly = readOnly;
+        setShowSoftInputOnFocus(!readOnly);
+        if (hasFocus()) {
+            InputMethodManager input = getContext().getSystemService(InputMethodManager.class);
+            if (input != null) {
+                if (readOnly) {
+                    input.hideSoftInputFromWindow(getWindowToken(), 0);
+                }
+                input.restartInput(this);
+            }
+        }
+    }
+
+    public void setInputHint(int hint) {
+        int textFlags = getInputType() & InputType.TYPE_MASK_FLAGS;
+        int inputType;
+        switch (hint) {
+            case 1:
+                inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS | textFlags;
+                break;
+            case 2:
+                inputType = InputType.TYPE_CLASS_NUMBER;
+                break;
+            case 3:
+                inputType = InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL;
+                break;
+            case 4:
+                inputType = InputType.TYPE_CLASS_PHONE;
+                break;
+            case 5:
+                inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI | textFlags;
+                break;
+            default:
+                return;
+        }
+        // Keep the current KeyListener. This is an IME hint, not a filter.
+        setRawInputType(inputType);
+    }
+
+    public void setInputSingleLine(int action) {
+        setSingleLine(true);
+        setImeOptions(action);
+        setOnEditorActionListener((view, actionId, event) -> {
+            if (!isEnabled() || readOnly || handle == 0) {
+                return false;
+            }
+            if (event == null || event.getKeyCode() == KeyEvent.KEYCODE_ENTER
+                    || event.getKeyCode() == KeyEvent.KEYCODE_NUMPAD_ENTER) {
+                if (event == null || (event.getAction() == KeyEvent.ACTION_DOWN
+                        && event.getRepeatCount() == 0)) {
+                    nativeSubmit(handle);
+                }
+                return actionId != EditorInfo.IME_ACTION_NONE || event != null;
+            }
+            return false;
+        });
+    }
+
+    @Override
+    public boolean onCheckIsTextEditor() {
+        return !readOnly && super.onCheckIsTextEditor();
+    }
+
+    @Override
+    protected void onFocusChanged(boolean focused, int direction, android.graphics.Rect previous) {
+        super.onFocusChanged(focused, direction, previous);
+        if (handle != 0) {
+            nativeFocusChanged(handle, focused);
+        }
+    }
+
+    public void setSecureInput() {
+        setRawInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        setTransformationMethod(PasswordTransformationMethod.getInstance());
     }
 
     /**
@@ -164,6 +267,9 @@ public final class ReactiveEditText extends EditText {
             if (!constructed || handle == 0 || applying) {
                 return super.replace(st, en, source, start, end);
             }
+            if (readOnly || !isEnabled()) {
+                return this;
+            }
             // Run native InputFilters before proposing to Rust so both sides
             // see and record the exact same replacement.
             for (InputFilter filter : filters) {
@@ -192,6 +298,10 @@ public final class ReactiveEditText extends EditText {
     private static native void nativeSelectionChanged(long handle, int start, int end);
 
     private static native void nativeEndBatchEdit(long handle, boolean composing);
+
+    private static native void nativeFocusChanged(long handle, boolean focused);
+
+    private static native void nativeSubmit(long handle);
 
     private static native void nativeRelease(long handle);
 }

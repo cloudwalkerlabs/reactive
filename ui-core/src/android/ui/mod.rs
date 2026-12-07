@@ -3,17 +3,28 @@ use crate::widgets::NativeViewRegistry;
 use reactive_core::{ContextKey, SetupContext, Signal};
 use std::rc::Rc;
 
+mod accessibility;
 pub mod button;
+pub mod divider;
 pub mod flex;
 pub mod image;
 pub mod label;
 pub mod layout;
 pub mod list;
+mod navigation_stack;
+pub(crate) mod overlay;
+pub mod picker;
 pub mod platform;
+pub mod pressable;
 pub mod progress_indicator;
+pub mod scroll_view;
+pub mod secure_input;
 pub mod slider;
 pub mod stack;
+mod surface;
+pub(crate) mod tab_view;
 pub mod text_input;
+pub mod toggle;
 pub mod window;
 
 pub(crate) static VIEW_REGISTRY_KEY: ContextKey<Rc<dyn NativeViewRegistry<JavaObject>>> =

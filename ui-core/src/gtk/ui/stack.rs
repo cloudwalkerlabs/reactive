@@ -15,6 +15,7 @@ use std::rc::Rc;
 type Layout = StackLayout<Widget>;
 
 pub struct GtkStack {
+    surface: Option<crate::widgets::surface::SurfaceSignal>,
     children: Vec<BoxedComponent>,
     alignment: Option<Box<dyn Signal<Value = Alignment>>>,
 }
@@ -142,6 +143,7 @@ impl NativeViewRegistry<Widget> for ViewRegistry {
 impl Stack for GtkStack {
     fn new() -> Self {
         Self {
+            surface: None,
             children: Vec::new(),
             alignment: None,
         }
@@ -156,11 +158,20 @@ impl Stack for GtkStack {
         self.children.push(Box::new(child));
         self
     }
+
+    fn surface_style(
+        mut self,
+        style: impl Signal<Value = crate::widgets::SurfaceStyle> + 'static,
+    ) -> Self {
+        self.surface = Some(Box::new(style));
+        self
+    }
 }
 
 impl Component for GtkStack {
     fn setup(self: Box<Self>, ctx: &mut SetupContext) {
         let GtkStack {
+            surface,
             children,
             alignment,
         } = *self;
@@ -190,6 +201,10 @@ impl Component for GtkStack {
             &super::VIEW_REGISTRY_KEY,
         )
         .setup_in_component(ctx);
+
+        if let Some(surface) = surface {
+            super::surface::bind(ctx, view.clone().upcast(), surface);
+        }
 
         if let Some(alignment) = alignment {
             let layout = layout.clone();

@@ -11,4 +11,5 @@ members = [
     "examples/list-demo",
     "examples/text-demo",
     "examples/widgets-demo",
+    "examples/navigation-demo",
 ]

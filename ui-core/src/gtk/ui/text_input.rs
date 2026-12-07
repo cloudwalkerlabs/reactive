@@ -20,8 +20,10 @@
 //! edits by an effect. Native undo is off.
 
 use crate::encoding::{byte_to_codepoint, codepoint_to_byte};
+use crate::widgets::text_input::contains_line_break;
 use crate::widgets::{
-    Edit, EditOrigin, Modifier, NativeView, Selection, TextEditor, TextInput, WithModifier,
+    Edit, EditOrigin, FocusHandle, KeyboardType, Modifier, NativeView, ReturnKey, Selection,
+    TextEditor, TextInput, WithModifier,
 };
 use gtk4::prelude::*;
 use reactive_core::{Component, SetupContext, Signal};
@@ -31,6 +33,13 @@ use std::rc::{Rc, Weak};
 pub struct GtkTextInputWidget {
     editor: TextEditor,
     font_size: Option<Box<dyn Signal<Value = f64>>>,
+    focus: Option<FocusHandle>,
+    single_line: bool,
+    submit: Option<(ReturnKey, Box<dyn Fn()>)>,
+    keyboard: KeyboardType,
+    placeholder: Option<Box<dyn Signal<Value = String>>>,
+    enabled: Option<Box<dyn Signal<Value = bool>>>,
+    read_only: Option<Box<dyn Signal<Value = bool>>>,
     modifier: Modifier,
 }
 
@@ -223,6 +232,13 @@ impl Component for GtkTextInputWidget {
         let Self {
             editor,
             font_size,
+            focus,
+            single_line,
+            submit,
+            keyboard,
+            placeholder,
+            enabled,
+            read_only,
             modifier,
         } = *self;
 
@@ -235,6 +251,69 @@ impl Component for GtkTextInputWidget {
         )
         .setup_in_component(ctx);
 
+        if keyboard != KeyboardType::Default {
+            let purpose = match keyboard {
+                KeyboardType::Default => gtk4::InputPurpose::FreeForm,
+                KeyboardType::Email => gtk4::InputPurpose::Email,
+                KeyboardType::Number => gtk4::InputPurpose::Digits,
+                KeyboardType::Decimal => gtk4::InputPurpose::Number,
+                KeyboardType::Phone => gtk4::InputPurpose::Phone,
+                KeyboardType::Url => gtk4::InputPurpose::Url,
+            };
+            text_view.set_input_purpose(purpose);
+        }
+
+        if enabled.is_some() || read_only.is_some() {
+            let view = text_view.clone();
+            ctx.create_effect(move |_, _| {
+                let enabled = enabled.as_ref().is_none_or(|signal| signal.read());
+                let read_only = read_only.as_ref().is_some_and(|signal| signal.read());
+                view.set_sensitive(enabled);
+                view.set_editable(!read_only);
+            });
+        }
+
+        if let Some(focus) = focus {
+            let view = text_view.clone();
+            if let Some(report) = focus.bind(ctx, move |focused| {
+                if focused {
+                    view.grab_focus();
+                } else if view.is_focus()
+                    && let Some(root) = view.root()
+                {
+                    root.set_focus(gtk4::Widget::NONE);
+                }
+            }) {
+                // A window keeps its focus widget while another window is active.
+                let binding = Rc::new(RefCell::new(None));
+                let rebind = {
+                    let binding = binding.clone();
+                    let report = Rc::new(report);
+                    move |view: &gtk4::TextView| {
+                        disconnect_focus_window(&binding);
+                        report(view.is_focus());
+                        if let Some(window) = view.root().and_downcast::<gtk4::Window>() {
+                            let weak_view = view.downgrade();
+                            let report = report.clone();
+                            let handler = window.connect_focus_widget_notify(move |_| {
+                                if let Some(view) = weak_view.upgrade() {
+                                    report(view.is_focus());
+                                }
+                            });
+                            *binding.borrow_mut() = Some((window.downgrade(), handler));
+                        }
+                    }
+                };
+                rebind(&text_view);
+                let handler = text_view.connect_root_notify(rebind);
+                let view = text_view.clone();
+                ctx.on_cleanup(move || {
+                    view.disconnect(handler);
+                    disconnect_focus_window(&binding);
+                });
+            }
+        }
+
         // The effect below owns `shared`, which owns the view and so the
         // buffer: the buffer's handlers hold it weakly, or they would keep
         // the view alive after the component is gone.
@@ -246,8 +325,56 @@ impl Component for GtkTextInputWidget {
             in_user_action: Cell::new(false),
             staged: RefCell::new(None),
         });
+        if let Some(placeholder) = placeholder {
+            let label = gtk4::Label::new(None);
+            label.add_css_class("dim-label");
+            label.set_can_target(false);
+            text_view.add_overlay(&label, text_view.left_margin(), text_view.top_margin());
+            let editor = shared.editor.clone();
+            ctx.create_effect(move |_, _| {
+                let value = placeholder.read();
+                let empty = editor.with_state(|state| state.text.is_empty());
+                label.set_label(&value);
+                label.set_visible(empty && !value.is_empty());
+            });
+        }
+
         let weak = Rc::downgrade(&shared);
         let upgrade = move || Weak::upgrade(&weak);
+        if single_line {
+            text_view.set_wrap_mode(gtk4::WrapMode::None);
+            let composing = Rc::new(Cell::new(false));
+            let preedit = text_view.connect_preedit_changed({
+                let composing = composing.clone();
+                move |_, text| composing.set(!text.is_empty())
+            });
+            let keys = gtk4::EventControllerKey::new();
+            keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
+            keys.connect_key_pressed(move |controller, key, _, _| {
+                if !composing.get()
+                    && matches!(key, gtk4::gdk::Key::Return | gtk4::gdk::Key::KP_Enter)
+                {
+                    if let Some((_, submit)) = &submit
+                        && controller
+                            .widget()
+                            .and_downcast::<gtk4::TextView>()
+                            .is_some_and(|view| view.is_editable())
+                    {
+                        submit();
+                    }
+                    glib::Propagation::Stop
+                } else {
+                    glib::Propagation::Proceed
+                }
+            });
+            text_view.add_controller(keys.clone());
+            let cleanup_view = text_view.clone();
+            ctx.on_cleanup(move || {
+                cleanup_view.remove_controller(&keys);
+                cleanup_view.disconnect(preedit);
+            });
+        }
+
         let buffer = text_view.buffer();
         buffer.set_enable_undo(false);
 
@@ -258,6 +385,18 @@ impl Component for GtkTextInputWidget {
             move |buffer, location, text| {
                 let Some(shared) = upgrade() else { return };
                 if shared.applying.get() {
+                    return;
+                }
+                if single_line && contains_line_break(text) {
+                    if let Some(deletion) = shared.staged.take() {
+                        shared.applying(|| {
+                            buffer
+                                .insert(&mut buffer.iter_at_offset(deletion.start), &deletion.text);
+                        });
+                        shared.show_selection();
+                    }
+                    buffer.stop_signal_emission_by_name("insert-text");
+                    *location = buffer.iter_at_mark(&buffer.get_insert());
                     return;
                 }
                 let at = location.offset();
@@ -379,6 +518,16 @@ impl Component for GtkTextInputWidget {
     }
 }
 
+fn disconnect_focus_window(
+    binding: &RefCell<Option<(glib::WeakRef<gtk4::Window>, glib::SignalHandlerId)>>,
+) {
+    if let Some((window, handler)) = binding.take()
+        && let Some(window) = window.upgrade()
+    {
+        window.disconnect(handler);
+    }
+}
+
 impl WithModifier for GtkTextInputWidget {
     fn modifier(mut self, modifier: Modifier) -> Self {
         self.modifier = modifier;
@@ -391,8 +540,50 @@ impl TextInput for GtkTextInputWidget {
         Self {
             editor,
             font_size: None,
+            focus: None,
+            single_line: false,
+            submit: None,
+            keyboard: KeyboardType::Default,
+            placeholder: None,
+            enabled: None,
+            read_only: None,
             modifier: Modifier::default(),
         }
+    }
+
+    fn keyboard_type(mut self, keyboard: KeyboardType) -> Self {
+        self.keyboard = keyboard;
+        self
+    }
+
+    fn single_line(mut self, single_line: bool) -> Self {
+        self.single_line = single_line;
+        self
+    }
+
+    fn return_key(mut self, key: ReturnKey, on_submit: impl Fn() + 'static) -> Self {
+        self.submit = Some((key, Box::new(on_submit)));
+        self
+    }
+
+    fn placeholder(mut self, placeholder: impl Signal<Value = String> + 'static) -> Self {
+        self.placeholder = Some(Box::new(placeholder));
+        self
+    }
+
+    fn enabled(mut self, enabled: impl Signal<Value = bool> + 'static) -> Self {
+        self.enabled = Some(Box::new(enabled));
+        self
+    }
+
+    fn read_only(mut self, read_only: impl Signal<Value = bool> + 'static) -> Self {
+        self.read_only = Some(Box::new(read_only));
+        self
+    }
+
+    fn focus(mut self, focus: FocusHandle) -> Self {
+        self.focus = Some(focus);
+        self
     }
 
     fn font_size(mut self, size: impl Signal<Value = f64> + 'static) -> Self {

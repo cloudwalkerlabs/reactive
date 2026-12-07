@@ -19,13 +19,18 @@
 
 use super::flex::invalidate_layout;
 use crate::encoding::{byte_to_utf16_offset, utf16_to_byte_offset};
-use crate::widgets::{Edit, EditOrigin, Modifier, NativeView, Selection, TextEditor, WithModifier};
+use crate::widgets::text_input::contains_line_break;
+use crate::widgets::{
+    Edit, EditOrigin, FocusHandle, KeyboardType, Modifier, NativeView, ReturnKey, Selection,
+    TextEditor, WithModifier,
+};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
-use objc2_foundation::{NSObjectProtocol, NSRange, NSString};
+use objc2::{ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2_foundation::{NSObjectProtocol, NSPoint, NSRange, NSString};
 use objc2_ui_kit::{
-    UIFont, UIScrollViewDelegate, UITextInput, UITextInputDelegate, UITextView, UITextViewDelegate,
+    UIColor, UIFont, UIKeyboardType, UILabel, UIReturnKeyType, UIScrollViewDelegate, UITextInput,
+    UITextInputDelegate, UITextView, UITextViewDelegate,
 };
 use reactive_core::{Component, SetupContext, Signal};
 use std::cell::{Cell, OnceCell};
@@ -34,6 +39,13 @@ use std::ops::Range;
 pub struct TextInput {
     editor: TextEditor,
     font_size: Option<Box<dyn Signal<Value = f64>>>,
+    focus: Option<FocusHandle>,
+    single_line: bool,
+    submit: Option<(ReturnKey, Box<dyn Fn()>)>,
+    keyboard: KeyboardType,
+    placeholder: Option<Box<dyn Signal<Value = String>>>,
+    enabled: Option<Box<dyn Signal<Value = bool>>>,
+    read_only: Option<Box<dyn Signal<Value = bool>>>,
     modifier: Modifier,
 }
 
@@ -41,6 +53,8 @@ pub type TextView = TextInput;
 
 struct Shared {
     editor: TextEditor,
+    single_line: bool,
+    submit: Option<Box<dyn Fn()>>,
     /// The editor revision the view shows. `None` until the first sync.
     synced: Cell<Option<u64>>,
     /// Set while we change the view ourselves, so its callbacks stay quiet.
@@ -51,11 +65,14 @@ struct Shared {
     proposed_while_marking: Cell<bool>,
     /// Defer selection and composition callbacks until native insertion returns.
     inserting: Cell<bool>,
+    pasting: Cell<bool>,
 }
 
-#[derive(Default)]
 struct Ivars {
     shared: OnceCell<Shared>,
+    report_focus: OnceCell<Box<dyn Fn(bool)>>,
+    keyboard: UIKeyboardType,
+    return_key: UIReturnKeyType,
 }
 
 define_class!(
@@ -68,6 +85,35 @@ define_class!(
     unsafe impl NSObjectProtocol for ReactiveTextView {}
 
     impl ReactiveTextView {
+        #[unsafe(method(keyboardType))]
+        fn keyboard_type(&self) -> UIKeyboardType {
+            self.ivars().keyboard
+        }
+
+        #[unsafe(method(returnKeyType))]
+        fn return_key_type(&self) -> UIReturnKeyType {
+            self.ivars().return_key
+        }
+
+        #[unsafe(method(becomeFirstResponder))]
+        fn become_first_responder(&self) -> bool {
+            let focused = unsafe { msg_send![super(self), becomeFirstResponder] };
+            if focused && let Some(report) = self.ivars().report_focus.get() {
+                report(true);
+            }
+            focused
+        }
+
+        #[unsafe(method(resignFirstResponder))]
+        fn resign_first_responder(&self) -> bool {
+            let resigned = unsafe { msg_send![super(self), resignFirstResponder] };
+            if resigned && let Some(report) = self.ivars().report_focus.get() {
+                report(false);
+            }
+            resigned
+        }
+
+
         /// No undo manager, so shake-to-undo and the undo keys have nothing
         /// to replay behind the editor's back.
         #[unsafe(method(undoManager))]
@@ -75,11 +121,23 @@ define_class!(
             std::ptr::null_mut()
         }
 
+        #[unsafe(method(paste:))]
+        fn paste(&self, sender: Option<&AnyObject>) {
+            let shared = self.shared();
+            let was_pasting = shared.pasting.replace(true);
+            unsafe { let _: () = msg_send![super(self), paste: sender]; }
+            shared.pasting.set(was_pasting);
+        }
+
         #[unsafe(method(insertText:))]
         fn insert_text(&self, text: &NSString) {
             let shared = self.shared();
             if shared.applying.get() || shared.inserting.get() {
                 unsafe { let _: () = msg_send![super(self), insertText: text]; }
+                return;
+            }
+
+            if self.handle_single_line_break(text) {
                 return;
             }
 
@@ -230,25 +288,62 @@ define_class!(
 );
 
 impl ReactiveTextView {
-    fn new(mtm: MainThreadMarker, editor: TextEditor) -> Retained<Self> {
-        let this = Self::alloc(mtm).set_ivars(Ivars::default());
+    fn new(
+        mtm: MainThreadMarker,
+        editor: TextEditor,
+        single_line: bool,
+        submit: Option<Box<dyn Fn()>>,
+        keyboard: UIKeyboardType,
+        return_key: UIReturnKeyType,
+    ) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(Ivars {
+            shared: OnceCell::new(),
+            report_focus: OnceCell::new(),
+            keyboard,
+            return_key,
+        });
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
         let _ = this.ivars().shared.set(Shared {
             editor,
+            single_line,
+            submit,
             synced: Cell::new(None),
             applying: Cell::new(false),
             marking: Cell::new(false),
             proposed_while_marking: Cell::new(false),
             inserting: Cell::new(false),
+            pasting: Cell::new(false),
         });
         unsafe { this.setDelegate(Some(ProtocolObject::from_ref(&*this))) };
         this
+    }
+
+    fn handle_single_line_break(&self, replacement: &NSString) -> bool {
+        let shared = self.shared();
+        if !shared.single_line {
+            return false;
+        }
+        let replacement = replacement.to_string();
+        if !contains_line_break(&replacement) {
+            return false;
+        }
+        if !shared.pasting.get()
+            && self.markedTextRange().is_none()
+            && matches!(replacement.as_str(), "\n" | "\r")
+            && let Some(submit) = &shared.submit
+        {
+            submit();
+        }
+        true
     }
 
     fn propose_edit(&self, range: NSRange, replacement: &NSString) -> bool {
         let shared = self.shared();
         if shared.applying.get() {
             return true;
+        }
+        if self.handle_single_line_break(replacement) {
+            return false;
         }
         // An app edit the effect has not shown yet: show it, and drop
         // this edit, whose range refers to the old text.
@@ -423,11 +518,47 @@ impl Component for TextInput {
         let Self {
             editor,
             font_size,
+            focus,
+            single_line,
+            submit,
+            keyboard,
+            placeholder,
+            enabled,
+            read_only,
             modifier,
         } = *self;
 
+        let (return_key, on_submit) = match submit {
+            Some((key, callback)) => (key, Some(callback)),
+            None => (ReturnKey::Default, None),
+        };
+        let return_key = match return_key {
+            ReturnKey::Default => UIReturnKeyType::Default,
+            ReturnKey::Done => UIReturnKeyType::Done,
+            ReturnKey::Next => UIReturnKeyType::Next,
+            ReturnKey::Search => UIReturnKeyType::Search,
+            ReturnKey::Send => UIReturnKeyType::Send,
+            ReturnKey::Go => UIReturnKeyType::Go,
+        };
+        let keyboard = match keyboard {
+            KeyboardType::Default => UIKeyboardType::Default,
+            KeyboardType::Email => UIKeyboardType::EmailAddress,
+            KeyboardType::Number => UIKeyboardType::NumberPad,
+            KeyboardType::Decimal => UIKeyboardType::DecimalPad,
+            KeyboardType::Phone => UIKeyboardType::PhonePad,
+            KeyboardType::Url => UIKeyboardType::URL,
+        };
         let text_view = NativeView::from_parts(
-            move |_| ReactiveTextView::new(MainThreadMarker::new().unwrap(), editor),
+            move |_| {
+                ReactiveTextView::new(
+                    MainThreadMarker::new().unwrap(),
+                    editor,
+                    single_line,
+                    on_submit,
+                    keyboard,
+                    return_key,
+                )
+            },
             |v| v.into_super().into_super().into_super(),
             |_, _| {},
             modifier,
@@ -435,11 +566,83 @@ impl Component for TextInput {
         )
         .setup_in_component(ctx);
 
-        if let Some(font_size) = font_size {
-            let text_view = text_view.clone();
+        if single_line {
+            text_view.textContainer().setMaximumNumberOfLines(1);
+        }
+
+        if enabled.is_some() || read_only.is_some() {
+            let view = text_view.clone();
             ctx.create_effect(move |_, _| {
-                text_view.setFont(Some(&UIFont::systemFontOfSize(font_size.read())));
-                invalidate_layout(&text_view);
+                let enabled = enabled.as_ref().is_none_or(|signal| signal.read());
+                let read_only = read_only.as_ref().is_some_and(|signal| signal.read());
+                if !enabled {
+                    view.resignFirstResponder();
+                }
+                view.setUserInteractionEnabled(enabled);
+                view.setEditable(enabled && !read_only);
+                view.setSelectable(enabled);
+            });
+        }
+
+        if let Some(focus) = focus {
+            let view = text_view.clone();
+            let apply = move |focused| {
+                if focused {
+                    view.becomeFirstResponder();
+                } else {
+                    view.resignFirstResponder();
+                }
+            };
+            if let Some(report) = focus.bind(ctx, apply) {
+                report(text_view.isFirstResponder());
+                let _ = text_view.ivars().report_focus.set(Box::new(report));
+            }
+        }
+
+        let placeholder_label = placeholder.as_ref().map(|_| {
+            let label = UILabel::new(MainThreadMarker::new().unwrap());
+            let color: Retained<UIColor> =
+                unsafe { msg_send![UIColor::class(), placeholderTextColor] };
+            unsafe {
+                label.setTextColor(Some(&color));
+                label.setFont(text_view.font().as_deref());
+            }
+            text_view.addSubview(&label);
+            label
+        });
+
+        if let Some(font_size) = font_size {
+            let view = text_view.clone();
+            let label = placeholder_label.clone();
+            ctx.create_effect(move |_, _| {
+                let font = UIFont::systemFontOfSize(font_size.read());
+                view.setFont(Some(&font));
+                if let Some(label) = &label {
+                    unsafe { label.setFont(Some(&font)) };
+                    label.sizeToFit();
+                }
+                invalidate_layout(&view);
+            });
+        }
+
+        if let (Some(label), Some(placeholder)) = (placeholder_label, placeholder) {
+            let view = text_view.clone();
+            ctx.create_effect(move |_, _| {
+                let value = placeholder.read();
+                let empty = view
+                    .shared()
+                    .editor
+                    .with_state(|state| state.text.is_empty());
+                label.setHidden(!empty || value.is_empty());
+                label.setText(Some(&NSString::from_str(&value)));
+                label.sizeToFit();
+                let insets = view.textContainerInset();
+                let mut frame = label.frame();
+                frame.origin = NSPoint::new(
+                    insets.left + view.textContainer().lineFragmentPadding(),
+                    insets.top,
+                );
+                label.setFrame(frame);
             });
         }
 
@@ -465,8 +668,50 @@ impl crate::widgets::TextInput for TextInput {
         Self {
             editor,
             font_size: None,
+            focus: None,
+            single_line: false,
+            submit: None,
+            keyboard: KeyboardType::Default,
+            placeholder: None,
+            enabled: None,
+            read_only: None,
             modifier: Modifier::default(),
         }
+    }
+
+    fn keyboard_type(mut self, keyboard: KeyboardType) -> Self {
+        self.keyboard = keyboard;
+        self
+    }
+
+    fn single_line(mut self, single_line: bool) -> Self {
+        self.single_line = single_line;
+        self
+    }
+
+    fn return_key(mut self, key: ReturnKey, on_submit: impl Fn() + 'static) -> Self {
+        self.submit = Some((key, Box::new(on_submit)));
+        self
+    }
+
+    fn placeholder(mut self, placeholder: impl Signal<Value = String> + 'static) -> Self {
+        self.placeholder = Some(Box::new(placeholder));
+        self
+    }
+
+    fn enabled(mut self, enabled: impl Signal<Value = bool> + 'static) -> Self {
+        self.enabled = Some(Box::new(enabled));
+        self
+    }
+
+    fn read_only(mut self, read_only: impl Signal<Value = bool> + 'static) -> Self {
+        self.read_only = Some(Box::new(read_only));
+        self
+    }
+
+    fn focus(mut self, focus: FocusHandle) -> Self {
+        self.focus = Some(focus);
+        self
     }
 
     fn font_size(mut self, size: impl Signal<Value = f64> + 'static) -> Self {

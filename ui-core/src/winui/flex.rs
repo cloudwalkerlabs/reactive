@@ -1,6 +1,6 @@
 //! `Flex` as a custom WinUI [`Panel`] running [`FlexTaffyContainer`].
 
-use super::panel::{PanelLayout, attached_layout, create_panel, in_arrange};
+use super::panel::{PanelLayout, attached_layout, create_styled_panel, in_arrange};
 use crate::widgets::taffy::FlexTaffyContainer;
 use crate::widgets::{
     CommonFlex, CommonModifiers, Modifier, NativeView, NativeViewRegistry, SizeSpec,
@@ -333,6 +333,7 @@ impl NativeViewRegistry<super::NativeViewHandle> for FlexRegistry {
 impl Component for Flex {
     fn setup(self: Box<Self>, ctx: &mut SetupContext) {
         let Self {
+            surface,
             props,
             children,
             modifier,
@@ -357,7 +358,7 @@ impl Component for Flex {
             cached_layout: RefCell::new(None),
         });
 
-        let panel = create_panel(ctx, state.clone());
+        let panel = create_styled_panel(ctx, state.clone(), surface);
         *panel_slot.borrow_mut() = Some(panel.clone());
         *state.panel.borrow_mut() = Some(panel.clone());
         state.tree.borrow_mut().set_root(
@@ -378,11 +379,17 @@ impl Component for Flex {
         )
         .setup_in_component(ctx);
 
+        let layout_direction = ctx.use_context(&crate::widgets::LAYOUT_DIRECTION);
         ctx.create_effect({
             let state = Rc::clone(&state);
             let panel = panel.clone();
             move |_, _| {
-                state.tree.borrow_mut().set_props(props.read());
+                let direction = layout_direction.read().unwrap_or_default();
+                {
+                    let mut tree = state.tree.borrow_mut();
+                    tree.set_props(props.read());
+                    tree.set_direction(direction);
+                }
                 state.cached_layout.borrow_mut().take();
                 super::ignore_error(panel.InvalidateMeasure());
             }
