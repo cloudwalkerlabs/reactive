@@ -1,6 +1,24 @@
 # Windows Backend Research: WinUI 3 (Windows App SDK)
 
-Status: research, captured 2026-12-06. Not built yet; see the [roadmap](./roadmap.md).
+Status: implemented in `ui-core/src/winui/` (2026-12-06); see the [roadmap](./roadmap.md).
+
+## Implementation Progress
+
+- [x] Core runtime (`naui-winui3`, dynamic Windows App SDK bootstrap, STA apartment, `DispatcherQueue` tick loop, `IXamlMetadataProvider` via `XamlControlsXamlMetaDataProvider` for Fluent 2 styles)
+- [x] `Window` (`AppWindow` DPI-aware sizing, `ApplicationPageBackgroundThemeBrush` root)
+- [x] `Flex` (custom `Panel` subclass via `Compose` + `IFrameworkElementOverrides`, `FlexTaffyContainer`, `FunctionTracker`, component-order children, `measure_as_leaf` for nested Flexes)
+- [x] `Label` (`TextBlock`), `Button` (`Button`), `Image` + `ImageCodec` (`BitmapImage` via `InMemoryRandomAccessStream`) — verified with `flex-demo`
+- [x] `Stack` (custom `Panel` running shared `StackLayout`), `Slider`, `ProgressIndicator` (`ProgressBar` / `ProgressRing`) — verified with `widgets-demo`
+- [x] `TextInput` (`TextBox` with `TextEditor` contract: UTF-16 offset conversion, edit/selection filters, range-edit replay, IME composition handling) — verified with `text-demo`
+- [x] `List` (`ScrollViewer` + custom `Panel` managing `ListRow`s via `list_diff`, vertical & horizontal orientation, `ListState` scroll reporting & `scroll_to`) — verified with `list-demo` (zero placeholders remaining)
+- [x] `windows-latest` CI job and documentation updates
+
+### Implementation notes & findings
+
+- **Pure Rust WinUI 3 subclassing via `naui-winui3::Compose`:** No C++/WinRT shim was needed. Both `Application` (`IApplicationOverrides` + `IXamlMetadataProvider`) and our shared `ReactivePanel` (`Panel` + `IFrameworkElementOverrides`) compose directly in Rust.
+- **Fluent 2 styles:** Implementing `IXamlMetadataProvider` on `ReactiveApp` (forwarding to `XamlControlsXamlMetaDataProvider`) and merging `XamlControlsResources` into `Application.Resources().MergedDictionaries()` enables full Windows 11 Fluent 2 control templates.
+- **XAML `ArrangeOverride` rule:** XAML forbids calling `UIElement::Measure` inside `ArrangeOverride` (doing so re-dirties layout and triggers a layout cycle crash `0xC000027B`). `panel.rs` maintains a thread-local `IN_ARRANGE` guard shared across nested `Flex` and `Stack` containers, and `Flex` caches its `MeasureOverride` placements (with recursive `prepare_arrange` for nested `Flex`es) so `ArrangeOverride` only calls `Arrange`.
+- **Follow-ups:** Row virtualization via `ItemsRepeater` (or viewport-windowed recycling in `ListPanel`), `DesktopWindowXamlSource` (XAML Islands) embedding support, and `cargo reactive build --target windows` self-contained/MSIX packaging.
 
 ## Problem
 

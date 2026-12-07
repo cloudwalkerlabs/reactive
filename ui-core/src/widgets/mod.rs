@@ -13,7 +13,8 @@ mod list_diff;
         feature = "android",
         feature = "appkit",
         feature = "gtk",
-        feature = "uikit"
+        feature = "uikit",
+        feature = "winui"
     )),
     allow(dead_code)
 )]

@@ -14,14 +14,14 @@ _Last reviewed: 2026-12-06, after Phase 2 (widget parity): every widget is real 
 
 ### Widgets per backend
 
-| Widget | AppKit | GTK | UIKit | Android |
-|---|---|---|---|---|
-| Label, Button, Image, Flex, Window | ✅ | ✅ | ✅ | ✅ |
-| Slider, ProgressIndicator | ✅ | ✅ | ✅ | ✅ |
-| TextInput | ✅ | ✅ | ✅¹ | ✅ |
-| Stack | ✅² | ✅ | ✅¹ | ✅ |
-| List | ✅ | ✅ | ✅ | ✅ |
-| Back handler | n/a | n/a | n/a | no-op |
+| Widget | AppKit | GTK | UIKit | Android | WinUI 3 |
+|---|---|---|---|---|---|
+| Label, Button, Image, Flex, Window | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Slider, ProgressIndicator | ✅ | ✅ | ✅ | ✅ | ✅ |
+| TextInput | ✅ | ✅ | ✅¹ | ✅ | ✅ |
+| Stack | ✅² | ✅ | ✅¹ | ✅ | ✅ |
+| List | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Back handler | n/a | n/a | n/a | no-op | n/a |
 
 1. Type-checked only; not run on the simulator yet.
 2. Type-checked only; not run on macOS yet.
@@ -34,6 +34,7 @@ _Last reviewed: 2026-12-06, after Phase 2 (widget parity): every widget is real 
 | AppKit | `list-demo` and `text-demo` run on macOS 27, driven in-process (button presses, scrolling, window resizes, typing and marked text) with each step checked against a model. Other widgets haven't been checked at runtime yet. |
 | GTK | Builds on Linux. `list-demo` and `text-demo` run on macOS with the `gtk` feature, checked in-process (widget sizes, buffer edits and an offscreen render). |
 | UIKit | `flex-demo` and `list-demo` run on the iOS 26.4 simulator (iPhone 17). Not run on a device. |
+| WinUI 3 | `flex-demo`, `widgets-demo`, `text-demo`, and `list-demo` built and run on Windows 11 with Windows App Runtime 1.8 (Fluent 2), verified via `RenderTargetBitmap` captures. |
 
 Every backend type-checks from a Linux host, Apple targets included (`cargo check --target aarch64-apple-darwin` / `aarch64-apple-ios`), so CI can cover all four from one Linux runner.
 
@@ -101,9 +102,9 @@ Everything needed to build and ship a real multi-screen app rather than single-s
   - `Accessibility` metadata (`label`, `hint`, `role`, `hidden`) on `NativeView` for VoiceOver, TalkBack and AT-SPI.
   - `LOCALE` and `LAYOUT_DIRECTION` (RTL) signals wired into Taffy.
   - Headless `MockPlatform` + `TestHarness` so app authors can unit-test components in `cargo test`.
-- [ ] **Windows backend (WinUI 3)** ([windows-research.md](./windows-research.md)):
-  - Native Windows backend in `ui-core/src/winui/` using WinUI 3 + `DesktopWindowXamlSource` (XAML Islands) via `windows-rs` (with a `Panel` subclass for `FlexTaffyContainer`/`StackLayout`, `DispatcherQueue` tick loop, `ItemsRepeater` list, and `TextBox` editor).
-  - Add a `windows-latest` CI job and Windows packaging support (self-contained / MSIX) in `cargo reactive`.
+- [x] **Windows backend (WinUI 3)** ([windows-research.md](./windows-research.md)):
+  - Native Windows backend in `ui-core/src/winui/` using WinUI 3 (`naui-winui3` + `windows`) with a custom `Panel` subclass for `FlexTaffyContainer`/`StackLayout`, `DispatcherQueue` tick loop, `ScrollViewer` + `ListRow` list with `ListState`, and `TextBox` editor; all four demos (`flex-demo`, `widgets-demo`, `text-demo`, `list-demo`) run on Windows 11, and CI runs `windows-latest`.
+  - Follow-up: `DesktopWindowXamlSource` embedding, viewport-virtualized `ItemsRepeater`, and Windows packaging (self-contained / MSIX) in `cargo reactive`.
 
 ## Phase 5: Distribution
 
