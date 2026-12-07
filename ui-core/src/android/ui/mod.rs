@@ -4,6 +4,7 @@ use reactive_core::{ContextKey, SetupContext, Signal};
 use std::rc::Rc;
 
 pub mod button;
+pub mod divider;
 pub mod flex;
 pub mod image;
 pub mod label;

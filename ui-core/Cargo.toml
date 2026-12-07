@@ -57,6 +57,7 @@ objc2-app-kit = { version = "0.3", optional = true, features = [
     "NSWindow",
     "NSStackView",
     "NSButton",
+    "NSBox",
     "NSTextField",
     "NSView",
     "NSControl",

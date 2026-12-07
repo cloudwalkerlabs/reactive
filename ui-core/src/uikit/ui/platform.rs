@@ -1,4 +1,5 @@
 use super::button::Button;
+use super::divider::Divider;
 use super::flex::Flex;
 use super::image::{Image, UIImageCodec};
 use super::label::Label;
@@ -22,6 +23,7 @@ impl Platform for UIKit {
 
     type ImageCodec = UIImageCodec;
     type Button = Button;
+    type Divider = Divider;
     type Label = Label;
     type Image = Image;
     type ProgressIndicator = ProgressIndicator;

@@ -1,9 +1,10 @@
 use crate::widgets::{
-    AlignItems, Flex, FlexDirection, FlexProps, ListState, NativeViewRegistry, WithModifier,
+    AlignItems, Flex, FlexDirection, FlexProps, HostedView, ListState, NativeViewRegistry,
+    WithModifier,
 };
 use reactive_core::{
     BoxedComponent, Component, ComponentId, ContextKey, IntoSignal, ReactiveScope,
-    ReadStoredSignal, SetupContext, Signal, StoredSignal, WeakReactiveScope,
+    ReadStoredSignal, SetupContext, Signal, StoredSignal,
 };
 use std::any::Any;
 use std::cell::RefCell;
@@ -109,30 +110,6 @@ where
     }))
 }
 
-/// The registry a row provides to its component: it keeps the one native
-/// view the component registers. Backends wrap row components in a Flex, so
-/// there is exactly one.
-struct RowRegistry<V> {
-    view: RefCell<Option<(ComponentId, V)>>,
-}
-
-impl<V: Clone> NativeViewRegistry<V> for RowRegistry<V> {
-    fn update_view(&self, component_id: ComponentId, view: V, _modifier: crate::widgets::Modifier) {
-        let mut slot = self.view.borrow_mut();
-        if slot.as_ref().is_some_and(|(id, _)| *id != component_id) {
-            tracing::warn!("A list row registered more than one native view; keeping the last");
-        }
-        *slot = Some((component_id, view));
-    }
-
-    fn clear_view(&self, component_id: ComponentId, _view: V) {
-        let mut slot = self.view.borrow_mut();
-        if slot.as_ref().is_some_and(|(id, _)| *id == component_id) {
-            *slot = None;
-        }
-    }
-}
-
 /// Synchronous notification from [`ListRow::set_item`] to its row component,
 /// before the backend ticks. [`crate::widgets::LazyList`] uses this to update
 /// the active section's typed item signal ahead of the single synchronous tick
@@ -145,10 +122,8 @@ pub(crate) static ROW_ITEM_HOOK: ContextKey<RowItemHook> = ContextKey::new();
 /// view it produced, and the signal that carries its item. Dropping the row
 /// disposes the component.
 pub struct ListRow<V: 'static, I: 'static> {
-    scope: WeakReactiveScope,
-    component_id: ComponentId,
+    host: HostedView<V>,
     item: StoredSignal<I>,
-    registry: Rc<RowRegistry<V>>,
     on_item: RowItemHook,
 }
 
@@ -163,34 +138,21 @@ impl<V: Clone + 'static, I: 'static> ListRow<V, I> {
         factory: impl FnOnce(ReadStoredSignal<I>) -> BoxedComponent,
     ) -> Self {
         let item = scope.create_signal(item);
-        let registry = Rc::new(RowRegistry {
-            view: RefCell::new(None),
-        });
         let on_item: RowItemHook = Rc::new(RefCell::new(None));
-
-        let (component_id, ()) = scope.setup_child(list, |ctx| {
-            let as_dyn: Rc<dyn NativeViewRegistry<V>> = registry.clone();
-            ctx.set_context(registry_key, as_dyn.into_signal());
+        let host = HostedView::new(scope, list, registry_key, |ctx| {
             ctx.set_static_context(&ROW_ITEM_HOOK, on_item.clone());
             factory(item.clone().read_only()).setup(ctx);
         });
-
         Self {
-            scope: scope.downgrade(),
-            component_id,
+            host,
             item,
-            registry,
             on_item,
         }
     }
 
     /// The row's native view, if its component registered one.
     pub fn view(&self) -> Option<V> {
-        self.registry
-            .view
-            .borrow()
-            .as_ref()
-            .map(|(_, view)| view.clone())
+        self.host.view()
     }
 
     /// Hands the row a new item; the signal only stays quiet if `comparator`
@@ -217,14 +179,6 @@ impl<V: Clone + 'static, I: 'static> ListRow<V, I> {
             }
         }
         changed
-    }
-}
-
-impl<V: 'static, I: 'static> Drop for ListRow<V, I> {
-    fn drop(&mut self) {
-        if let Some(scope) = self.scope.upgrade() {
-            scope.dispose_component(self.component_id);
-        }
     }
 }
 

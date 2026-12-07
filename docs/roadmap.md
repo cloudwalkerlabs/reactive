@@ -84,17 +84,20 @@ The layout model is the heart of the framework, so it comes before widget breadt
 Everything needed to build and ship a real multi-screen app rather than single-screen demos. Research docs capture the proposed Rust APIs, platform mappings and repo integration details.
 
 - [ ] **Forms, focus and everyday controls** ([forms-and-interaction.md](./forms-and-interaction.md)):
-  - Complete `TextInput`: placeholder, single-line vs. multi-line, secure/password entry, keyboard type, return-key submit action, and enabled/read-only state.
-  - App-owned `FocusHandle` (`is_focused`, `request_focus`, `blur`) for form navigation and dismissing mobile keyboards.
-  - Missing controls: `Toggle` (switch), `Picker` (dropdown), `Divider`, non-virtualized `ScrollView`, and tappable rows/cards (`Pressable` or custom-content `Button`).
+  - [x] `TextInput` placeholder, enabled and read-only state on all five backends.
+  - [x] App-owned `FocusHandle` (`is_focused`, `request_focus`, `blur`) for form navigation and dismissing mobile keyboards.
+  - [x] Native `Toggle` (switch) and `Divider` (separator) on all five backends.
+  - [ ] Single-line and secure text entry, keyboard type, and return-key submit action.
+  - [ ] `Picker` (dropdown), non-virtualized `ScrollView`, and tappable rows/cards (`Pressable` or custom-content `Button`).
 - [ ] **Styling, theming and mobile insets** ([styling-and-insets.md](./styling-and-insets.md)):
   - Semantic `Color` + reactive `COLOR_SCHEME` (Light/Dark) context signal.
   - Extend existing widgets: `Label` (`color`, `font_weight`, `max_lines`/ellipsis), `Button` (`role`), `Image` (`content_fit`), and container surface props (`background`, `corner_radius`, `border`, `opacity`) without introducing wrapper views.
   - Reactive `WINDOW_INSETS` (`safe_area` + `ime` keyboard overlap) and opt-in edge-to-edge `Window` mode.
 - [ ] **Navigation, modals and multi-screen flows** ([navigation-and-modals.md](./navigation-and-modals.md)):
-  - Shared `HostedView` primitive (generalizing `ListRow`'s private-registry host) for mounting/disposing screen subtrees.
-  - App-owned `NavStack<R>` + `NavigationStack` (with iOS interactive swipe-back and Android back-handler integration) and `TabView`.
-  - Transient native surfaces: `Alert`, `Sheet` / bottom sheet, context menus, and desktop secondary `Window` close-request hooks.
+  - [x] Shared `HostedView` primitive (generalizing `ListRow`'s private-registry host) for mounting and disposing subtrees.
+  - [x] App-owned `NavStack<R>` route state.
+  - [ ] `NavigationStack` (with iOS interactive swipe-back and Android back-handler integration) and `TabView`.
+  - [ ] Transient native surfaces: `Alert`, `Sheet` / bottom sheet, context menus, and desktop secondary `Window` close-request hooks.
 - [ ] **Accessibility, localization and app testing** ([production-readiness.md](./production-readiness.md)):
   - `Accessibility` metadata (`label`, `hint`, `role`, `hidden`) on `NativeView` for VoiceOver, TalkBack and AT-SPI.
   - `LOCALE` and `LAYOUT_DIRECTION` (RTL) signals wired into Taffy.

@@ -73,6 +73,7 @@ pub mod ui {
     use ui_core::widgets::Platform;
 
     pub type Button = <DefaultPlatform as Platform>::Button;
+    pub type Divider = <DefaultPlatform as Platform>::Divider;
     pub type Flex = <DefaultPlatform as Platform>::Flex;
     pub type Image = <DefaultPlatform as Platform>::Image;
     pub type ImageCodec = <DefaultPlatform as Platform>::ImageCodec;
@@ -99,13 +100,13 @@ pub mod prelude {
     };
     pub use ui_core::widgets::{
         APP_LIFECYCLE, AlignContent, AlignItems, Alignment, AppLifecycle, CommonModifiers,
-        EdgeInsets, Edit, EditDecision, EditorState, FlexDirection, FlexProps, FlexUnit, FlexWrap,
-        FocusHandle, JustifyContent, LazyListBuilder, ListComparator, ListData, ListOrientation,
-        ListState, Modifier, Platform, ScrollAlign, Selection, TextAlignment, TextEditor,
-        WithModifier,
+        DividerOrientation, EdgeInsets, Edit, EditDecision, EditorState, FlexDirection, FlexProps,
+        FlexUnit, FlexWrap, FocusHandle, JustifyContent, LazyListBuilder, ListComparator, ListData,
+        ListOrientation, ListState, Modifier, NavStack, Platform, ScrollAlign, Selection,
+        TextAlignment, TextEditor, WithModifier,
     };
     pub use ui_core::widgets::{
-        Button as _, Flex as _, Image as _, ImageCodec as _, Label as _, List as _,
+        Button as _, Divider as _, Flex as _, Image as _, ImageCodec as _, Label as _, List as _,
         ProgressIndicator as _, Slider as _, Stack as _, TextInput as _, Toggle as _, Window as _,
     };
 }

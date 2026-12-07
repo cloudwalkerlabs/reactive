@@ -1,7 +1,9 @@
 mod button;
 mod common_modifiers;
+mod divider;
 mod flex;
 mod focus;
+mod hosted_view;
 mod image;
 mod image_codec;
 mod label;
@@ -22,6 +24,7 @@ mod list_diff;
 pub(crate) mod list_state;
 mod modifier;
 mod native;
+mod nav_stack;
 mod platform;
 mod progress_indicator;
 mod slider;
@@ -37,8 +40,10 @@ mod window;
 
 pub use button::Button;
 pub use common_modifiers::*;
+pub use divider::{Divider, DividerOrientation, NativeDivider};
 pub use flex::*;
 pub use focus::FocusHandle;
+pub use hosted_view::HostedView;
 pub use image::Image;
 pub use image_codec::ImageCodec;
 pub use label::*;
@@ -51,6 +56,7 @@ pub use list_diff::{DiffOp, DiffResult, ListUpdate, diff, sequential_updates};
 pub use list_state::{ListState, ScrollAlign};
 pub use modifier::*;
 pub use native::*;
+pub use nav_stack::NavStack;
 pub use platform::{APP_LIFECYCLE, AppLifecycle, Platform};
 #[cfg(any(feature = "android", feature = "uikit"))]
 pub(crate) use platform::{HostLifecycle, MobileLifecycle};

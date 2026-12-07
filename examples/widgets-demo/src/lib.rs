@@ -73,6 +73,10 @@ fn widgets_demo(ctx: &mut SetupContext) {
                             })
                         }
                     })
+                    .with_child(|_| {
+                        Divider::new(DividerOrientation::Vertical)
+                            .modifier(Modifier::new().height(24usize))
+                    })
                     .with_child({
                         let checked = checked.clone();
                         move |_| {
@@ -104,6 +108,7 @@ fn widgets_demo(ctx: &mut SetupContext) {
                         })
                 }
             })
+            .with_child(|_| Divider::new(DividerOrientation::Horizontal))
             .with_child({
                 let alignment = alignment.clone();
                 move |_| {

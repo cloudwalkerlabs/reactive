@@ -5,6 +5,7 @@ use reactive_core::ContextKey;
 use std::rc::Rc;
 
 pub mod button;
+pub mod divider;
 pub mod flex;
 pub mod image_codec;
 pub mod image_view;

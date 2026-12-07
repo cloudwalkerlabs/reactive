@@ -1,4 +1,5 @@
 use super::button::Button;
+use super::divider::Divider;
 use super::flex::Flex;
 use super::image_codec::GtkImageCodec;
 use super::image_view::ImageView;
@@ -22,6 +23,7 @@ impl Platform for Gtk {
 
     type ImageCodec = GtkImageCodec;
     type Button = Button;
+    type Divider = Divider;
     type Label = Label;
     type Image = ImageView;
     type ProgressIndicator = ProgressIndicator;

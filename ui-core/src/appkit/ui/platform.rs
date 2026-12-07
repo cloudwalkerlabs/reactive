@@ -1,4 +1,5 @@
 use super::button::Button;
+use super::divider::Divider;
 use super::image_codec::AppKitImageCodec;
 use super::image_view::ImageView;
 use super::label::Label;
@@ -23,6 +24,7 @@ impl Platform for AppKit {
 
     type ImageCodec = AppKitImageCodec;
     type Button = Button;
+    type Divider = Divider;
     type Label = Label;
     type Image = ImageView;
     type ProgressIndicator = ProgressIndicator;

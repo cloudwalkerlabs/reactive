@@ -1,4 +1,5 @@
 mod button;
+mod divider;
 mod flex;
 mod image;
 mod label;

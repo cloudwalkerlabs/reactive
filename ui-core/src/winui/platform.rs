@@ -1,5 +1,6 @@
 use super::NativeViewHandle;
 use super::button::Button;
+use super::divider::Divider;
 use super::flex::Flex;
 use super::image::{Image, WinImageCodec};
 use super::label::Label;
@@ -21,6 +22,7 @@ impl Platform for WinUI {
 
     type ImageCodec = WinImageCodec;
     type Button = Button;
+    type Divider = Divider;
     type Label = Label;
     type Image = Image;
     type ProgressIndicator = ProgressIndicator;
