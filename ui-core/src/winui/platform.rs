@@ -8,6 +8,7 @@ use super::progress_indicator::ProgressIndicator;
 use super::slider::Slider;
 use super::stack::Stack;
 use super::text_input::TextInput;
+use super::toggle::Toggle;
 use super::window::Window;
 use crate::widgets::{NativeViewRegistry, Platform};
 use reactive_core::{ContextKey, SetupContext};
@@ -25,6 +26,7 @@ impl Platform for WinUI {
     type ProgressIndicator = ProgressIndicator;
     type TextInput = TextInput;
     type Slider = Slider;
+    type Toggle = Toggle;
     type Stack = Stack;
     type Window = Window;
     type List = List;

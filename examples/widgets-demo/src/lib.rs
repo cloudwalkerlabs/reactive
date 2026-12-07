@@ -25,6 +25,8 @@ fn app(ctx: &mut SetupContext) {
 fn widgets_demo(ctx: &mut SetupContext) {
     let value = ctx.create_signal(30usize);
     let alignment = ctx.create_signal(4usize);
+    let checked = ctx.create_signal(false);
+    let toggle_events = ctx.create_signal(0usize);
 
     let column = FlexProps {
         direction: FlexDirection::Column,
@@ -58,6 +60,31 @@ fn widgets_demo(ctx: &mut SetupContext) {
             .with_child({
                 let value = value.clone();
                 move |_| ProgressIndicator::new_bar(value)
+            })
+            .with_child(move |_| {
+                Flex::new(row.into_signal())
+                    .with_child({
+                        let checked = checked.clone();
+                        let toggle_events = toggle_events.clone();
+                        move |_| {
+                            Toggle::new(checked.clone(), move |value| {
+                                checked.update(value);
+                                toggle_events.update(toggle_events.read() + 1);
+                            })
+                        }
+                    })
+                    .with_child({
+                        let checked = checked.clone();
+                        move |_| {
+                            Button::new("Flip from app", move || checked.update(!checked.read()))
+                        }
+                    })
+                    .with_child(move |_| {
+                        Label::new(move || {
+                            let state = if checked.read() { "On" } else { "Off" };
+                            format!("{state} · {} user changes", toggle_events.read())
+                        })
+                    })
             })
             .with_child({
                 let value = value.clone();

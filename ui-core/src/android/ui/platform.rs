@@ -7,6 +7,7 @@ use super::progress_indicator::ProgressIndicator;
 use super::slider::Slider;
 use super::stack::Stack;
 use super::text_input::TextInput;
+use super::toggle::Toggle;
 use super::window::Window;
 use crate::android::JavaObject;
 use crate::widgets::{NativeViewRegistry, Platform};
@@ -25,6 +26,7 @@ impl Platform for Android {
     type ProgressIndicator = ProgressIndicator;
     type TextInput = TextInput;
     type Slider = Slider;
+    type Toggle = Toggle;
     type Stack = Stack;
     type Window = Window;
     type List = ListView;

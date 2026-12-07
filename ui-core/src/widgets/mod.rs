@@ -32,6 +32,7 @@ mod taffy_modifier;
 mod taffy_tests;
 mod text_editor;
 mod text_input;
+mod toggle;
 mod window;
 
 pub use button::Button;
@@ -58,4 +59,5 @@ pub use slider::Slider;
 pub use stack::*;
 pub use text_editor::*;
 pub use text_input::*;
+pub use toggle::Toggle;
 pub use window::*;

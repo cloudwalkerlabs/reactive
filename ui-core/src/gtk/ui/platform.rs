@@ -8,6 +8,7 @@ use super::progress_indicator::ProgressIndicator;
 use super::slider::Slider;
 use super::stack::GtkStack;
 use super::text_input::GtkTextInputWidget;
+use super::toggle::Toggle;
 use super::window::Window;
 use crate::widgets::{NativeViewRegistry, Platform};
 use gtk4::Widget;
@@ -26,6 +27,7 @@ impl Platform for Gtk {
     type ProgressIndicator = ProgressIndicator;
     type TextInput = GtkTextInputWidget;
     type Slider = Slider;
+    type Toggle = Toggle;
     type Stack = GtkStack;
     type Window = Window;
     type List = ListView;

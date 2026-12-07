@@ -15,6 +15,7 @@ pub mod progress_indicator;
 pub mod slider;
 pub mod stack;
 pub mod text_view;
+pub mod toggle;
 pub mod window;
 
 static VIEW_REGISTRY_KEY: ContextKey<Rc<dyn NativeViewRegistry<Retained<NSView>>>> =

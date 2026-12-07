@@ -6,6 +6,7 @@ use super::list_view::ListView;
 use super::progress_indicator::ProgressIndicator;
 use super::slider::Slider;
 use super::stack::Stack as AppKitStack;
+use super::toggle::Toggle;
 use super::window::Window;
 use crate::appkit::flex::Flex;
 use crate::appkit::text_view::TextView;
@@ -27,6 +28,7 @@ impl Platform for AppKit {
     type ProgressIndicator = ProgressIndicator;
     type TextInput = TextView;
     type Slider = Slider;
+    type Toggle = Toggle;
     type Stack = AppKitStack;
     type Window = Window;
     type List = ListView;

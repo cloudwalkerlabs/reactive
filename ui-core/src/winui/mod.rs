@@ -11,6 +11,7 @@ mod screenshot;
 mod slider;
 mod stack;
 mod text_input;
+mod toggle;
 mod window;
 
 pub use platform::WinUI;

@@ -1,13 +1,15 @@
 package com.reactive;
 
 import android.view.View;
+import android.widget.CompoundButton;
 import android.widget.SeekBar;
 
 /**
  * Forwards listener events to a Rust closure: clicks, and changes the user
  * makes to a SeekBar (the closure reads the new progress from the view).
  */
-public final class NativeCallback implements View.OnClickListener, SeekBar.OnSeekBarChangeListener {
+public final class NativeCallback implements View.OnClickListener, SeekBar.OnSeekBarChangeListener,
+        CompoundButton.OnCheckedChangeListener {
     private long handle;
 
     private NativeCallback(long handle) {
@@ -16,6 +18,11 @@ public final class NativeCallback implements View.OnClickListener, SeekBar.OnSee
 
     @Override
     public void onClick(View view) {
+        invoke();
+    }
+
+    @Override
+    public void onCheckedChanged(CompoundButton button, boolean checked) {
         invoke();
     }
 
