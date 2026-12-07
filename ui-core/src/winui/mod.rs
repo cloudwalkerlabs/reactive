@@ -17,6 +17,7 @@ mod secure_input;
 mod slider;
 mod stack;
 mod surface;
+mod tab_view;
 mod text_input;
 mod toggle;
 mod window;

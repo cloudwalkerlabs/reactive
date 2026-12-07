@@ -5,6 +5,7 @@ use reactive_core::{ContextKey, SetupContext, Signal};
 use std::rc::Rc;
 
 pub mod button;
+mod controller_host;
 pub mod divider;
 pub mod flex;
 pub mod image;
@@ -20,6 +21,7 @@ pub mod secure_input;
 pub mod slider;
 pub mod stack;
 mod surface;
+mod tab_view;
 pub mod text_view;
 pub mod toggle;
 pub mod window;

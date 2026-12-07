@@ -21,6 +21,7 @@ pub mod secure_input;
 pub mod slider;
 pub mod stack;
 mod surface;
+mod tab_view;
 pub mod text_input;
 pub mod toggle;
 pub mod window;

@@ -36,6 +36,7 @@ pub(crate) mod secure_input;
 mod slider;
 mod stack;
 pub(crate) mod surface;
+mod tab_view;
 pub mod taffy;
 mod taffy_modifier;
 #[cfg(test)]
@@ -89,3 +90,13 @@ pub use text_editor::*;
 pub use text_input::*;
 pub use toggle::Toggle;
 pub use window::*;
+
+#[cfg(any(
+    feature = "android",
+    feature = "appkit",
+    feature = "gtk",
+    feature = "uikit",
+    feature = "winui"
+))]
+pub(crate) use tab_view::bind_tabs;
+pub use tab_view::{TabPlatform, TabView};

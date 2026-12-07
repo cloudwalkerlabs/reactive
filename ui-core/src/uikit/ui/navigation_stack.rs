@@ -1,11 +1,11 @@
+use super::controller_host::ControllerHost;
 use crate::widgets::{NativeView, NavigationPlatform, NavigationStack, bind_routes};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_foundation::{NSArray, NSObject, NSObjectProtocol, NSString};
 use objc2_ui_kit::{
-    UINavigationController, UINavigationControllerDelegate, UIRectEdge, UIView, UIViewAutoresizing,
-    UIViewController,
+    UINavigationController, UINavigationControllerDelegate, UIRectEdge, UIViewController,
 };
 use reactive_core::SetupContext;
 use std::cell::RefCell;
@@ -30,61 +30,6 @@ define_class!(
     }
 );
 
-define_class!(
-    #[unsafe(super(UIView))]
-    #[thread_kind = MainThreadOnly]
-    #[name = "ReactiveNavigationHost"]
-    #[ivars = Retained<UINavigationController>]
-    struct NavigationHost;
-
-    impl NavigationHost {
-        #[unsafe(method(didMoveToWindow))]
-        fn did_move_to_window(&self) {
-            unsafe { let _: () = msg_send![super(self), didMoveToWindow]; }
-            if self.window().is_none() {
-                self.detach_controller();
-            } else if self.ivars().parentViewController().is_none() {
-                self.attach_controller();
-            }
-        }
-    }
-);
-
-impl NavigationHost {
-    fn attach_controller(&self) {
-        // The owning controller can belong to the window, a tab, or another
-        // screen. Follow UIKit's responder chain to find the closest one.
-        let mut responder = self.nextResponder();
-        let parent = loop {
-            let Some(current) = responder else { return };
-            match current.downcast::<UIViewController>() {
-                Ok(controller) => break controller,
-                Err(current) => responder = current.nextResponder(),
-            }
-        };
-        let nav = self.ivars();
-        let view = nav.view().expect("navigation controller must have a view");
-        parent.addChildViewController(nav);
-        view.setFrame(self.bounds());
-        view.setAutoresizingMask(
-            UIViewAutoresizing::FlexibleWidth | UIViewAutoresizing::FlexibleHeight,
-        );
-        self.addSubview(&view);
-        nav.didMoveToParentViewController(Some(&parent));
-    }
-
-    fn detach_controller(&self) {
-        let nav = self.ivars();
-        if nav.parentViewController().is_some() {
-            nav.willMoveToParentViewController(None);
-            if let Some(view) = nav.viewIfLoaded() {
-                view.removeFromSuperview();
-            }
-            nav.removeFromParentViewController();
-        }
-    }
-}
-
 impl NavigationPlatform for super::platform::UIKit {
     fn mount_navigation<R: 'static>(ctx: &mut SetupContext, navigation: NavigationStack<Self, R>) {
         let modifier = navigation.view_modifier();
@@ -92,8 +37,7 @@ impl NavigationPlatform for super::platform::UIKit {
             move |ctx| {
                 let mtm = MainThreadMarker::new().expect("must run on the main thread");
                 let nav = UINavigationController::new(mtm);
-                let host = NavigationHost::alloc(mtm).set_ivars(nav.clone());
-                let host: Retained<NavigationHost> = unsafe { msg_send![super(host), init] };
+                let host = ControllerHost::new(nav.clone().into_super(), mtm);
 
                 let displayed = Rc::new(RefCell::new(Vec::<Rc<R>>::new()));
                 let state = navigation.state.clone();
