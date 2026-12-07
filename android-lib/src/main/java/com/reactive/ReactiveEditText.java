@@ -32,6 +32,7 @@ public final class ReactiveEditText extends EditText {
 
     /** Set while Rust changes the text or selection itself. */
     private boolean applying;
+    private boolean readOnly;
 
     public ReactiveEditText(Context context, long handle) {
         super(context);
@@ -69,7 +70,7 @@ public final class ReactiveEditText extends EditText {
     public void setInputFocused(boolean focused) {
         InputMethodManager input = getContext().getSystemService(InputMethodManager.class);
         if (focused) {
-            if (requestFocus() && input != null) {
+            if (requestFocus() && !readOnly && input != null) {
                 input.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT);
             }
         } else if (hasFocus()) {
@@ -78,6 +79,32 @@ public final class ReactiveEditText extends EditText {
             }
             clearFocus();
         }
+    }
+
+    public void setInputAccess(boolean enabled, boolean readOnly) {
+        if (!enabled && hasFocus()) {
+            setInputFocused(false);
+        }
+        setEnabled(enabled);
+        if (this.readOnly == readOnly) {
+            return;
+        }
+        this.readOnly = readOnly;
+        setShowSoftInputOnFocus(!readOnly);
+        if (hasFocus()) {
+            InputMethodManager input = getContext().getSystemService(InputMethodManager.class);
+            if (input != null) {
+                if (readOnly) {
+                    input.hideSoftInputFromWindow(getWindowToken(), 0);
+                }
+                input.restartInput(this);
+            }
+        }
+    }
+
+    @Override
+    public boolean onCheckIsTextEditor() {
+        return !readOnly && super.onCheckIsTextEditor();
     }
 
     @Override
@@ -185,6 +212,9 @@ public final class ReactiveEditText extends EditText {
             // app edits are already in the model.
             if (!constructed || handle == 0 || applying) {
                 return super.replace(st, en, source, start, end);
+            }
+            if (readOnly || !isEnabled()) {
+                return this;
             }
             // Run native InputFilters before proposing to Rust so both sides
             // see and record the exact same replacement.

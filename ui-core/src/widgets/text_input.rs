@@ -14,4 +14,10 @@ pub trait TextInput: Component + WithModifier + Sized + 'static {
 
     /// Connects app-owned keyboard focus to this input.
     fn focus(self, focus: FocusHandle) -> Self;
+
+    /// Enables user interaction. An input is enabled by default.
+    fn enabled(self, enabled: impl Signal<Value = bool> + 'static) -> Self;
+
+    /// Prevents user edits while allowing selection and app-side editor changes.
+    fn read_only(self, read_only: impl Signal<Value = bool> + 'static) -> Self;
 }

@@ -23,6 +23,12 @@ pub static PROP_FONT_SIZE: Prop<TextInput, TextBox, f64> = Prop::new(|textbox, s
     super::ignore_error(textbox.InvalidateMeasure());
 });
 
+static PROP_ENABLED: Prop<TextInput, TextBox, bool> =
+    Prop::new(|textbox, enabled| super::ignore_error(textbox.SetIsEnabled(enabled)));
+
+static PROP_READ_ONLY: Prop<TextInput, TextBox, bool> =
+    Prop::new(|textbox, read_only| super::ignore_error(textbox.SetIsReadOnly(read_only)));
+
 struct TextInputState {
     textbox: TextBox,
     editor: TextEditor,
@@ -314,6 +320,14 @@ impl widgets::TextInput for TextInput {
 
     fn font_size(self, size: impl Signal<Value = f64> + 'static) -> Self {
         self.bind(PROP_FONT_SIZE, size)
+    }
+
+    fn enabled(self, enabled: impl Signal<Value = bool> + 'static) -> Self {
+        self.bind(PROP_ENABLED, enabled)
+    }
+
+    fn read_only(self, read_only: impl Signal<Value = bool> + 'static) -> Self {
+        self.bind(PROP_READ_ONLY, read_only)
     }
 
     fn focus(self, focus: FocusHandle) -> Self {

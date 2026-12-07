@@ -14,6 +14,7 @@ fn app(ctx: &mut SetupContext) {
 fn text_demo(ctx: &mut SetupContext) {
     let shout = ctx.create_signal(false);
     let focus = FocusHandle::new(ctx);
+    let access = ctx.create_signal(EditAccess::Editable);
     let editor = TextEditor::new(ctx, "Hello, editor").with_edit_filter({
         let shout = shout.clone();
         move |_, edit| {
@@ -50,10 +51,17 @@ fn text_demo(ctx: &mut SetupContext) {
             .with_child({
                 let editor = editor.clone();
                 let focus = focus.clone();
+                let access = access.clone();
                 move |flex| {
                     TextInput::new(editor)
                         .font_size(16.0)
                         .focus(focus)
+                        .enabled(
+                            access
+                                .clone()
+                                .map_value(|mode| mode != EditAccess::Disabled),
+                        )
+                        .read_only(access.map_value(|mode| mode == EditAccess::ReadOnly))
                         .modifier(
                             Modifier::new()
                                 .height(140usize)
@@ -77,6 +85,11 @@ fn text_demo(ctx: &mut SetupContext) {
                                 "Unfocused"
                             }
                             .to_string()
+                        })
+                    })
+                    .with_child(move |_| {
+                        Button::new(access.clone().map_value(EditAccess::label), move || {
+                            access.update(access.read().next());
                         })
                     })
             })
@@ -137,4 +150,30 @@ fn text_demo(ctx: &mut SetupContext) {
                 .font_size(13.0)
             }),
     );
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EditAccess {
+    Editable,
+    ReadOnly,
+    Disabled,
+}
+
+impl EditAccess {
+    fn next(self) -> Self {
+        match self {
+            Self::Editable => Self::ReadOnly,
+            Self::ReadOnly => Self::Disabled,
+            Self::Disabled => Self::Editable,
+        }
+    }
+
+    fn label(self) -> String {
+        match self {
+            Self::Editable => "Editable",
+            Self::ReadOnly => "Read only",
+            Self::Disabled => "Disabled",
+        }
+        .into()
+    }
 }

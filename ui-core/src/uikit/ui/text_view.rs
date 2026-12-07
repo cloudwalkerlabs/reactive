@@ -37,6 +37,8 @@ pub struct TextInput {
     editor: TextEditor,
     font_size: Option<Box<dyn Signal<Value = f64>>>,
     focus: Option<FocusHandle>,
+    enabled: Option<Box<dyn Signal<Value = bool>>>,
+    read_only: Option<Box<dyn Signal<Value = bool>>>,
     modifier: Modifier,
 }
 
@@ -447,6 +449,8 @@ impl Component for TextInput {
             editor,
             font_size,
             focus,
+            enabled,
+            read_only,
             modifier,
         } = *self;
 
@@ -458,6 +462,20 @@ impl Component for TextInput {
             &super::VIEW_REGISTRY_KEY,
         )
         .setup_in_component(ctx);
+
+        if enabled.is_some() || read_only.is_some() {
+            let view = text_view.clone();
+            ctx.create_effect(move |_, _| {
+                let enabled = enabled.as_ref().is_none_or(|signal| signal.read());
+                let read_only = read_only.as_ref().is_some_and(|signal| signal.read());
+                if !enabled {
+                    view.resignFirstResponder();
+                }
+                view.setUserInteractionEnabled(enabled);
+                view.setEditable(enabled && !read_only);
+                view.setSelectable(enabled);
+            });
+        }
 
         if let Some(focus) = focus {
             let view = text_view.clone();
@@ -505,8 +523,20 @@ impl crate::widgets::TextInput for TextInput {
             editor,
             font_size: None,
             focus: None,
+            enabled: None,
+            read_only: None,
             modifier: Modifier::default(),
         }
+    }
+
+    fn enabled(mut self, enabled: impl Signal<Value = bool> + 'static) -> Self {
+        self.enabled = Some(Box::new(enabled));
+        self
+    }
+
+    fn read_only(mut self, read_only: impl Signal<Value = bool> + 'static) -> Self {
+        self.read_only = Some(Box::new(read_only));
+        self
     }
 
     fn focus(mut self, focus: FocusHandle) -> Self {
