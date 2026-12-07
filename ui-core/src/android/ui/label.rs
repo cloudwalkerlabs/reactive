@@ -1,6 +1,8 @@
 use super::TextView;
 use crate::Prop;
 use crate::android::JavaObject;
+use crate::widgets::Color;
+use crate::widgets::FontWeight;
 use crate::widgets::{self, NativeView, TextAlignment};
 use jni::objects::JValue;
 use reactive_core::{Signal, SignalExt};
@@ -23,6 +25,95 @@ const TEXT_ALIGNMENT_CENTER: i32 = 4;
 const TEXT_ALIGNMENT_VIEW_START: i32 = 5;
 const TEXT_ALIGNMENT_VIEW_END: i32 = 6;
 
+static PROP_COLOR: Prop<Label, TextView, Color> = Prop::new(|view, color| {
+    let color = match color {
+        Color::Label => semantic_color(view, "textColorPrimary", 0xff000000),
+        Color::SecondaryLabel => semantic_color(view, "textColorSecondary", 0xff606060),
+        Color::Background => semantic_color(view, "colorBackground", 0xffffffff),
+        Color::SecondaryBackground => semantic_color(view, "colorBackgroundFloating", 0xfff6f6f6),
+        Color::Accent => semantic_color(view, "colorAccent", 0xff0067c0),
+        Color::Destructive => semantic_color(view, "colorError", 0xffb3261e),
+        Color::Separator => semantic_color(view, "colorControlNormal", 0xff808080),
+        Color::Rgba { .. } => {
+            let [r, g, b, a] = color.rgba8().unwrap();
+            u32::from_be_bytes([a, r, g, b])
+        }
+    };
+    view.call_void("setTextColor", "(I)V", &[JValue::Int(color as i32)]);
+});
+
+static PROP_MAX_LINES: Prop<Label, TextView, Option<usize>> = Prop::new(|view, lines| {
+    use jni::objects::JObject;
+    let mut env = crate::android::java::env();
+    let truncate = if lines.is_some() {
+        let value = env
+            .get_static_field(
+                "android/text/TextUtils$TruncateAt",
+                "END",
+                "Landroid/text/TextUtils$TruncateAt;",
+            )
+            .and_then(|value| value.l());
+        crate::android::java::check(&env, value, "trailing ellipsis")
+    } else {
+        JObject::null()
+    };
+    view.call_void(
+        "setMaxLines",
+        "(I)V",
+        &[JValue::Int(lines.map_or(i32::MAX, |lines| {
+            lines.clamp(1, i32::MAX as usize) as i32
+        }))],
+    );
+    view.call_void(
+        "setEllipsize",
+        "(Landroid/text/TextUtils$TruncateAt;)V",
+        &[JValue::Object(&truncate)],
+    );
+    let _ = env.delete_local_ref(truncate);
+});
+
+static PROP_WEIGHT: Prop<Label, TextView, FontWeight> = Prop::new(|view, weight| {
+    use crate::android::java::{check, env};
+    use jni::objects::JObject;
+    let mut env = env();
+    let version = env
+        .get_static_field("android/os/Build$VERSION", "SDK_INT", "I")
+        .and_then(|value| value.i());
+    if check(&env, version, "Android SDK version") < 28 {
+        view.call_void(
+            "setTypeface",
+            "(Landroid/graphics/Typeface;I)V",
+            &[
+                JValue::Object(&JObject::null()),
+                JValue::Int(i32::from(matches!(
+                    weight,
+                    FontWeight::Semibold | FontWeight::Bold
+                ))),
+            ],
+        );
+        return;
+    }
+    let typeface = env
+        .call_static_method(
+            "android/graphics/Typeface",
+            "create",
+            "(Landroid/graphics/Typeface;IZ)Landroid/graphics/Typeface;",
+            &[
+                JValue::Object(&JObject::null()),
+                JValue::Int(weight as i32),
+                JValue::Bool(0),
+            ],
+        )
+        .and_then(|value| value.l());
+    let typeface = check(&env, typeface, "create font with weight");
+    view.call_void(
+        "setTypeface",
+        "(Landroid/graphics/Typeface;)V",
+        &[JValue::Object(&typeface)],
+    );
+    let _ = env.delete_local_ref(typeface);
+});
+
 impl widgets::Label for Label {
     fn new(text: impl Signal<Value = String> + 'static) -> Self {
         NativeView::from_parts(
@@ -33,6 +124,18 @@ impl widgets::Label for Label {
             &super::VIEW_REGISTRY_KEY,
         )
         .bind(PROP_TEXT, text)
+    }
+
+    fn color(self, color: impl Signal<Value = Color> + 'static) -> Self {
+        self.bind(PROP_COLOR, color)
+    }
+
+    fn max_lines(self, lines: impl Signal<Value = Option<usize>> + 'static) -> Self {
+        self.bind(PROP_MAX_LINES, lines)
+    }
+
+    fn font_weight(self, weight: impl Signal<Value = FontWeight> + 'static) -> Self {
+        self.bind(PROP_WEIGHT, weight)
     }
 
     fn font_size(self, size: impl Signal<Value = f64> + 'static) -> Self {
@@ -49,4 +152,47 @@ impl widgets::Label for Label {
             }),
         )
     }
+}
+
+fn semantic_color(view: &JavaObject, attribute: &str, fallback: u32) -> u32 {
+    use crate::android::java::{check, env};
+    let mut env = env();
+    let attr = env
+        .get_static_field("android/R$attr", attribute, "I")
+        .and_then(|value| value.i());
+    let attr = check(&env, attr, attribute);
+    let attrs = check(&env, env.new_int_array(1), "color attribute array");
+    check(
+        &env,
+        env.set_int_array_region(&attrs, 0, &[attr]),
+        "set color attribute",
+    );
+    let context = view
+        .call("getContext", "()Landroid/content/Context;", &[])
+        .l()
+        .expect("view context");
+    let typed = env
+        .call_method(
+            &context,
+            "obtainStyledAttributes",
+            "([I)Landroid/content/res/TypedArray;",
+            &[JValue::Object(&attrs)],
+        )
+        .and_then(|typed| typed.l());
+    let typed = check(&env, typed, "obtain color attributes");
+    let value = env
+        .call_method(
+            &typed,
+            "getColor",
+            "(II)I",
+            &[JValue::Int(0), JValue::Int(fallback as i32)],
+        )
+        .and_then(|value| value.i());
+    let value = check(&env, value, "read themed color");
+    let recycled = env.call_method(&typed, "recycle", "()V", &[]);
+    check(&env, recycled, "recycle color attributes");
+    for object in [context, typed, attrs.into()] {
+        let _ = env.delete_local_ref(object);
+    }
+    value as u32
 }

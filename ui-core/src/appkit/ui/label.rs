@@ -1,4 +1,6 @@
 use super::flex::invalidate_layout;
+use crate::widgets::Color;
+use crate::widgets::FontWeight;
 use crate::widgets::{NativeView, TextAlignment};
 use crate::{Prop, apple_view_props};
 use objc2::MainThreadMarker;
@@ -22,8 +24,64 @@ pub static PROP_STRINGVALUE: Prop<Label, Retained<NSTextField>, String> =
     });
 
 pub static PROP_FONT_SIZE: Prop<Label, Retained<NSTextField>, f64> = Prop::new(|view, size| {
-    let font = NSFont::systemFontOfSize(size);
+    let font = view
+        .font()
+        .and_then(|font| NSFont::fontWithDescriptor_size(&font.fontDescriptor(), size))
+        .unwrap_or_else(|| NSFont::systemFontOfSize(size));
     view.setFont(Some(&font));
+    invalidate_layout(view);
+});
+
+static PROP_COLOR: Prop<Label, Retained<NSTextField>, Color> = Prop::new(|view, color| {
+    use objc2_app_kit::NSColor;
+    let color = match color {
+        Color::Label => NSColor::labelColor(),
+        Color::SecondaryLabel => NSColor::secondaryLabelColor(),
+        Color::Background => NSColor::windowBackgroundColor(),
+        Color::SecondaryBackground => NSColor::controlBackgroundColor(),
+        Color::Accent => NSColor::controlAccentColor(),
+        Color::Destructive => NSColor::systemRedColor(),
+        Color::Separator => NSColor::separatorColor(),
+        Color::Rgba { r, g, b, a } => NSColor::colorWithSRGBRed_green_blue_alpha(
+            r.clamp(0.0, 1.0).into(),
+            g.clamp(0.0, 1.0).into(),
+            b.clamp(0.0, 1.0).into(),
+            a.clamp(0.0, 1.0).into(),
+        ),
+    };
+    view.setTextColor(Some(&color));
+});
+
+static PROP_MAX_LINES: Prop<Label, Retained<NSTextField>, Option<usize>> =
+    Prop::new(|view, lines| {
+        use objc2_app_kit::NSLineBreakMode;
+        view.setMaximumNumberOfLines(
+            lines.map_or(0, |lines| lines.clamp(1, isize::MAX as usize) as isize),
+        );
+        view.setLineBreakMode(if lines.is_some() {
+            NSLineBreakMode::ByTruncatingTail
+        } else {
+            NSLineBreakMode::ByWordWrapping
+        });
+        invalidate_layout(view);
+    });
+
+static PROP_WEIGHT: Prop<Label, Retained<NSTextField>, FontWeight> = Prop::new(|view, weight| {
+    use objc2_app_kit::{
+        NSFontWeightBold, NSFontWeightMedium, NSFontWeightRegular, NSFontWeightSemibold,
+    };
+    let size = view
+        .font()
+        .map_or_else(NSFont::systemFontSize, |font| font.pointSize());
+    let weight = unsafe {
+        match weight {
+            FontWeight::Regular => NSFontWeightRegular,
+            FontWeight::Medium => NSFontWeightMedium,
+            FontWeight::Semibold => NSFontWeightSemibold,
+            FontWeight::Bold => NSFontWeightBold,
+        }
+    };
+    view.setFont(Some(&NSFont::systemFontOfSize_weight(size, weight)));
     invalidate_layout(view);
 });
 
@@ -42,6 +100,18 @@ impl crate::widgets::Label for Label {
             &super::VIEW_REGISTRY_KEY,
         )
         .bind(PROP_STRINGVALUE, text)
+    }
+
+    fn color(self, color: impl Signal<Value = Color> + 'static) -> Self {
+        self.bind(PROP_COLOR, color)
+    }
+
+    fn max_lines(self, lines: impl Signal<Value = Option<usize>> + 'static) -> Self {
+        self.bind(PROP_MAX_LINES, lines)
+    }
+
+    fn font_weight(self, weight: impl Signal<Value = FontWeight> + 'static) -> Self {
+        self.bind(PROP_WEIGHT, weight)
     }
 
     fn font_size(self, size: impl Signal<Value = f64> + 'static) -> Self {

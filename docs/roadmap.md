@@ -93,9 +93,10 @@ Everything needed to build and ship a real multi-screen app rather than single-s
   - [x] Native `Picker` with reactive choices and selection on all five backends.
   - [x] `Pressable` for native button behavior around custom row or card content.
 - [ ] **Styling, theming and mobile insets** ([styling-and-insets.md](./styling-and-insets.md)):
-  - Semantic `Color` + reactive `COLOR_SCHEME` (Light/Dark) context signal.
-  - Extend existing widgets: `Label` (`color`, `font_weight`, `max_lines`/ellipsis), `Button` (`role`), `Image` (`content_fit`), and container surface props (`background`, `corner_radius`, `border`, `opacity`) without introducing wrapper views.
-  - Reactive `WINDOW_INSETS` (`safe_area` + `ime` keyboard overlap) and opt-in edge-to-edge `Window` mode.
+  - [x] Semantic and explicit `Color`, `Label` color, font weight and ellipsis, and `Image` content fit.
+  - [ ] Reactive `COLOR_SCHEME` (Light/Dark) context signal.
+  - [ ] `Button` roles and container surface props (`background`, `corner_radius`, `border`, `opacity`) without introducing wrapper views.
+  - [ ] Reactive `WINDOW_INSETS` (`safe_area` + `ime` keyboard overlap) and opt-in edge-to-edge `Window` mode.
 - [ ] **Navigation, modals and multi-screen flows** ([navigation-and-modals.md](./navigation-and-modals.md)):
   - [x] Shared `HostedView` primitive (generalizing `ListRow`'s private-registry host) for mounting and disposing subtrees.
   - [x] App-owned `NavStack<R>` route state.

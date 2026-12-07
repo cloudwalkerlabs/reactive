@@ -1,5 +1,6 @@
 use super::flex::invalidate_layout;
 use crate::Prop;
+use crate::widgets::ContentFit;
 use crate::widgets::{self, ImageCodec, NativeView};
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
@@ -37,8 +38,21 @@ pub static PROP_ACCESSIBILITY_LABEL: Prop<Image, Retained<UIImageView>, Option<S
         view.setAccessibilityLabel(text.as_deref(), mtm);
     });
 
+static PROP_FIT: Prop<Image, Retained<UIImageView>, ContentFit> = Prop::new(|view, fit| {
+    view.setContentMode(match fit {
+        ContentFit::Contain => UIViewContentMode::ScaleAspectFit,
+        ContentFit::Cover => UIViewContentMode::ScaleAspectFill,
+        ContentFit::Fill => UIViewContentMode::ScaleToFill,
+    });
+    view.setClipsToBounds(fit == ContentFit::Cover);
+});
+
 impl widgets::Image for Image {
     type NativeHandle = ImageHandle;
+
+    fn content_fit(self, fit: impl Signal<Value = ContentFit> + 'static) -> Self {
+        self.bind(PROP_FIT, fit)
+    }
 
     fn new<S: Into<String>>(
         image: impl Signal<Value = ImageHandle> + 'static,

@@ -103,11 +103,11 @@ pub mod prelude {
         SetupContext, Show, Signal, SignalExt, StoredSignal, Switch,
     };
     pub use ui_core::widgets::{
-        APP_LIFECYCLE, AlignContent, AlignItems, Alignment, AppLifecycle, CommonModifiers,
-        DividerOrientation, EdgeInsets, Edit, EditDecision, EditorState, FlexDirection, FlexProps,
-        FlexUnit, FlexWrap, FocusHandle, JustifyContent, KeyboardType, LazyListBuilder,
-        ListComparator, ListData, ListOrientation, ListState, Modifier, NavStack, Platform,
-        ReturnKey, ScrollAlign, ScrollDirection, Selection, TextAlignment, TextEditor,
+        APP_LIFECYCLE, AlignContent, AlignItems, Alignment, AppLifecycle, Color, CommonModifiers,
+        ContentFit, DividerOrientation, EdgeInsets, Edit, EditDecision, EditorState, FlexDirection,
+        FlexProps, FlexUnit, FlexWrap, FocusHandle, FontWeight, JustifyContent, KeyboardType,
+        LazyListBuilder, ListComparator, ListData, ListOrientation, ListState, Modifier, NavStack,
+        Platform, ReturnKey, ScrollAlign, ScrollDirection, Selection, TextAlignment, TextEditor,
         WithModifier,
     };
     pub use ui_core::widgets::{

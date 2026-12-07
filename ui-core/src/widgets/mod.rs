@@ -1,4 +1,5 @@
 mod button;
+mod color;
 mod common_modifiers;
 mod divider;
 mod flex;
@@ -43,12 +44,13 @@ mod toggle;
 mod window;
 
 pub use button::Button;
+pub use color::Color;
 pub use common_modifiers::*;
 pub use divider::{Divider, DividerOrientation, NativeDivider};
 pub use flex::*;
 pub use focus::FocusHandle;
 pub use hosted_view::HostedView;
-pub use image::Image;
+pub use image::{ContentFit, Image};
 pub use image_codec::ImageCodec;
 pub use label::*;
 pub use lazy_list::{LazyList, LazyListBuilder};

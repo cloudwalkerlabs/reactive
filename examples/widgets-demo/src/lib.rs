@@ -47,7 +47,10 @@ fn widgets_demo(ctx: &mut SetupContext) {
             .with_child({
                 let value = value.clone();
                 move |_| {
-                    Label::new(move || format!("Slider value: {}", value.read())).font_size(15.0)
+                    Label::new(move || format!("Slider value: {}", value.read()))
+                        .font_size(15.0)
+                        .font_weight(FontWeight::Semibold.into_signal())
+                        .color(Color::Accent.into_signal())
                 }
             })
             .with_child({
@@ -142,7 +145,10 @@ fn widgets_demo(ctx: &mut SetupContext) {
             .with_child(move |_| {
                 ScrollView::new(ScrollDirection::Vertical, move |_| {
                     Flex::new(column.into_signal())
-                        .with_child(|_| Label::new("Scroll to see the current alignment."))
+                        .with_child(|_| {
+                            Label::new("Scroll to see the current alignment.")
+                                .max_lines(Some(2).into_signal())
+                        })
                         .with_child(move |_| {
                             Flex::new(row.into_signal()).with_child({
                                 let alignment = alignment.clone();
@@ -159,6 +165,7 @@ fn widgets_demo(ctx: &mut SetupContext) {
                                         .alignment(move || ALIGNMENTS[alignment.read()])
                                         .child(
                                             Image::new(backdrop.into_signal(), Some("Backdrop"))
+                                                .content_fit(ContentFit::Cover.into_signal())
                                                 .modifier(
                                                     Modifier::new().sized(240usize, 120usize),
                                                 ),
