@@ -5,6 +5,7 @@ use super::image::{Image, UIImageCodec};
 use super::label::Label;
 use super::list::ListView;
 use super::progress_indicator::ProgressIndicator;
+use super::scroll_view::ScrollView;
 use super::slider::Slider;
 use super::stack::Stack;
 use super::text_view::TextInput;
@@ -29,6 +30,7 @@ impl Platform for UIKit {
     type ProgressIndicator = ProgressIndicator;
     type TextInput = TextInput;
     type Slider = Slider;
+    type ScrollView = ScrollView;
     type Toggle = Toggle;
     type Stack = Stack;
     type Window = Window;

@@ -6,6 +6,7 @@ use super::image::{Image, WinImageCodec};
 use super::label::Label;
 use super::list::List;
 use super::progress_indicator::ProgressIndicator;
+use super::scroll_view::ScrollView;
 use super::slider::Slider;
 use super::stack::Stack;
 use super::text_input::TextInput;
@@ -28,6 +29,7 @@ impl Platform for WinUI {
     type ProgressIndicator = ProgressIndicator;
     type TextInput = TextInput;
     type Slider = Slider;
+    type ScrollView = ScrollView;
     type Toggle = Toggle;
     type Stack = Stack;
     type Window = Window;

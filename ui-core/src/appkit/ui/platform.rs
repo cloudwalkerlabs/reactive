@@ -5,6 +5,7 @@ use super::image_view::ImageView;
 use super::label::Label;
 use super::list_view::ListView;
 use super::progress_indicator::ProgressIndicator;
+use super::scroll_view::ScrollView;
 use super::slider::Slider;
 use super::stack::Stack as AppKitStack;
 use super::toggle::Toggle;
@@ -30,6 +31,7 @@ impl Platform for AppKit {
     type ProgressIndicator = ProgressIndicator;
     type TextInput = TextView;
     type Slider = Slider;
+    type ScrollView = ScrollView;
     type Toggle = Toggle;
     type Stack = AppKitStack;
     type Window = Window;

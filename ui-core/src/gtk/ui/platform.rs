@@ -6,6 +6,7 @@ use super::image_view::ImageView;
 use super::label::Label;
 use super::list_view::ListView;
 use super::progress_indicator::ProgressIndicator;
+use super::scroll_view::ScrollView;
 use super::slider::Slider;
 use super::stack::GtkStack;
 use super::text_input::GtkTextInputWidget;
@@ -29,6 +30,7 @@ impl Platform for Gtk {
     type ProgressIndicator = ProgressIndicator;
     type TextInput = GtkTextInputWidget;
     type Slider = Slider;
+    type ScrollView = ScrollView;
     type Toggle = Toggle;
     type Stack = GtkStack;
     type Window = Window;

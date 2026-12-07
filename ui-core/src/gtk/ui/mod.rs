@@ -13,6 +13,7 @@ pub mod label;
 pub mod list_view;
 pub mod platform;
 pub mod progress_indicator;
+pub mod scroll_view;
 pub mod slider;
 pub mod stack;
 pub mod text_input;

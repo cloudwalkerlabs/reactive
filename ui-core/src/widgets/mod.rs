@@ -27,6 +27,7 @@ mod native;
 mod nav_stack;
 mod platform;
 mod progress_indicator;
+pub(crate) mod scroll_view;
 mod slider;
 mod stack;
 pub mod taffy;
@@ -61,6 +62,7 @@ pub use platform::{APP_LIFECYCLE, AppLifecycle, Platform};
 #[cfg(any(feature = "android", feature = "uikit"))]
 pub(crate) use platform::{HostLifecycle, MobileLifecycle};
 pub use progress_indicator::ProgressIndicator;
+pub use scroll_view::{ScrollDirection, ScrollView};
 pub use slider::Slider;
 pub use stack::*;
 pub use text_editor::*;

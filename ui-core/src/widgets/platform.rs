@@ -1,6 +1,6 @@
 use super::{
     Button, Divider, Flex, Image, ImageCodec, Label, List, NativeViewRegistry, ProgressIndicator,
-    Slider, Stack, TextInput, Toggle, Window,
+    ScrollView, Slider, Stack, TextInput, Toggle, Window,
 };
 use reactive_core::{ContextKey, SetupContext};
 use std::rc::Rc;
@@ -129,6 +129,7 @@ pub trait Platform: 'static {
     type TextInput: TextInput;
     type Slider: Slider;
     type Toggle: Toggle;
+    type ScrollView: ScrollView;
     type Stack: Stack;
     type Window: Window;
     type List: List;

@@ -12,6 +12,7 @@ pub mod layout;
 pub mod list;
 pub mod platform;
 pub mod progress_indicator;
+pub mod scroll_view;
 pub mod slider;
 pub mod stack;
 pub mod text_input;

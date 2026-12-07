@@ -126,25 +126,38 @@ fn widgets_demo(ctx: &mut SetupContext) {
                 }
             })
             .with_child(move |_| {
-                // In a row, so the stack keeps its own size rather than
-                // stretching across the column.
-                Flex::new(row.into_signal()).with_child(move |_| {
-                    let backdrop =
-                        ImageCodec::decode_static(include_bytes!("../assets/backdrop.png"))
-                            .expect("decode backdrop");
-                    let badge = ImageCodec::decode_static(include_bytes!("../assets/badge.png"))
-                        .expect("decode badge");
-                    Stack::new()
-                        .alignment(move || ALIGNMENTS[alignment.read()])
-                        .child(
-                            Image::new(backdrop.into_signal(), Some("Backdrop"))
-                                .modifier(Modifier::new().sized(240usize, 120usize)),
-                        )
-                        .child(
-                            Image::new(badge.into_signal(), Some("Badge"))
-                                .modifier(Modifier::new().sized(40usize, 40usize)),
-                        )
+                ScrollView::new(ScrollDirection::Vertical, move |_| {
+                    Flex::new(column.into_signal())
+                        .with_child(|_| Label::new("Scroll to see the current alignment."))
+                        .with_child(move |_| {
+                            Flex::new(row.into_signal()).with_child({
+                                let alignment = alignment.clone();
+                                move |_| {
+                                    let backdrop = ImageCodec::decode_static(include_bytes!(
+                                        "../assets/backdrop.png"
+                                    ))
+                                    .expect("decode backdrop");
+                                    let badge = ImageCodec::decode_static(include_bytes!(
+                                        "../assets/badge.png"
+                                    ))
+                                    .expect("decode badge");
+                                    Stack::new()
+                                        .alignment(move || ALIGNMENTS[alignment.read()])
+                                        .child(
+                                            Image::new(backdrop.into_signal(), Some("Backdrop"))
+                                                .modifier(
+                                                    Modifier::new().sized(240usize, 120usize),
+                                                ),
+                                        )
+                                        .child(
+                                            Image::new(badge.into_signal(), Some("Badge"))
+                                                .modifier(Modifier::new().sized(40usize, 40usize)),
+                                        )
+                                }
+                            })
+                        })
                 })
+                .modifier(Modifier::new().height(120usize))
             }),
     );
 }

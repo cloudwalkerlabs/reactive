@@ -278,6 +278,12 @@ pub(crate) fn invalidate_layout(view: &NSView) {
             None => {
                 parent.invalidateIntrinsicContentSize();
                 parent.setNeedsLayout(true);
+                if let Some(scroll) = parent.enclosingScrollView()
+                    && let Some(scroll) =
+                        scroll.downcast_ref::<super::scroll_view::ReactiveScrollView>()
+                {
+                    scroll.setNeedsLayout(true);
+                }
                 break;
             }
         }

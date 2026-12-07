@@ -9,6 +9,7 @@ pub mod platform;
 mod progress_indicator;
 #[cfg(debug_assertions)]
 mod screenshot;
+mod scroll_view;
 mod slider;
 mod stack;
 mod text_input;
