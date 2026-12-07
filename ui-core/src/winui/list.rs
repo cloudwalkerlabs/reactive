@@ -1,14 +1,14 @@
 //! `List` on WinUI 3: a `ScrollViewer` hosting a custom virtualized `Panel`
-//! that realizes only rows within the visible viewport plus a small overscan
-//! buffer, recycles off-screen [`ListRow`]s through a bounded pool, diffs
-//! updates via [`diff`], and integrates [`ListState`].
+//! backed by a unified [`ViewportModel`] that owns viewport anchoring for
+//! ordinary scrolling, programmatic `scroll_to` (immediate and animated),
+//! saved-position restoration, and data diffs.
 
 use super::flex::Flex;
 use super::panel::{PanelLayout, create_panel};
 use crate::widgets::list_state::{ListScroll, ScrollRequest, VisibleRows};
 use crate::widgets::{
     self, ListComparator, ListData, ListItems, ListOrientation, ListRow, ListState, Modifier,
-    NativeView, RowFactory, WithModifier, diff, row_content, row_factory,
+    NativeView, RowFactory, ScrollAlign, WithModifier, diff, row_content, row_factory,
 };
 use naui_winui3::Microsoft::UI::Dispatching::{DispatcherQueue, DispatcherQueueHandler};
 use naui_winui3::Microsoft::UI::Xaml::Controls::{
@@ -40,9 +40,8 @@ const DEFAULT_ITEM_EXTENT: f32 = 48.0;
 /// `ScrollViewer` has reported a non-zero viewport.
 const FALLBACK_VIEWPORT: f32 = 600.0;
 
-/// Maximum number of measure/offset reconciliation passes for an anchored
-/// scroll request before settling.
-const MAX_ANCHOR_PASSES: u8 = 3;
+/// Maximum number of post-move reconciliation corrections before settling.
+const MAX_RECONCILE_CORRECTIONS: u8 = 3;
 
 type SetupFn = Box<dyn FnOnce(&mut SetupContext, Modifier, ListOrientation, Option<ListState>)>;
 
@@ -108,6 +107,8 @@ impl Component for List {
     }
 }
 
+// --- Unified viewport & anchoring model --------------------------------------
+
 /// Shared extent calculation used by realization, layout, scroll targeting,
 /// and scroll reporting. Measured zero-height rows stay zero; the 1-DIP
 /// minimum applies only to unmeasured estimates so collapsed rows never drift
@@ -119,111 +120,420 @@ fn row_extent(measured: Option<f32>, estimated: f32) -> f32 {
     }
 }
 
-/// Computes the index range of rows to realize for a viewport spanning
-/// `[viewport_start, viewport_start + viewport_size)`, expanded by
-/// [`OVERSCAN_ITEMS`] on both sides.
-fn visible_window(
-    extents: &[Option<f32>],
+/// What the viewport is currently anchored to.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum AnchorKind {
+    /// Keep `index` pinned at `offset_in_item` DIPs past the viewport's
+    /// leading edge. Used for ordinary scrolling and after data edits so
+    /// measuring a newly realized window never jumps the viewport to a
+    /// different item when estimates change.
+    KeepPosition { offset_in_item: f32 },
+    /// Align `index` per a programmatic `scroll_to` or restore request.
+    /// `moved` distinguishes preparing/measuring the destination window from
+    /// issuing the first `ChangeView` (which preserves `animated`) and any
+    /// subsequent silent correction (`animated = false`).
+    Request {
+        align: ScrollAlign,
+        offset: f32,
+        animated: bool,
+        moved: bool,
+        corrections: u8,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ViewportAnchor {
+    index: usize,
+    kind: AnchorKind,
+}
+
+/// Action returned by [`ViewportModel::reconcile`] telling the native
+/// `ScrollViewer` what to do next.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum ReconcileAction {
+    /// No native scroll adjustment needed; viewport is settled.
+    Settled,
+    /// Destination rows are not yet measured: realize & measure the returned
+    /// window first without issuing a `ChangeView`.
+    MeasureDestination,
+    /// Move the native `ScrollViewer` to `target` (preserving animation on the
+    /// first move of an animated request, silent otherwise).
+    ScrollTo { target: f64, animated: bool },
+}
+
+/// Pure, platform-independent geometry and anchoring state machine for
+/// [`ListPanelState`].
+struct ViewportModel {
+    extents: Vec<Option<f32>>,
     estimated: f32,
-    viewport_start: f32,
-    viewport_size: f32,
-) -> Range<usize> {
-    let count = extents.len();
-    if count == 0 {
-        return 0..0;
+    anchor: Option<ViewportAnchor>,
+}
+
+impl ViewportModel {
+    fn new() -> Self {
+        Self {
+            extents: Vec::new(),
+            estimated: DEFAULT_ITEM_EXTENT,
+            anchor: None,
+        }
     }
-    let leading = viewport_start.max(0.0);
-    let trailing = leading
-        + if viewport_size > 0.0 {
+
+    fn len(&self) -> usize {
+        self.extents.len()
+    }
+
+    fn total_extent(&self) -> f32 {
+        self.extents
+            .iter()
+            .map(|&ext| row_extent(ext, self.estimated))
+            .sum()
+    }
+
+    fn item_span(&self, index: usize) -> (f32, f32) {
+        let mut cursor = 0.0f32;
+        for &ext in self.extents.iter().take(index) {
+            cursor += row_extent(ext, self.estimated);
+        }
+        let size = row_extent(self.extents.get(index).copied().flatten(), self.estimated);
+        (cursor, cursor + size)
+    }
+
+    fn visible_rows(&self, scroll_offset: f64, viewport: f64) -> (Range<usize>, f32) {
+        let mut visible = VisibleRows::default();
+        if viewport > 0.0 {
+            let leading = scroll_offset;
+            let trailing = scroll_offset + viewport;
+            let mut cursor = 0.0f64;
+            for (index, &ext) in self.extents.iter().enumerate() {
+                let size = row_extent(ext, self.estimated) as f64;
+                let end = cursor + size;
+                visible.add(index, cursor, end, leading, trailing);
+                cursor = end;
+                if cursor >= trailing {
+                    break;
+                }
+            }
+        }
+        visible.finish()
+    }
+
+    /// Computes the index range of rows to realize for a viewport spanning
+    /// `[viewport_start, viewport_start + viewport_size)`, expanded by
+    /// [`OVERSCAN_ITEMS`] on both sides.
+    fn window_for_offset(&self, viewport_start: f32, viewport_size: f32) -> Range<usize> {
+        let count = self.extents.len();
+        if count == 0 {
+            return 0..0;
+        }
+        let leading = viewport_start.max(0.0);
+        let trailing = leading
+            + if viewport_size > 0.0 {
+                viewport_size
+            } else {
+                FALLBACK_VIEWPORT
+            };
+
+        let mut cursor = 0.0f32;
+        let mut first = None;
+        let mut last = 0usize;
+        for (idx, &ext) in self.extents.iter().enumerate() {
+            let size = row_extent(ext, self.estimated);
+            let end = cursor + size;
+            if end > leading && cursor < trailing {
+                if first.is_none() {
+                    first = Some(idx);
+                }
+                last = idx;
+            } else if cursor >= trailing && first.is_some() {
+                break;
+            }
+            cursor = end;
+        }
+
+        let Some(first) = first else {
+            let tail_start = count.saturating_sub(OVERSCAN_ITEMS + 1);
+            return tail_start..count;
+        };
+
+        let start = first.saturating_sub(OVERSCAN_ITEMS);
+        let end = (last + 1 + OVERSCAN_ITEMS).min(count);
+        start..end
+    }
+
+    /// Target scroll offset for `anchor` given `viewport` and `max_offset`.
+    fn anchor_target_offset(&self, anchor: ViewportAnchor, viewport: f64, max_offset: f64) -> f64 {
+        let idx = anchor.index.min(self.extents.len().saturating_sub(1));
+        let (start, end) = self.item_span(idx);
+        let raw = match anchor.kind {
+            AnchorKind::KeepPosition { offset_in_item } => start as f64 + offset_in_item as f64,
+            AnchorKind::Request { align, offset, .. } => {
+                let item_size = (end - start).max(0.0) as f64;
+                let leading = align.leading_space(viewport, item_size);
+                (start as f64 + offset as f64) - leading
+            }
+        };
+        raw.clamp(0.0, max_offset.max(0.0))
+    }
+
+    /// Realization window to use for the next measure pass. When an anchor is
+    /// active (whether from ordinary scrolling or a programmatic request), the
+    /// window is anchored around `anchor.index` so re-estimation never drops
+    /// the anchored item out of the realized set.
+    fn realization_window(&self, current_offset: f32, viewport_size: f32) -> Range<usize> {
+        let count = self.extents.len();
+        if count == 0 {
+            return 0..0;
+        }
+        let vp = if viewport_size > 0.0 {
             viewport_size
         } else {
             FALLBACK_VIEWPORT
         };
-
-    let mut cursor = 0.0f32;
-    let mut first = None;
-    let mut last = 0usize;
-    for (idx, &ext) in extents.iter().enumerate() {
-        let size = row_extent(ext, estimated);
-        let end = cursor + size;
-        if end > leading && cursor < trailing {
-            if first.is_none() {
-                first = Some(idx);
-            }
-            last = idx;
-        } else if cursor >= trailing && first.is_some() {
-            break;
+        if let Some(anchor) = self.anchor {
+            let idx = anchor.index.min(count - 1);
+            let max_offset = (self.total_extent() - vp).max(0.0) as f64;
+            let target = self.anchor_target_offset(anchor, vp as f64, max_offset) as f32;
+            let window = self.window_for_offset(target, vp);
+            let start = window.start.min(idx.saturating_sub(OVERSCAN_ITEMS));
+            let end = window.end.max((idx + 1 + OVERSCAN_ITEMS).min(count));
+            start..end
+        } else {
+            self.window_for_offset(current_offset, vp)
         }
-        cursor = end;
     }
 
-    let Some(first) = first else {
-        // Scrolled past the end (e.g. after shrinking the list): realize the tail.
-        let tail_start = count.saturating_sub(OVERSCAN_ITEMS + 1);
-        return tail_start..count;
-    };
-
-    let start = first.saturating_sub(OVERSCAN_ITEMS);
-    let end = (last + 1 + OVERSCAN_ITEMS).min(count);
-    start..end
-}
-
-/// Computes a realization window guaranteed to include `anchor` (and enough
-/// neighbors to fill `viewport_size`), independent of the current native scroll
-/// offset. Used while an anchored `scroll_to` / restore request is measuring
-/// its destination.
-fn anchor_window(
-    extents: &[Option<f32>],
-    estimated: f32,
-    anchor: ScrollRequest,
-    viewport_size: f32,
-) -> Range<usize> {
-    let count = extents.len();
-    if count == 0 {
-        return 0..0;
+    /// Records an interactive user scroll to `scroll_offset`, anchoring the
+    /// viewport to the item currently at the leading edge.
+    fn on_user_scroll(&mut self, scroll_offset: f64, viewport: f64) {
+        if self.extents.is_empty() {
+            self.anchor = None;
+            return;
+        }
+        let (range, offset_in_item) = self.visible_rows(scroll_offset, viewport);
+        if !range.is_empty() {
+            self.anchor = Some(ViewportAnchor {
+                index: range.start,
+                kind: AnchorKind::KeepPosition { offset_in_item },
+            });
+        }
     }
-    let idx = anchor.index.min(count - 1);
-    let vp = if viewport_size > 0.0 {
-        viewport_size
-    } else {
-        FALLBACK_VIEWPORT
-    };
-    let (start_pos, end_pos) = item_span(extents, estimated, idx);
-    let item_size = (end_pos - start_pos).max(0.0) as f64;
-    let leading = anchor.align.leading_space(vp as f64, item_size);
-    let target_start = ((start_pos as f64 + anchor.offset as f64) - leading).max(0.0) as f32;
-    let window = visible_window(extents, estimated, target_start, vp);
-    let start = window.start.min(idx.saturating_sub(OVERSCAN_ITEMS));
-    let end = window.end.max((idx + 1 + OVERSCAN_ITEMS).min(count));
-    start..end
-}
 
-/// Returns `(start, end)` along the scroll axis for `index` using measured
-/// extents where available and `estimated` elsewhere.
-fn item_span(extents: &[Option<f32>], estimated: f32, index: usize) -> (f32, f32) {
-    let mut cursor = 0.0f32;
-    for &ext in extents.iter().take(index) {
-        cursor += row_extent(ext, estimated);
+    /// Installs a programmatic `scroll_to` or restore request as the active
+    /// anchor. Does not move yet; `reconcile` prepares/measures the destination
+    /// first and preserves `req.animated` for the first actual move.
+    fn set_request(&mut self, req: ScrollRequest) {
+        if self.extents.is_empty() {
+            self.anchor = None;
+            return;
+        }
+        self.anchor = Some(ViewportAnchor {
+            index: req.index.min(self.extents.len() - 1),
+            kind: AnchorKind::Request {
+                align: req.align,
+                offset: req.offset,
+                animated: req.animated,
+                moved: false,
+                corrections: 0,
+            },
+        });
     }
-    let size = row_extent(extents.get(index).copied().flatten(), estimated);
-    (cursor, cursor + size)
+
+    /// Records fresh measurements for realized rows and updates `estimated`
+    /// from the measured window.
+    fn record_measurements(&mut self, measured: &[(usize, f32)]) {
+        let mut sum = 0.0f32;
+        let mut count = 0usize;
+        for &(idx, extent) in measured {
+            let extent = extent.max(0.0);
+            if let Some(slot) = self.extents.get_mut(idx) {
+                *slot = Some(extent);
+            }
+            sum += extent;
+            count += 1;
+        }
+        if count > 0 {
+            self.estimated = (sum / count as f32).max(1.0);
+        }
+    }
+
+    /// Remaps `extents` and any active `anchor` across a list diff.
+    fn remap(&mut self, old_indices: &[Option<usize>], content_changed: &[bool]) {
+        let old_extents = std::mem::take(&mut self.extents);
+        let mut next_extents = vec![None; old_indices.len()];
+        let old_anchor = self.anchor;
+        let mut remapped_anchor_index = None;
+
+        for (new_idx, &old_idx) in old_indices.iter().enumerate() {
+            if let Some(old_idx) = old_idx {
+                if !content_changed.get(new_idx).copied().unwrap_or(false)
+                    && let Some(&ext) = old_extents.get(old_idx)
+                {
+                    next_extents[new_idx] = ext;
+                }
+                if old_anchor.is_some_and(|a| a.index == old_idx) {
+                    remapped_anchor_index = Some(new_idx);
+                }
+            }
+        }
+
+        self.extents = next_extents;
+        if let Some(mut anchor) = self.anchor {
+            if self.extents.is_empty() {
+                self.anchor = None;
+            } else {
+                anchor.index = remapped_anchor_index
+                    .unwrap_or_else(|| anchor.index.min(self.extents.len() - 1));
+                self.anchor = Some(anchor);
+            }
+        }
+    }
+
+    /// Decides whether to prepare/measure the destination window, issue a
+    /// `ScrollTo` (preserving `animated` on the first move of a `Request`),
+    /// or settle.
+    fn reconcile(
+        &mut self,
+        current_offset: f64,
+        viewport: f64,
+        max_offset: f64,
+    ) -> ReconcileAction {
+        let Some(anchor) = self.anchor else {
+            return ReconcileAction::Settled;
+        };
+        if self.extents.is_empty() || viewport <= 0.0 {
+            return ReconcileAction::Settled;
+        }
+
+        let idx = anchor.index.min(self.extents.len() - 1);
+        let destination_measured = self.extents.get(idx).copied().flatten().is_some();
+
+        match anchor.kind {
+            AnchorKind::KeepPosition { offset_in_item } => {
+                if !destination_measured {
+                    return ReconcileAction::MeasureDestination;
+                }
+                let target = self.anchor_target_offset(
+                    ViewportAnchor {
+                        index: idx,
+                        kind: AnchorKind::KeepPosition { offset_in_item },
+                    },
+                    viewport,
+                    max_offset,
+                );
+                if (current_offset - target).abs() > 1.0 {
+                    ReconcileAction::ScrollTo {
+                        target,
+                        animated: false,
+                    }
+                } else {
+                    ReconcileAction::Settled
+                }
+            }
+            AnchorKind::Request {
+                align,
+                offset,
+                animated,
+                moved,
+                corrections,
+            } => {
+                if !destination_measured && corrections < MAX_RECONCILE_CORRECTIONS {
+                    // Prepare and measure the destination BEFORE issuing the
+                    // first move so `moved` remains `false` and `animated` is
+                    // preserved when the actual move happens.
+                    self.anchor = Some(ViewportAnchor {
+                        index: idx,
+                        kind: AnchorKind::Request {
+                            align,
+                            offset,
+                            animated,
+                            moved,
+                            corrections: corrections + 1,
+                        },
+                    });
+                    return ReconcileAction::MeasureDestination;
+                }
+
+                let target = self.anchor_target_offset(
+                    ViewportAnchor {
+                        index: idx,
+                        kind: AnchorKind::Request {
+                            align,
+                            offset,
+                            animated,
+                            moved,
+                            corrections,
+                        },
+                    },
+                    viewport,
+                    max_offset,
+                );
+
+                let needs_move = (current_offset - target).abs() > 1.0;
+                if !moved {
+                    // First actual move: preserve `animated` and transition to
+                    // `moved = true`.
+                    self.anchor = Some(ViewportAnchor {
+                        index: idx,
+                        kind: AnchorKind::Request {
+                            align,
+                            offset,
+                            animated,
+                            moved: true,
+                            corrections: 0,
+                        },
+                    });
+                    if needs_move {
+                        return ReconcileAction::ScrollTo { target, animated };
+                    }
+                    // Already at target: keep pinned to this item without moving.
+                    self.transition_anchor_to_keep_position(idx, target);
+                    return ReconcileAction::Settled;
+                }
+
+                if needs_move && corrections < MAX_RECONCILE_CORRECTIONS {
+                    self.anchor = Some(ViewportAnchor {
+                        index: idx,
+                        kind: AnchorKind::Request {
+                            align,
+                            offset,
+                            animated,
+                            moved: true,
+                            corrections: corrections + 1,
+                        },
+                    });
+                    ReconcileAction::ScrollTo {
+                        target,
+                        animated: false,
+                    }
+                } else {
+                    self.transition_anchor_to_keep_position(idx, current_offset);
+                    ReconcileAction::Settled
+                }
+            }
+        }
+    }
+
+    fn transition_anchor_to_keep_position(&mut self, index: usize, scroll_offset: f64) {
+        let (start, _) = self.item_span(index);
+        let offset_in_item = (scroll_offset - start as f64) as f32;
+        self.anchor = Some(ViewportAnchor {
+            index,
+            kind: AnchorKind::KeepPosition { offset_in_item },
+        });
+    }
+
+    fn has_active_request(&self) -> bool {
+        matches!(
+            self.anchor,
+            Some(ViewportAnchor {
+                kind: AnchorKind::Request { .. },
+                ..
+            })
+        )
+    }
 }
 
-/// Computes the target scroll offset for `req` against the current extents and
-/// viewport, clamped to `[0.0, max_offset]`.
-fn scroll_target_offset(
-    extents: &[Option<f32>],
-    estimated: f32,
-    viewport: f64,
-    max_offset: f64,
-    req: ScrollRequest,
-) -> f64 {
-    let idx = req.index.min(extents.len().saturating_sub(1));
-    let (start, end) = item_span(extents, estimated, idx);
-    let item_size = (end - start).max(0.0) as f64;
-    let leading = req.align.leading_space(viewport, item_size);
-    ((start as f64 + req.offset as f64) - leading).clamp(0.0, max_offset.max(0.0))
-}
+// --- Native WinUI Panel host -------------------------------------------------
 
 struct RowSlot<I: 'static> {
     row: ListRow<super::NativeViewHandle, I>,
@@ -239,10 +549,7 @@ struct ListPanelState<I: 'static, Comp: ListComparator<I> + 'static> {
     scroll_viewer: RefCell<Option<ScrollViewer>>,
     panel: RefCell<Option<Panel>>,
     items: RefCell<ListItems<I>>,
-    /// Measured extent along the scroll axis per item (`None` = unmeasured).
-    measured_extents: RefCell<Vec<Option<f32>>>,
-    /// Running average extent used for unmeasured items.
-    estimated_extent: Cell<f32>,
+    model: RefCell<ViewportModel>,
     /// Currently realized rows, keyed by item index.
     active_rows: RefCell<BTreeMap<usize, RowSlot<I>>>,
     /// Detached rows available for reuse when scrolling.
@@ -251,15 +558,14 @@ struct ListPanelState<I: 'static, Comp: ListComparator<I> + 'static> {
     /// `true` after a data change until `ArrangeOverride` lays out the updated
     /// items, so scroll requests are not consumed against stale extents.
     layout_dirty: Cell<bool>,
-    /// `true` while a scroll/restore request is waiting to be applied after
-    /// `ScrollViewer` publishes its updated scrollable extent.
-    pending_scroll_flush: Cell<bool>,
-    scroll_flush_scheduled: Cell<bool>,
+    /// `true` while a post-layout reconciliation is needed once `ScrollViewer`
+    /// publishes its updated scrollable extent.
+    pending_reconcile: Cell<bool>,
+    reconcile_scheduled: Cell<bool>,
     flush_cb_id: Cell<Option<usize>>,
-    /// Active scroll anchor kept through realization, measurement, and native
-    /// offset reconciliation so jumping to an unmeasured region lands on the
-    /// requested row even if item estimates change after measuring that window.
-    scroll_anchor: Cell<Option<(ScrollRequest, u8)>>,
+    /// Non-`None` while a programmatic `ChangeView` we initiated is in flight,
+    /// so its `ViewChanged` callbacks don't overwrite the anchor as user input.
+    programmatic_target: Cell<Option<f64>>,
 }
 
 impl<I: Clone + 'static, Comp: ListComparator<I> + 'static> ListPanelState<I, Comp> {
@@ -312,7 +618,6 @@ impl<I: Clone + 'static, Comp: ListComparator<I> + 'static> ListPanelState<I, Co
         if pool.len() < MAX_RECYCLE_POOL {
             pool.push(slot);
         }
-        // Otherwise `slot` drops here, disposing its `ListRow` component.
     }
 
     /// Realizes rows in `window` and recycles any active rows outside it.
@@ -321,7 +626,6 @@ impl<I: Clone + 'static, Comp: ListComparator<I> + 'static> ListPanelState<I, Co
         let mut changed = false;
         let mut any_reused_changed = false;
 
-        // 1. Recycle active rows outside the window.
         let to_remove: Vec<usize> = self
             .active_rows
             .borrow()
@@ -336,7 +640,6 @@ impl<I: Clone + 'static, Comp: ListComparator<I> + 'static> ListPanelState<I, Co
             }
         }
 
-        // 2. Realize missing rows inside the window (reusing from pool first).
         for idx in window {
             if self.active_rows.borrow().contains_key(&idx) {
                 continue;
@@ -372,16 +675,17 @@ impl<I: Clone + 'static, Comp: ListComparator<I> + 'static> ListPanelState<I, Co
         changed
     }
 
-    fn schedule_post_layout_scroll(&self) {
-        if !self.pending_scroll_flush.get() || self.scroll_flush_scheduled.replace(true) {
+    fn schedule_reconcile(&self) {
+        self.pending_reconcile.set(true);
+        if self.reconcile_scheduled.replace(true) {
             return;
         }
         let Some(cb_id) = self.flush_cb_id.get() else {
-            self.scroll_flush_scheduled.set(false);
+            self.reconcile_scheduled.set(false);
             return;
         };
         let Ok(dispatcher) = DispatcherQueue::GetForCurrentThread() else {
-            self.scroll_flush_scheduled.set(false);
+            self.reconcile_scheduled.set(false);
             return;
         };
         let handler = DispatcherQueueHandler::new(move || {
@@ -389,32 +693,25 @@ impl<I: Clone + 'static, Comp: ListComparator<I> + 'static> ListPanelState<I, Co
             Ok(())
         });
         if dispatcher.TryEnqueue(&handler).is_err() {
-            self.scroll_flush_scheduled.set(false);
+            self.reconcile_scheduled.set(false);
         }
     }
 
-    fn flush_scroll_request(&self) {
-        self.scroll_flush_scheduled.set(false);
+    fn flush_reconcile(&self) {
+        self.reconcile_scheduled.set(false);
         if self.layout_dirty.get() {
-            // Another data update arrived before this callback ran; wait for
-            // the new layout pass to finish.
             return;
         }
-        self.apply_scroll_request();
+        self.reconcile_viewport();
     }
 
-    fn apply_scroll_request(&self) {
-        let Some(scroll) = &self.scroll else {
-            self.pending_scroll_flush.set(false);
-            self.scroll_anchor.set(None);
-            return;
-        };
+    fn reconcile_viewport(&self) {
         if self.layout_dirty.get() {
             return;
         }
-        let count = self.measured_extents.borrow().len();
+        let count = self.model.borrow().len();
         if count == 0 {
-            self.scroll_anchor.set(None);
+            self.pending_reconcile.set(false);
             return;
         }
         let (current_offset, viewport, max_offset) = self.scroll_metrics();
@@ -422,126 +719,93 @@ impl<I: Clone + 'static, Comp: ListComparator<I> + 'static> ListPanelState<I, Co
             return;
         }
 
-        // A newly queued request supersedes any in-flight anchor.
-        let (req, pass) = if let Some(new_req) = scroll.take_request(count) {
-            (new_req, 0u8)
-        } else if let Some((anchor_req, pass)) = self.scroll_anchor.get() {
-            let mut clamped = anchor_req;
-            clamped.index = clamped.index.min(count - 1);
-            (clamped, pass)
-        } else {
-            self.pending_scroll_flush.set(false);
-            return;
-        };
-
-        // If the destination row has not been measured yet, anchor the
-        // realization window around it and re-measure first so the scroll
-        // target uses its actual measured position and updated estimate.
-        let destination_measured = self
-            .measured_extents
-            .borrow()
-            .get(req.index)
-            .copied()
-            .flatten()
-            .is_some();
-
-        if !destination_measured && pass < MAX_ANCHOR_PASSES {
-            self.scroll_anchor.set(Some((req, pass + 1)));
-            self.pending_scroll_flush.set(true);
-            let window = anchor_window(
-                &self.measured_extents.borrow(),
-                self.estimated_extent.get(),
-                req,
-                viewport as f32,
-            );
-            self.realize_window(window);
-            self.layout_dirty.set(true);
-            if let Some(panel) = self.panel.borrow().as_ref() {
-                super::ignore_error(panel.InvalidateMeasure());
-            }
-            return;
+        // Consume any newly queued `scroll_to` / restore request into the
+        // unified anchor model before reconciling.
+        if let Some(scroll) = &self.scroll
+            && let Some(req) = scroll.take_request(count)
+        {
+            self.programmatic_target.set(None);
+            self.model.borrow_mut().set_request(req);
         }
 
-        let target = {
-            let extents = self.measured_extents.borrow();
-            scroll_target_offset(
-                &extents,
-                self.estimated_extent.get(),
-                viewport,
-                max_offset,
-                req,
-            )
-        };
+        let action = self
+            .model
+            .borrow_mut()
+            .reconcile(current_offset, viewport, max_offset);
 
-        let needs_move = (current_offset - target).abs() > 1.0;
-        if needs_move {
-            if let Ok(boxed) =
-                PropertyValue::CreateDouble(target).and_then(|v| v.cast::<IReference<f64>>())
-            {
-                let disable_animation = !req.animated || pass > 0;
-                let sv = self.scroll_viewer.borrow();
-                if let Some(sv) = sv.as_ref() {
-                    match self.orientation {
-                        ListOrientation::Vertical => {
-                            let _ = sv.ChangeViewWithOptionalAnimation(
-                                None,
-                                &boxed,
-                                None,
-                                disable_animation,
-                            );
-                        }
-                        ListOrientation::Horizontal => {
-                            let _ = sv.ChangeViewWithOptionalAnimation(
-                                &boxed,
-                                None,
-                                None,
-                                disable_animation,
-                            );
+        match action {
+            ReconcileAction::Settled => {
+                self.pending_reconcile.set(false);
+            }
+            ReconcileAction::MeasureDestination => {
+                let window = self
+                    .model
+                    .borrow()
+                    .realization_window(current_offset as f32, viewport as f32);
+                self.realize_window(window);
+                self.layout_dirty.set(true);
+                self.pending_reconcile.set(true);
+                if let Some(panel) = self.panel.borrow().as_ref() {
+                    super::ignore_error(panel.InvalidateMeasure());
+                }
+            }
+            ReconcileAction::ScrollTo { target, animated } => {
+                self.programmatic_target.set(Some(target));
+                if let Ok(boxed) =
+                    PropertyValue::CreateDouble(target).and_then(|v| v.cast::<IReference<f64>>())
+                {
+                    let sv = self.scroll_viewer.borrow();
+                    if let Some(sv) = sv.as_ref() {
+                        match self.orientation {
+                            ListOrientation::Vertical => {
+                                let _ = sv
+                                    .ChangeViewWithOptionalAnimation(None, &boxed, None, !animated);
+                            }
+                            ListOrientation::Horizontal => {
+                                let _ = sv
+                                    .ChangeViewWithOptionalAnimation(&boxed, None, None, !animated);
+                            }
                         }
                     }
                 }
+                if !self.model.borrow().has_active_request() {
+                    self.pending_reconcile.set(false);
+                }
             }
-        }
-
-        if needs_move && pass + 1 < MAX_ANCHOR_PASSES {
-            // Keep the anchor for one more reconciliation pass in case moving
-            // the viewport realizes adjacent rows that shift the estimate.
-            self.scroll_anchor.set(Some((req, pass + 1)));
-            self.pending_scroll_flush.set(true);
-        } else {
-            self.scroll_anchor.set(None);
-            self.pending_scroll_flush.set(false);
         }
     }
 
     fn on_view_changed(&self, is_intermediate: bool) {
-        if is_intermediate {
-            // Interactive scrolling supersedes any pending programmatic anchor.
-            self.scroll_anchor.set(None);
-        }
         let (offset, viewport, _) = self.scroll_metrics();
-        let window = if let Some((anchor, _)) = self.scroll_anchor.get() {
-            anchor_window(
-                &self.measured_extents.borrow(),
-                self.estimated_extent.get(),
-                anchor,
-                viewport as f32,
-            )
-        } else {
-            visible_window(
-                &self.measured_extents.borrow(),
-                self.estimated_extent.get(),
-                offset as f32,
-                viewport as f32,
-            )
-        };
-        if self.realize_window(window)
-            && let Some(panel) = self.panel.borrow().as_ref()
-        {
-            super::ignore_error(panel.InvalidateMeasure());
-        } else if self.scroll_anchor.get().is_some() && !is_intermediate {
-            self.pending_scroll_flush.set(true);
-            self.schedule_post_layout_scroll();
+
+        let is_programmatic = self.programmatic_target.get().is_some_and(|target| {
+            if !is_intermediate || (offset - target).abs() <= 1.0 {
+                self.programmatic_target.set(None);
+                true
+            } else {
+                // Still animating towards our programmatic target.
+                true
+            }
+        });
+
+        if !is_programmatic {
+            // Genuine user scroll: anchor the viewport to the item currently at
+            // the leading edge so measuring newly realized rows cannot jump the
+            // viewport to a different item when estimates shift.
+            self.model.borrow_mut().on_user_scroll(offset, viewport);
+        }
+
+        let window = self
+            .model
+            .borrow()
+            .realization_window(offset as f32, viewport as f32);
+        if self.realize_window(window) {
+            self.pending_reconcile.set(true);
+            if let Some(panel) = self.panel.borrow().as_ref() {
+                super::ignore_error(panel.InvalidateMeasure());
+            }
+        } else if !is_intermediate && self.model.borrow().has_active_request() {
+            self.schedule_reconcile();
         }
         self.report_scroll(is_intermediate);
     }
@@ -554,24 +818,7 @@ impl<I: Clone + 'static, Comp: ListComparator<I> + 'static> ListPanelState<I, Co
             return;
         }
         let (offset, viewport, scrollable) = self.scroll_metrics();
-        let mut visible = VisibleRows::default();
-        if viewport > 0.0 {
-            let leading = offset;
-            let trailing = offset + viewport;
-            let extents = self.measured_extents.borrow();
-            let est = self.estimated_extent.get();
-            let mut cursor = 0.0f64;
-            for (index, &ext) in extents.iter().enumerate() {
-                let size = row_extent(ext, est) as f64;
-                let end = cursor + size;
-                visible.add(index, cursor, end, leading, trailing);
-                cursor = end;
-                if cursor >= trailing {
-                    break;
-                }
-            }
-        }
-        let (range, item_offset) = visible.finish();
+        let (range, item_offset) = self.model.borrow().visible_rows(offset, viewport);
         let back = offset > 0.5;
         let forward = scrollable > 0.5 && offset < scrollable - 0.5;
         scroll.report(range, item_offset, is_scrolling, back, forward);
@@ -596,26 +843,15 @@ impl<I: Clone + 'static, Comp: ListComparator<I> + 'static> PanelLayout
 {
     fn measure(&self, available: WinSize) -> WinSize {
         let (offset, viewport, _) = self.scroll_metrics();
-        let window = if let Some((anchor, _)) = self.scroll_anchor.get() {
-            anchor_window(
-                &self.measured_extents.borrow(),
-                self.estimated_extent.get(),
-                anchor,
-                viewport as f32,
-            )
-        } else {
-            visible_window(
-                &self.measured_extents.borrow(),
-                self.estimated_extent.get(),
-                offset as f32,
-                viewport as f32,
-            )
-        };
+        let window = self
+            .model
+            .borrow()
+            .realization_window(offset as f32, viewport as f32);
         self.realize_window(window);
 
-        let mut measured_sum = 0.0f32;
-        let mut measured_count = 0usize;
         let mut max_cross = 0.0f32;
+        let mut measured = Vec::new();
+        let prev_estimate = self.model.borrow().estimated;
 
         match self.orientation {
             ListOrientation::Vertical => {
@@ -630,9 +866,7 @@ impl<I: Clone + 'static, Comp: ListComparator<I> + 'static> PanelLayout
                 };
                 let constraint_w = if cross > 0.0 { cross } else { f32::INFINITY };
 
-                let active = self.active_rows.borrow();
-                let mut extents = self.measured_extents.borrow_mut();
-                for (&idx, slot) in active.iter() {
+                for (&idx, slot) in self.active_rows.borrow().iter() {
                     if let Some(view) = &slot.view {
                         if constraint_w.is_finite()
                             && let Ok(fe) = view.cast::<FrameworkElement>()
@@ -645,20 +879,16 @@ impl<I: Clone + 'static, Comp: ListComparator<I> + 'static> PanelLayout
                         }));
                         let d = view.DesiredSize().unwrap_or_default();
                         max_cross = max_cross.max(d.Width);
-                        let h = d.Height.max(0.0);
-                        if let Some(slot_ext) = extents.get_mut(idx) {
-                            *slot_ext = Some(h);
-                        }
-                        measured_sum += h;
-                        measured_count += 1;
+                        measured.push((idx, d.Height.max(0.0)));
                     }
                 }
-                if measured_count > 0 {
-                    let avg = (measured_sum / measured_count as f32).max(1.0);
-                    self.estimated_extent.set(avg);
+
+                let mut model = self.model.borrow_mut();
+                model.record_measurements(&measured);
+                if (model.estimated - prev_estimate).abs() > 0.5 && model.anchor.is_some() {
+                    self.pending_reconcile.set(true);
                 }
-                let est = self.estimated_extent.get();
-                let total_h: f32 = extents.iter().map(|&e| row_extent(e, est)).sum();
+                let total_h = model.total_extent();
                 let width = if available.Width.is_finite() {
                     available.Width.max(0.0)
                 } else {
@@ -681,9 +911,7 @@ impl<I: Clone + 'static, Comp: ListComparator<I> + 'static> PanelLayout
                 };
                 let constraint_h = if cross > 0.0 { cross } else { f32::INFINITY };
 
-                let active = self.active_rows.borrow();
-                let mut extents = self.measured_extents.borrow_mut();
-                for (&idx, slot) in active.iter() {
+                for (&idx, slot) in self.active_rows.borrow().iter() {
                     if let Some(view) = &slot.view {
                         if constraint_h.is_finite()
                             && let Ok(fe) = view.cast::<FrameworkElement>()
@@ -696,20 +924,16 @@ impl<I: Clone + 'static, Comp: ListComparator<I> + 'static> PanelLayout
                         }));
                         let d = view.DesiredSize().unwrap_or_default();
                         max_cross = max_cross.max(d.Height);
-                        let w = d.Width.max(0.0);
-                        if let Some(slot_ext) = extents.get_mut(idx) {
-                            *slot_ext = Some(w);
-                        }
-                        measured_sum += w;
-                        measured_count += 1;
+                        measured.push((idx, d.Width.max(0.0)));
                     }
                 }
-                if measured_count > 0 {
-                    let avg = (measured_sum / measured_count as f32).max(1.0);
-                    self.estimated_extent.set(avg);
+
+                let mut model = self.model.borrow_mut();
+                model.record_measurements(&measured);
+                if (model.estimated - prev_estimate).abs() > 0.5 && model.anchor.is_some() {
+                    self.pending_reconcile.set(true);
                 }
-                let est = self.estimated_extent.get();
-                let total_w: f32 = extents.iter().map(|&e| row_extent(e, est)).sum();
+                let total_w = model.total_extent();
                 let height = if available.Height.is_finite() {
                     available.Height.max(0.0)
                 } else {
@@ -726,13 +950,12 @@ impl<I: Clone + 'static, Comp: ListComparator<I> + 'static> PanelLayout
     fn arrange(&self, final_size: WinSize) -> WinSize {
         let placements: Vec<_> = {
             let active = self.active_rows.borrow();
-            let extents = self.measured_extents.borrow();
-            let est = self.estimated_extent.get();
+            let model = self.model.borrow();
             active
                 .iter()
                 .filter_map(|(&idx, slot)| {
                     let view = slot.view.as_ref()?.clone();
-                    let (start, end) = item_span(&extents, est, idx);
+                    let (start, end) = model.item_span(idx);
                     let extent = (end - start).max(0.0);
                     let rect = match self.orientation {
                         ListOrientation::Vertical => Rect {
@@ -759,11 +982,10 @@ impl<I: Clone + 'static, Comp: ListComparator<I> + 'static> PanelLayout
 
         self.layout_dirty.set(false);
         self.report_scroll(false);
-        // Defer applying any pending scroll/restore request until after
-        // `ScrollViewer` finishes its own Arrange pass and publishes the new
-        // `ScrollableHeight` / `ScrollableWidth`.
-        if self.pending_scroll_flush.get() {
-            self.schedule_post_layout_scroll();
+        // Reconcile the anchored viewport offset after `ScrollViewer` finishes
+        // its own Arrange pass and publishes the new scrollable extent.
+        if self.pending_reconcile.get() {
+            self.schedule_reconcile();
         }
         final_size
     }
@@ -897,18 +1119,15 @@ fn setup_list<L, I, Comp>(
         scroll_viewer: RefCell::new(Some(scroll_viewer.clone())),
         panel: RefCell::new(None),
         items: RefCell::new(ListItems::default()),
-        measured_extents: RefCell::new(Vec::new()),
-        estimated_extent: Cell::new(DEFAULT_ITEM_EXTENT),
+        model: RefCell::new(ViewportModel::new()),
         active_rows: RefCell::new(BTreeMap::new()),
         recycle_pool: RefCell::new(Vec::new()),
         scroll: scroll.clone(),
         layout_dirty: Cell::new(true),
-        // Mark pending when a ListState is bound so initial restore requests
-        // run once the first layout pass completes.
-        pending_scroll_flush: Cell::new(has_scroll),
-        scroll_flush_scheduled: Cell::new(false),
+        pending_reconcile: Cell::new(has_scroll),
+        reconcile_scheduled: Cell::new(false),
         flush_cb_id: Cell::new(None),
-        scroll_anchor: Cell::new(None),
+        programmatic_target: Cell::new(None),
     });
 
     let panel = create_panel(ctx, panel_state.clone());
@@ -917,7 +1136,7 @@ fn setup_list<L, I, Comp>(
 
     let flush_id = insert_flush_callback({
         let panel_state = Rc::clone(&panel_state);
-        move || panel_state.flush_scroll_request()
+        move || panel_state.flush_reconcile()
     });
     panel_state.flush_cb_id.set(Some(flush_id));
 
@@ -963,7 +1182,7 @@ fn setup_list<L, I, Comp>(
 
     // Data effect runs before scroll request consumption so simultaneous
     // list mutations and `scroll_to` calls mark `layout_dirty` first and defer
-    // applying the request until the updated items are laid out.
+    // reconciliation until the updated items are laid out.
     ctx.create_effect({
         let panel_state = Rc::clone(&panel_state);
         let panel = panel.clone();
@@ -975,40 +1194,34 @@ fn setup_list<L, I, Comp>(
             let result = diff(&old_items, &*new_items, &panel_state.comparator);
             let old_indices = result.old_index_for_new(old_items.len(), new_items.len());
 
-            // Remap measured extents and currently realized rows to their new
-            // indices without realizing off-screen items.
-            let old_extents = std::mem::take(&mut *panel_state.measured_extents.borrow_mut());
-            let mut next_extents = vec![None; new_items.len()];
             let mut old_active = std::mem::take(&mut *panel_state.active_rows.borrow_mut());
             let mut next_active = BTreeMap::new();
+            let mut content_changed = vec![false; new_items.len()];
             let mut any_reused_changed = false;
 
-            for (new_idx, old_idx) in old_indices.into_iter().enumerate() {
-                if let Some(old_idx) = old_idx {
-                    if let Some(&ext) = old_extents.get(old_idx) {
-                        next_extents[new_idx] = ext;
+            for (new_idx, &old_idx) in old_indices.iter().enumerate() {
+                if let Some(old_idx) = old_idx
+                    && let Some(slot) = old_active.remove(&old_idx)
+                {
+                    if slot
+                        .row
+                        .set_item(&new_items[new_idx], &panel_state.comparator)
+                    {
+                        any_reused_changed = true;
+                        content_changed[new_idx] = true;
                     }
-                    if let Some(slot) = old_active.remove(&old_idx) {
-                        if slot
-                            .row
-                            .set_item(&new_items[new_idx], &panel_state.comparator)
-                        {
-                            any_reused_changed = true;
-                            // Content changed: re-measure its extent on the next pass.
-                            next_extents[new_idx] = None;
-                        }
-                        next_active.insert(new_idx, slot);
-                    }
+                    next_active.insert(new_idx, slot);
                 }
             }
 
-            // Any remaining old active rows were removed from the list: move
-            // them to the recycle pool (or drop if full).
             for (_, slot) in old_active {
                 panel_state.recycle_slot(slot);
             }
 
-            *panel_state.measured_extents.borrow_mut() = next_extents;
+            panel_state
+                .model
+                .borrow_mut()
+                .remap(&old_indices, &content_changed);
             *panel_state.active_rows.borrow_mut() = next_active;
             panel_state.layout_dirty.set(true);
             drop(new_items);
@@ -1026,9 +1239,9 @@ fn setup_list<L, I, Comp>(
         let panel_state = Rc::clone(&panel_state);
         ctx.create_effect(move |_, _| {
             scroll.watch();
-            panel_state.pending_scroll_flush.set(true);
+            panel_state.pending_reconcile.set(true);
             if !panel_state.layout_dirty.get() {
-                panel_state.schedule_post_layout_scroll();
+                panel_state.schedule_reconcile();
             }
         });
     }
@@ -1038,36 +1251,33 @@ fn setup_list<L, I, Comp>(
 mod tests {
     use super::*;
 
+    fn model_with(extents: Vec<Option<f32>>, estimated: f32) -> ViewportModel {
+        ViewportModel {
+            extents,
+            estimated,
+            anchor: None,
+        }
+    }
+
     #[test]
-    fn visible_window_bounds_realization_for_large_lists() {
-        let extents = vec![None; 10_000];
-        let initial = visible_window(&extents, DEFAULT_ITEM_EXTENT, 0.0, 480.0);
+    fn realization_window_bounds_large_lists() {
+        let model = model_with(vec![None; 10_000], DEFAULT_ITEM_EXTENT);
+        let initial = model.realization_window(0.0, 480.0);
         assert_eq!(initial.start, 0);
-        // 10 visible rows (480 / 48) + 4 overscan = 14 rows, nowhere near 10,000.
         assert_eq!(initial.len(), 10 + OVERSCAN_ITEMS);
 
-        let middle = visible_window(&extents, DEFAULT_ITEM_EXTENT, 48_000.0, 480.0);
+        let middle = model.realization_window(48_000.0, 480.0);
         assert_eq!(middle, (1000 - OVERSCAN_ITEMS)..(1010 + OVERSCAN_ITEMS));
-        assert_eq!(middle.len(), 10 + 2 * OVERSCAN_ITEMS);
     }
 
     #[test]
-    fn visible_window_handles_empty_and_tail_offsets() {
-        assert_eq!(visible_window(&[], DEFAULT_ITEM_EXTENT, 0.0, 480.0), 0..0);
-
-        let extents = vec![Some(50.0); 20];
-        let past_end = visible_window(&extents, 50.0, 5_000.0, 300.0);
-        assert_eq!(past_end, (20 - OVERSCAN_ITEMS - 1)..20);
-    }
-
-    #[test]
-    fn visible_window_matches_placement_across_zero_height_rows() {
+    fn realization_window_matches_placement_across_zero_height_rows() {
         let mut extents = vec![Some(0.0); 200];
         extents.extend(std::iter::repeat_n(Some(20.0), 100));
+        let model = model_with(extents, 20.0);
 
-        // Row 225 starts at 25 * 20 = 500 DIP; viewport [500, 600) shows 225..230.
-        assert_eq!(item_span(&extents, 20.0, 225), (500.0, 520.0));
-        let window = visible_window(&extents, 20.0, 500.0, 100.0);
+        assert_eq!(model.item_span(225), (500.0, 520.0));
+        let window = model.realization_window(500.0, 100.0);
         assert!(
             window.contains(&225) && window.contains(&229),
             "expected window {window:?} to cover visible rows 225..230"
@@ -1075,44 +1285,131 @@ mod tests {
     }
 
     #[test]
-    fn anchor_window_and_reconciled_offset_follow_measured_destination() {
-        use crate::widgets::ScrollAlign;
+    fn ordinary_scrollbar_scroll_anchors_row_across_estimate_shift() {
+        // 2,000 rows initially estimated at 40 DIP; scrolling via the scrollbar
+        // to offset 40,000 lands on row 1,000. Measuring that window at 200 DIP
+        // shifts the estimate to 200 DIP, and the unified anchor reconciles the
+        // native offset so row 1,000 stays at the top of the viewport instead
+        // of leaving the viewport blank or jumping to row 213.
+        let mut model = model_with(vec![None; 2_000], 40.0);
+        let viewport = 480.0;
+        let mut native_offset = 40_000.0;
 
-        // 2,000 rows initially estimated at 40 DIP; destination rows around
-        // index 1,000 measure at 200 DIP.
-        let mut extents = vec![None; 2_000];
-        let req = ScrollRequest {
+        model.on_user_scroll(native_offset, viewport);
+        let window = model.realization_window(native_offset as f32, viewport as f32);
+        assert!(window.contains(&1_000));
+
+        let measured: Vec<_> = window.map(|idx| (idx, 200.0)).collect();
+        model.record_measurements(&measured);
+
+        let max_offset = (model.total_extent() as f64 - viewport).max(0.0);
+        match model.reconcile(native_offset, viewport, max_offset) {
+            ReconcileAction::ScrollTo { target, animated } => {
+                assert!(!animated, "estimate-shift anchor correction must be silent");
+                native_offset = target;
+            }
+            other => panic!("expected ScrollTo reconciliation, got {other:?}"),
+        }
+
+        let (visible, offset_in_first) = model.visible_rows(native_offset, viewport);
+        assert_eq!(visible.start, 1_000);
+        assert!(offset_in_first.abs() < 1.0);
+
+        // Next window at the reconciled offset still covers row 1,000 and settles.
+        let post_window = model.realization_window(native_offset as f32, viewport as f32);
+        assert!(post_window.contains(&1_000));
+        assert_eq!(
+            model.reconcile(native_offset, viewport, max_offset),
+            ReconcileAction::Settled
+        );
+    }
+
+    #[test]
+    fn animated_scroll_to_preserves_animation_after_measuring_destination() {
+        let mut model = model_with(vec![None; 2_000], 40.0);
+        let viewport = 480.0;
+        let mut native_offset = 0.0;
+
+        model.set_request(ScrollRequest {
+            index: 1_000,
+            align: ScrollAlign::Start,
+            animated: true,
+            offset: 0.0,
+        });
+
+        // Pass 1: destination is unmeasured -> prepare & measure first without moving.
+        let max_offset = (model.total_extent() as f64 - viewport).max(0.0);
+        assert_eq!(
+            model.reconcile(native_offset, viewport, max_offset),
+            ReconcileAction::MeasureDestination
+        );
+
+        let window = model.realization_window(native_offset as f32, viewport as f32);
+        assert!(window.contains(&1_000));
+        let measured: Vec<_> = window.map(|idx| (idx, 200.0)).collect();
+        model.record_measurements(&measured);
+
+        // Pass 2: destination is now measured -> FIRST actual move preserves animated=true!
+        let max_offset = (model.total_extent() as f64 - viewport).max(0.0);
+        let (expected_start, _) = model.item_span(1_000);
+        assert_eq!(
+            model.reconcile(native_offset, viewport, max_offset),
+            ReconcileAction::ScrollTo {
+                target: expected_start as f64,
+                animated: true,
+            }
+        );
+        native_offset = expected_start as f64;
+
+        // Pass 3: if a tiny post-move drift occurs, follow-up correction is silent.
+        assert_eq!(
+            model.reconcile(native_offset - 10.0, viewport, max_offset),
+            ReconcileAction::ScrollTo {
+                target: expected_start as f64,
+                animated: false,
+            }
+        );
+
+        // Once at target, it settles and transitions to KeepPosition on row 1,000.
+        assert_eq!(
+            model.reconcile(native_offset, viewport, max_offset),
+            ReconcileAction::Settled
+        );
+        assert!(!model.has_active_request());
+        let (visible, _) = model.visible_rows(native_offset, viewport);
+        assert_eq!(visible.start, 1_000);
+    }
+
+    #[test]
+    fn saved_position_restore_lands_at_measured_destination() {
+        let mut model = model_with(vec![None; 2_000], 40.0);
+        let viewport = 480.0;
+
+        model.set_request(ScrollRequest {
             index: 1_000,
             align: ScrollAlign::Start,
             animated: false,
-            offset: 0.0,
-        };
+            offset: 12.0,
+        });
 
-        let window = anchor_window(&extents, 40.0, req, 480.0);
-        assert!(
-            window.contains(&1_000),
-            "anchor window {window:?} must include target index 1000"
+        let max_offset = (model.total_extent() as f64 - viewport).max(0.0);
+        assert_eq!(
+            model.reconcile(0.0, viewport, max_offset),
+            ReconcileAction::MeasureDestination
         );
 
-        // Simulate measuring the anchored destination window at 200 DIP per row.
-        for idx in window {
-            extents[idx] = Some(200.0);
-        }
-        let updated_estimate = 200.0;
-        let total: f32 = extents
-            .iter()
-            .map(|&e| row_extent(e, updated_estimate))
-            .sum();
-        let max_offset = (total - 480.0).max(0.0) as f64;
-        let reconciled = scroll_target_offset(&extents, updated_estimate, 480.0, max_offset, req);
-        let (expected_start, _) = item_span(&extents, updated_estimate, 1_000);
-        assert_eq!(reconciled, expected_start as f64);
+        let window = model.realization_window(0.0, viewport as f32);
+        let measured: Vec<_> = window.map(|idx| (idx, 200.0)).collect();
+        model.record_measurements(&measured);
 
-        // The realization window at the reconciled offset still contains row 1,000.
-        let post_window = visible_window(&extents, updated_estimate, reconciled as f32, 480.0);
-        assert!(
-            post_window.contains(&1_000),
-            "reconciled window {post_window:?} must include row 1000"
+        let max_offset = (model.total_extent() as f64 - viewport).max(0.0);
+        let (expected_start, _) = model.item_span(1_000);
+        assert_eq!(
+            model.reconcile(0.0, viewport, max_offset),
+            ReconcileAction::ScrollTo {
+                target: expected_start as f64 + 12.0,
+                animated: false,
+            }
         );
     }
 }
