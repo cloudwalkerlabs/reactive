@@ -161,6 +161,36 @@ enum ReconcileAction {
     ScrollTo { target: f64, animated: bool },
 }
 
+/// One or two index ranges of rows that should be kept realized.
+///
+/// Normally this is a single range (`primary`) around the live viewport.
+/// While preparing an unmeasured `scroll_to` destination before the move
+/// begins, `secondary` holds the destination probe window so source rows stay
+/// visible until the move actually starts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct RealizationSet {
+    primary: Range<usize>,
+    secondary: Option<Range<usize>>,
+}
+
+impl RealizationSet {
+    fn single(range: Range<usize>) -> Self {
+        Self {
+            primary: range,
+            secondary: None,
+        }
+    }
+
+    fn contains(&self, idx: usize) -> bool {
+        self.primary.contains(&idx) || self.secondary.as_ref().is_some_and(|r| r.contains(&idx))
+    }
+
+    fn iter(&self) -> impl Iterator<Item = usize> + '_ {
+        let secondary = self.secondary.clone().into_iter().flatten();
+        self.primary.clone().chain(secondary)
+    }
+}
+
 /// Pure, platform-independent geometry and anchoring state machine for
 /// [`ListPanelState`].
 struct ViewportModel {
@@ -275,30 +305,69 @@ impl ViewportModel {
         raw.clamp(0.0, max_offset.max(0.0))
     }
 
-    /// Realization window to use for the next measure pass. When an anchor is
-    /// active (whether from ordinary scrolling or a programmatic request), the
-    /// window is anchored around `anchor.index` so re-estimation never drops
-    /// the anchored item out of the realized set.
-    fn realization_window(&self, current_offset: f32, viewport_size: f32) -> Range<usize> {
+    /// Realization ranges to keep attached for the next measure pass:
+    /// - `KeepPosition`: anchored around `anchor.index` so re-estimation never
+    ///   drops the anchored row out of the realized set.
+    /// - `Request { moved: false, .. }` (pre-measuring destination): keeps the
+    ///   live viewport's source rows attached (`primary`) AND adds the
+    ///   destination window (`secondary`) so source rows are not recycled
+    ///   before the move begins.
+    /// - `Request { moved: true, .. }` (native scroll animation in flight):
+    ///   driven strictly by `current_offset` so intermediate frames paint the
+    ///   rows actually passing through the viewport.
+    fn realization_set(&self, current_offset: f32, viewport_size: f32) -> RealizationSet {
         let count = self.extents.len();
         if count == 0 {
-            return 0..0;
+            return RealizationSet::single(0..0);
         }
         let vp = if viewport_size > 0.0 {
             viewport_size
         } else {
             FALLBACK_VIEWPORT
         };
-        if let Some(anchor) = self.anchor {
-            let idx = anchor.index.min(count - 1);
-            let max_offset = (self.total_extent() - vp).max(0.0) as f64;
-            let target = self.anchor_target_offset(anchor, vp as f64, max_offset) as f32;
-            let window = self.window_for_offset(target, vp);
-            let start = window.start.min(idx.saturating_sub(OVERSCAN_ITEMS));
-            let end = window.end.max((idx + 1 + OVERSCAN_ITEMS).min(count));
-            start..end
-        } else {
-            self.window_for_offset(current_offset, vp)
+        let live = self.window_for_offset(current_offset, vp);
+        match self.anchor {
+            Some(
+                anchor @ ViewportAnchor {
+                    kind: AnchorKind::KeepPosition { .. },
+                    ..
+                },
+            ) => {
+                let idx = anchor.index.min(count - 1);
+                let max_offset = (self.total_extent() - vp).max(0.0) as f64;
+                let target = self.anchor_target_offset(anchor, vp as f64, max_offset) as f32;
+                let window = self.window_for_offset(target, vp);
+                let start = window.start.min(idx.saturating_sub(OVERSCAN_ITEMS));
+                let end = window.end.max((idx + 1 + OVERSCAN_ITEMS).min(count));
+                RealizationSet::single(start..end)
+            }
+            Some(
+                anchor @ ViewportAnchor {
+                    kind: AnchorKind::Request { moved: false, .. },
+                    ..
+                },
+            ) => {
+                let idx = anchor.index.min(count - 1);
+                let max_offset = (self.total_extent() - vp).max(0.0) as f64;
+                let target = self.anchor_target_offset(anchor, vp as f64, max_offset) as f32;
+                let dest = self.window_for_offset(target, vp);
+                let start = dest.start.min(idx.saturating_sub(OVERSCAN_ITEMS));
+                let end = dest.end.max((idx + 1 + OVERSCAN_ITEMS).min(count));
+                let dest = start..end;
+                if dest == live {
+                    RealizationSet::single(live)
+                } else {
+                    RealizationSet {
+                        primary: live,
+                        secondary: Some(dest),
+                    }
+                }
+            }
+            Some(ViewportAnchor {
+                kind: AnchorKind::Request { moved: true, .. },
+                ..
+            })
+            | None => RealizationSet::single(live),
         }
     }
 
@@ -620,9 +689,9 @@ impl<I: Clone + 'static, Comp: ListComparator<I> + 'static> ListPanelState<I, Co
         }
     }
 
-    /// Realizes rows in `window` and recycles any active rows outside it.
+    /// Realizes rows in `ranges` and recycles any active rows outside it.
     /// Returns `true` if the set of active rows changed.
-    fn realize_window(&self, window: Range<usize>) -> bool {
+    fn realize_set(&self, ranges: &RealizationSet) -> bool {
         let mut changed = false;
         let mut any_reused_changed = false;
 
@@ -631,7 +700,7 @@ impl<I: Clone + 'static, Comp: ListComparator<I> + 'static> ListPanelState<I, Co
             .borrow()
             .keys()
             .copied()
-            .filter(|idx| *idx < window.start || *idx >= window.end)
+            .filter(|&idx| !ranges.contains(idx))
             .collect();
         for idx in to_remove {
             if let Some(slot) = self.active_rows.borrow_mut().remove(&idx) {
@@ -640,7 +709,7 @@ impl<I: Clone + 'static, Comp: ListComparator<I> + 'static> ListPanelState<I, Co
             }
         }
 
-        for idx in window {
+        for idx in ranges.iter() {
             if self.active_rows.borrow().contains_key(&idx) {
                 continue;
             }
@@ -738,11 +807,11 @@ impl<I: Clone + 'static, Comp: ListComparator<I> + 'static> ListPanelState<I, Co
                 self.pending_reconcile.set(false);
             }
             ReconcileAction::MeasureDestination => {
-                let window = self
+                let ranges = self
                     .model
                     .borrow()
-                    .realization_window(current_offset as f32, viewport as f32);
-                self.realize_window(window);
+                    .realization_set(current_offset as f32, viewport as f32);
+                self.realize_set(&ranges);
                 self.layout_dirty.set(true);
                 self.pending_reconcile.set(true);
                 if let Some(panel) = self.panel.borrow().as_ref() {
@@ -795,12 +864,16 @@ impl<I: Clone + 'static, Comp: ListComparator<I> + 'static> ListPanelState<I, Co
             self.model.borrow_mut().on_user_scroll(offset, viewport);
         }
 
-        let window = self
+        let ranges = self
             .model
             .borrow()
-            .realization_window(offset as f32, viewport as f32);
-        if self.realize_window(window) {
-            self.pending_reconcile.set(true);
+            .realization_set(offset as f32, viewport as f32);
+        if self.realize_set(&ranges) {
+            // Do not interrupt an in-flight animated scroll with a reconcile
+            // mid-flight; wait until `!is_intermediate`.
+            if !is_intermediate || !self.model.borrow().has_active_request() {
+                self.pending_reconcile.set(true);
+            }
             if let Some(panel) = self.panel.borrow().as_ref() {
                 super::ignore_error(panel.InvalidateMeasure());
             }
@@ -843,11 +916,11 @@ impl<I: Clone + 'static, Comp: ListComparator<I> + 'static> PanelLayout
 {
     fn measure(&self, available: WinSize) -> WinSize {
         let (offset, viewport, _) = self.scroll_metrics();
-        let window = self
+        let ranges = self
             .model
             .borrow()
-            .realization_window(offset as f32, viewport as f32);
-        self.realize_window(window);
+            .realization_set(offset as f32, viewport as f32);
+        self.realize_set(&ranges);
 
         let mut max_cross = 0.0f32;
         let mut measured = Vec::new();
@@ -885,7 +958,10 @@ impl<I: Clone + 'static, Comp: ListComparator<I> + 'static> PanelLayout
 
                 let mut model = self.model.borrow_mut();
                 model.record_measurements(&measured);
-                if (model.estimated - prev_estimate).abs() > 0.5 && model.anchor.is_some() {
+                if (model.estimated - prev_estimate).abs() > 0.5
+                    && model.anchor.is_some()
+                    && self.programmatic_target.get().is_none()
+                {
                     self.pending_reconcile.set(true);
                 }
                 let total_h = model.total_extent();
@@ -930,7 +1006,10 @@ impl<I: Clone + 'static, Comp: ListComparator<I> + 'static> PanelLayout
 
                 let mut model = self.model.borrow_mut();
                 model.record_measurements(&measured);
-                if (model.estimated - prev_estimate).abs() > 0.5 && model.anchor.is_some() {
+                if (model.estimated - prev_estimate).abs() > 0.5
+                    && model.anchor.is_some()
+                    && self.programmatic_target.get().is_none()
+                {
                     self.pending_reconcile.set(true);
                 }
                 let total_w = model.total_extent();
@@ -1262,12 +1341,16 @@ mod tests {
     #[test]
     fn realization_window_bounds_large_lists() {
         let model = model_with(vec![None; 10_000], DEFAULT_ITEM_EXTENT);
-        let initial = model.realization_window(0.0, 480.0);
-        assert_eq!(initial.start, 0);
-        assert_eq!(initial.len(), 10 + OVERSCAN_ITEMS);
+        let initial = model.realization_set(0.0, 480.0);
+        assert_eq!(initial.primary.start, 0);
+        assert_eq!(initial.primary.len(), 10 + OVERSCAN_ITEMS);
+        assert!(initial.secondary.is_none());
 
-        let middle = model.realization_window(48_000.0, 480.0);
-        assert_eq!(middle, (1000 - OVERSCAN_ITEMS)..(1010 + OVERSCAN_ITEMS));
+        let middle = model.realization_set(48_000.0, 480.0);
+        assert_eq!(
+            middle.primary,
+            (1000 - OVERSCAN_ITEMS)..(1010 + OVERSCAN_ITEMS)
+        );
     }
 
     #[test]
@@ -1277,29 +1360,24 @@ mod tests {
         let model = model_with(extents, 20.0);
 
         assert_eq!(model.item_span(225), (500.0, 520.0));
-        let window = model.realization_window(500.0, 100.0);
+        let set = model.realization_set(500.0, 100.0);
         assert!(
-            window.contains(&225) && window.contains(&229),
-            "expected window {window:?} to cover visible rows 225..230"
+            set.contains(225) && set.contains(229),
+            "expected set {set:?} to cover visible rows 225..230"
         );
     }
 
     #[test]
     fn ordinary_scrollbar_scroll_anchors_row_across_estimate_shift() {
-        // 2,000 rows initially estimated at 40 DIP; scrolling via the scrollbar
-        // to offset 40,000 lands on row 1,000. Measuring that window at 200 DIP
-        // shifts the estimate to 200 DIP, and the unified anchor reconciles the
-        // native offset so row 1,000 stays at the top of the viewport instead
-        // of leaving the viewport blank or jumping to row 213.
         let mut model = model_with(vec![None; 2_000], 40.0);
         let viewport = 480.0;
         let mut native_offset = 40_000.0;
 
         model.on_user_scroll(native_offset, viewport);
-        let window = model.realization_window(native_offset as f32, viewport as f32);
-        assert!(window.contains(&1_000));
+        let set = model.realization_set(native_offset as f32, viewport as f32);
+        assert!(set.contains(1_000));
 
-        let measured: Vec<_> = window.map(|idx| (idx, 200.0)).collect();
+        let measured: Vec<_> = set.iter().map(|idx| (idx, 200.0)).collect();
         model.record_measurements(&measured);
 
         let max_offset = (model.total_extent() as f64 - viewport).max(0.0);
@@ -1315,9 +1393,8 @@ mod tests {
         assert_eq!(visible.start, 1_000);
         assert!(offset_in_first.abs() < 1.0);
 
-        // Next window at the reconciled offset still covers row 1,000 and settles.
-        let post_window = model.realization_window(native_offset as f32, viewport as f32);
-        assert!(post_window.contains(&1_000));
+        let post_set = model.realization_set(native_offset as f32, viewport as f32);
+        assert!(post_set.contains(1_000));
         assert_eq!(
             model.reconcile(native_offset, viewport, max_offset),
             ReconcileAction::Settled
@@ -1325,7 +1402,7 @@ mod tests {
     }
 
     #[test]
-    fn animated_scroll_to_preserves_animation_after_measuring_destination() {
+    fn animated_scroll_to_keeps_source_and_intermediate_rows_realized() {
         let mut model = model_with(vec![None; 2_000], 40.0);
         let viewport = 480.0;
         let mut native_offset = 0.0;
@@ -1337,19 +1414,27 @@ mod tests {
             offset: 0.0,
         });
 
-        // Pass 1: destination is unmeasured -> prepare & measure first without moving.
+        // Pass 1: destination is unmeasured -> prepare & measure destination
+        // while keeping the currently visible source rows (0..12) attached.
         let max_offset = (model.total_extent() as f64 - viewport).max(0.0);
         assert_eq!(
             model.reconcile(native_offset, viewport, max_offset),
             ReconcileAction::MeasureDestination
         );
 
-        let window = model.realization_window(native_offset as f32, viewport as f32);
-        assert!(window.contains(&1_000));
-        let measured: Vec<_> = window.map(|idx| (idx, 200.0)).collect();
+        let prep_set = model.realization_set(native_offset as f32, viewport as f32);
+        assert!(
+            prep_set.contains(0) && prep_set.contains(11),
+            "source rows must remain realized before the animated move starts: {prep_set:?}"
+        );
+        assert!(
+            prep_set.contains(1_000),
+            "destination row must be realized for measurement: {prep_set:?}"
+        );
+        let measured: Vec<_> = prep_set.iter().map(|idx| (idx, 40.0)).collect();
         model.record_measurements(&measured);
 
-        // Pass 2: destination is now measured -> FIRST actual move preserves animated=true!
+        // Pass 2: destination is measured -> first actual move preserves animated=true.
         let max_offset = (model.total_extent() as f64 - viewport).max(0.0);
         let (expected_start, _) = model.item_span(1_000);
         assert_eq!(
@@ -1359,9 +1444,27 @@ mod tests {
                 animated: true,
             }
         );
-        native_offset = expected_start as f64;
 
-        // Pass 3: if a tiny post-move drift occurs, follow-up correction is silent.
+        // Mid-animation intermediate frame at offset 20,000 DIP (rows 500..512):
+        // realization MUST follow the live offset so rows passing through the
+        // viewport stay attached instead of only holding rows 996..1016.
+        let mid_offset = 20_000.0;
+        let mid_set = model.realization_set(mid_offset as f32, viewport as f32);
+        assert!(
+            mid_set.contains(500) && mid_set.contains(511),
+            "intermediate animation frame must realize visible rows 500..512: {mid_set:?}"
+        );
+        assert!(
+            !mid_set.contains(1_000),
+            "mid-animation window should track live offset, not pin only destination: {mid_set:?}"
+        );
+
+        // Animation completes at destination offset.
+        native_offset = expected_start as f64;
+        let end_set = model.realization_set(native_offset as f32, viewport as f32);
+        assert!(end_set.contains(1_000));
+
+        // If a tiny post-move drift occurs, follow-up correction is silent.
         assert_eq!(
             model.reconcile(native_offset - 10.0, viewport, max_offset),
             ReconcileAction::ScrollTo {
@@ -1398,8 +1501,8 @@ mod tests {
             ReconcileAction::MeasureDestination
         );
 
-        let window = model.realization_window(0.0, viewport as f32);
-        let measured: Vec<_> = window.map(|idx| (idx, 200.0)).collect();
+        let set = model.realization_set(0.0, viewport as f32);
+        let measured: Vec<_> = set.iter().map(|idx| (idx, 200.0)).collect();
         model.record_measurements(&measured);
 
         let max_offset = (model.total_extent() as f64 - viewport).max(0.0);
