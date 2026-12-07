@@ -175,6 +175,12 @@ impl MountedView {
     /// Updates the lifecycle signal from the enclosing native host.
     pub fn set_lifecycle(&self, value: AppLifecycle) {
         self.lifecycle.update_if_changes(value);
+        if value == AppLifecycle::Background {
+            let scope = self.app_loop.state.scope.borrow().clone();
+            if let Some(scope) = scope {
+                tick_now(&scope, &self.app_loop.waker());
+            }
+        }
     }
 }
 

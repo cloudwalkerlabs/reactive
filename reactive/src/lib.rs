@@ -234,7 +234,7 @@ pub mod __private {
     pub fn run_with_state(app_id: &str, state: fn(&mut SetupContext), view: fn(&mut SetupContext)) {
         run(app_id, move |ctx| {
             state(ctx);
-            view(ctx);
+            ctx.child(view);
         });
     }
 

@@ -12,7 +12,10 @@ use windows::Graphics::SizeInt32;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
-use windows::Win32::UI::WindowsAndMessaging::{WM_ACTIVATEAPP, WM_NCDESTROY, WM_SHOWWINDOW};
+use windows::Win32::UI::WindowsAndMessaging::{
+    IsIconic, IsWindowVisible, SIZE_MAXIMIZED, SIZE_MINIMIZED, SIZE_RESTORED, WM_ACTIVATEAPP,
+    WM_NCDESTROY, WM_SHOWWINDOW, WM_SIZE,
+};
 use windows_core::{IInspectable, Interface};
 
 pub type Window = CommonWindow<super::NativeViewHandle>;
@@ -58,12 +61,21 @@ unsafe extern "system" fn lifecycle_message(
     let window = hwnd.0 as usize;
     match message {
         WM_ACTIVATEAPP => lifecycle.active.set(wparam.0 != 0),
-        WM_SHOWWINDOW if wparam.0 != 0 => {
+        WM_SHOWWINDOW if wparam.0 != 0 && !unsafe { IsIconic(hwnd) }.as_bool() => {
             lifecycle.visible.borrow_mut().insert(window);
         }
         WM_SHOWWINDOW | WM_NCDESTROY => {
             lifecycle.visible.borrow_mut().remove(&window);
         }
+        WM_SIZE => match wparam.0 as u32 {
+            SIZE_MINIMIZED => {
+                lifecycle.visible.borrow_mut().remove(&window);
+            }
+            SIZE_RESTORED | SIZE_MAXIMIZED if unsafe { IsWindowVisible(hwnd) }.as_bool() => {
+                lifecycle.visible.borrow_mut().insert(window);
+            }
+            _ => {}
+        },
         _ => return unsafe { DefSubclassProc(hwnd, message, wparam, lparam) },
     }
     lifecycle.publish();
