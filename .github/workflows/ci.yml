@@ -37,11 +37,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace
 
-  # Every backend type-checks from a Linux host, Apple targets included, so
-  # one runner covers all four.
+  # ui-core can type-check its Apple backends from Linux. The Apple demos
+  # enable native logging through reactive, whose C shim needs the Apple SDK.
   check:
     name: check ${{ matrix.name }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -62,36 +62,43 @@ jobs:
           - name: flex-demo macos
             target: aarch64-apple-darwin
             args: -p flex-demo
+            runner: macos-latest
           - name: flex-demo android
             target: aarch64-linux-android
             args: -p flex-demo
           - name: list-demo macos
             target: aarch64-apple-darwin
             args: -p list-demo
+            runner: macos-latest
           - name: list-demo android
             target: aarch64-linux-android
             args: -p list-demo
           - name: list-demo ios
             target: aarch64-apple-ios
             args: -p list-demo
+            runner: macos-latest
           - name: text-demo macos
             target: aarch64-apple-darwin
             args: -p text-demo
+            runner: macos-latest
           - name: text-demo android
             target: aarch64-linux-android
             args: -p text-demo
           - name: text-demo ios
             target: aarch64-apple-ios
             args: -p text-demo
+            runner: macos-latest
           - name: widgets-demo macos
             target: aarch64-apple-darwin
             args: -p widgets-demo
+            runner: macos-latest
           - name: widgets-demo android
             target: aarch64-linux-android
             args: -p widgets-demo
           - name: widgets-demo ios
             target: aarch64-apple-ios
             args: -p widgets-demo
+            runner: macos-latest
     steps:
       - uses: actions/checkout@v4
       - name: Install GTK 4
