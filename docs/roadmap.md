@@ -94,8 +94,9 @@ Everything needed to build and ship a real multi-screen app rather than single-s
   - [x] `Pressable` for native button behavior around custom row or card content.
 - [ ] **Styling, theming and mobile insets** ([styling-and-insets.md](./styling-and-insets.md)):
   - [x] Semantic and explicit `Color`, `Label` color, font weight and ellipsis, and `Image` content fit.
-  - [ ] Reactive `COLOR_SCHEME` (Light/Dark) context signal.
-  - [ ] `Button` roles and container surface props (`background`, `corner_radius`, `border`, `opacity`) without introducing wrapper views.
+  - [x] Reactive `COLOR_SCHEME` (Light/Dark) context signal in hosted views.
+  - [x] Native `Button` roles.
+  - [ ] Container surface props (`background`, `corner_radius`, `border`, `opacity`) without introducing wrapper views.
   - [ ] Reactive `WINDOW_INSETS` (`safe_area` + `ime` keyboard overlap) and opt-in edge-to-edge `Window` mode.
 - [ ] **Navigation, modals and multi-screen flows** ([navigation-and-modals.md](./navigation-and-modals.md)):
   - [x] Shared `HostedView` primitive (generalizing `ListRow`'s private-registry host) for mounting and disposing subtrees.

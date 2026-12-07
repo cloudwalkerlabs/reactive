@@ -1,13 +1,18 @@
 use crate::Prop;
-use crate::widgets::{AppLifecycle, CommonWindow, Modifier, NativeViewRegistry};
+use crate::widgets::{
+    AppLifecycle, COLOR_SCHEME, ColorScheme, CommonWindow, Modifier, NativeViewRegistry,
+};
 use naui_winui3::IWindowNative;
 use naui_winui3::Microsoft::UI::Xaml::Controls::Border;
 use naui_winui3::Microsoft::UI::Xaml::Media::Brush;
-use naui_winui3::Microsoft::UI::Xaml::{Application, Window as XamlWindow};
+use naui_winui3::Microsoft::UI::Xaml::{
+    Application, ApplicationTheme, ElementTheme, FrameworkElement, Window as XamlWindow,
+};
 use reactive_core::{Component, ComponentId, ContextKey, SetupContext, Signal, StoredSignal};
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use windows::Foundation::TypedEventHandler;
 use windows::Graphics::SizeInt32;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
@@ -138,6 +143,52 @@ fn page_background_brush() -> Option<Brush> {
     value.cast::<Brush>().ok()
 }
 
+thread_local! {
+    static THEME_WATCHES: RefCell<HashMap<usize, StoredSignal<ColorScheme>>> = RefCell::new(HashMap::new());
+    static NEXT_THEME_WATCH: Cell<usize> = const { Cell::new(0) };
+}
+
+fn color_scheme(view: &FrameworkElement) -> ColorScheme {
+    let dark = match view.ActualTheme() {
+        Ok(ElementTheme::Dark) => true,
+        Ok(ElementTheme::Light) => false,
+        _ => Application::Current()
+            .and_then(|app| app.RequestedTheme())
+            .is_ok_and(|theme| theme == ApplicationTheme::Dark),
+    };
+    if dark {
+        ColorScheme::Dark
+    } else {
+        ColorScheme::Light
+    }
+}
+
+fn watch_color_scheme(ctx: &SetupContext, view: &Border) {
+    let view = view
+        .cast::<FrameworkElement>()
+        .expect("border is a framework element");
+    let scheme = ctx.provide_context(&COLOR_SCHEME, color_scheme(&view));
+    let id = NEXT_THEME_WATCH.with(|next| next.replace(next.get() + 1));
+    THEME_WATCHES.with(|watches| watches.borrow_mut().insert(id, scheme));
+    let token = view.ActualThemeChanged(&TypedEventHandler::<FrameworkElement, IInspectable>::new(
+        move |sender, _| {
+            if let Some(sender) = sender.as_ref()
+                && let Some(scheme) =
+                    THEME_WATCHES.with(|watches| watches.borrow().get(&id).cloned())
+            {
+                scheme.update_if_changes(color_scheme(sender));
+            }
+            Ok(())
+        },
+    ));
+    ctx.on_cleanup(move || {
+        if let Ok(token) = token {
+            super::ignore_error(view.RemoveActualThemeChanged(token));
+        }
+        THEME_WATCHES.with(|watches| watches.borrow_mut().remove(&id));
+    });
+}
+
 fn apply_initial_size(window: &XamlWindow, width: f32, height: f32) {
     let scale = window
         .cast::<IWindowNative>()
@@ -179,6 +230,7 @@ impl Component for Window {
             super::ignore_error(root.SetBackground(&brush));
         }
         super::ignore_error(window.SetContent(&root));
+        watch_color_scheme(ctx, &root);
 
         ctx.create_effect({
             let window = window.clone();

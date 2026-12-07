@@ -2,6 +2,7 @@ package com.reactive;
 
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.os.Bundle;
 import androidx.activity.ComponentActivity;
 import androidx.activity.OnBackPressedCallback;
@@ -86,6 +87,14 @@ public class ReactiveActivity extends ComponentActivity {
     }
 
     @Override
+    public void onConfigurationChanged(Configuration configuration) {
+        super.onConfigurationChanged(configuration);
+        if (nativeHandle != 0) {
+            nativeThemeChanged(nativeHandle, configuration.uiMode);
+        }
+    }
+
+    @Override
     protected void onDestroy() {
         long handle = nativeHandle;
         nativeHandle = 0;
@@ -116,4 +125,6 @@ public class ReactiveActivity extends ComponentActivity {
     private native void nativeLifecycle(long handle, int state);
 
     private native boolean nativeOnBack(long handle);
+
+    private native void nativeThemeChanged(long handle, int uiMode);
 }

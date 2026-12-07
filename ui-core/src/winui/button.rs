@@ -1,4 +1,5 @@
 use crate::Prop;
+use crate::widgets::ButtonRole;
 use crate::widgets::{self, NativeView};
 use naui_winui3::Microsoft::UI::Xaml::Controls::{Button as XamlButton, TextBlock};
 use naui_winui3::Microsoft::UI::Xaml::{RoutedEventArgs, RoutedEventHandler};
@@ -54,6 +55,33 @@ fn remove_click_handler(id: usize) {
     });
 }
 
+static PROP_ROLE: Prop<Button, XamlButton, ButtonRole> = Prop::new(|view, role| {
+    use naui_winui3::Microsoft::UI::Xaml::{Application, Style};
+    use windows::Foundation::PropertyValue;
+    use windows_core::Interface;
+    let style = match role {
+        ButtonRole::Primary => "AccentButtonStyle",
+        ButtonRole::Plain => "SubtleButtonStyle",
+        ButtonRole::Destructive => {
+            if let Ok(brush) = super::label::color_brush(crate::widgets::Color::Destructive) {
+                super::ignore_error(view.SetBackground(&brush));
+            }
+            return;
+        }
+        ButtonRole::Default => return,
+    };
+    if let Ok(style) = Application::Current()
+        .and_then(|app| app.Resources())
+        .and_then(|resources| {
+            let key = PropertyValue::CreateString(&super::hstring(style))?;
+            resources.Lookup(&key)
+        })
+        .and_then(|style| style.cast::<Style>())
+    {
+        super::ignore_error(view.SetStyle(&style));
+    }
+});
+
 impl widgets::Button for Button {
     fn new(title: impl Signal<Value = String> + 'static, on_click: impl Fn() + 'static) -> Self {
         NativeView::from_parts(
@@ -88,6 +116,11 @@ impl widgets::Button for Button {
             &super::VIEW_REGISTRY_KEY,
         )
         .bind(PROP_CONTENT, title)
+    }
+
+    fn role(self, role: ButtonRole) -> Self {
+        use reactive_core::IntoSignal;
+        self.bind(PROP_ROLE, role.into_signal())
     }
 
     fn enabled(self, value: impl Signal<Value = bool> + 'static) -> Self {

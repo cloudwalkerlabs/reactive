@@ -8,7 +8,7 @@ use reactive::prelude::*;
 reactive::app!(app);
 
 fn app(ctx: &mut SetupContext) {
-    ctx.child(Window::new("Text demo", text_demo, 480.0, 420.0));
+    ctx.child(Window::new("Text demo", text_demo, 480.0, 470.0));
 }
 
 fn text_demo(ctx: &mut SetupContext) {

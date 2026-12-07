@@ -12,6 +12,16 @@ pub enum Color {
     Rgba { r: f32, g: f32, b: f32, a: f32 },
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ColorScheme {
+    #[default]
+    Light,
+    Dark,
+}
+
+/// Effective light or dark appearance of the enclosing native host.
+pub static COLOR_SCHEME: reactive_core::ContextKey<ColorScheme> = reactive_core::ContextKey::new();
+
 impl Color {
     pub const fn rgba(r: f32, g: f32, b: f32, a: f32) -> Self {
         Self::Rgba { r, g, b, a }

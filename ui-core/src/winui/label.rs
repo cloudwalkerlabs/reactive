@@ -93,7 +93,7 @@ impl widgets::Label for Label {
     }
 }
 
-fn color_brush(
+pub(super) fn color_brush(
     color: Color,
 ) -> windows_core::Result<naui_winui3::Microsoft::UI::Xaml::Media::Brush> {
     use naui_winui3::Microsoft::UI::Xaml::{Application, Media::SolidColorBrush};

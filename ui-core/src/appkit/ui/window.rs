@@ -1,12 +1,15 @@
 use crate::apple_view_props;
-use crate::widgets::{CommonModifiers, CommonWindow, EdgeInsets, Modifier, NativeViewRegistry};
+use crate::widgets::{
+    COLOR_SCHEME, ColorScheme, CommonModifiers, CommonWindow, EdgeInsets, Modifier,
+    NativeViewRegistry,
+};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{DefinedClass, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::*;
 use objc2_foundation::*;
 use reactive_core::{Component, ComponentId, IntoSignal, SetupContext, Signal, StoredSignal};
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;
 
 define_class!(
@@ -43,11 +46,17 @@ struct WindowViewRegistry {
     current_view: StoredSignal<Option<(Retained<NSView>, Modifier)>>,
 }
 
+#[derive(Default)]
+struct MountState {
+    content: RefCell<Option<(Retained<NSView>, EdgeInsets)>>,
+    scheme: OnceCell<StoredSignal<ColorScheme>>,
+}
+
 define_class!(
     #[unsafe(super(NSView))]
     #[thread_kind = MainThreadOnly]
     #[name = "ReactiveMountedView"]
-    #[ivars = RefCell<Option<(Retained<NSView>, EdgeInsets)>>]
+    #[ivars = MountState]
     struct MountHost;
 
     impl MountHost {
@@ -55,6 +64,14 @@ define_class!(
         fn layout(&self) {
             unsafe { let _: () = msg_send![super(self), layout]; }
             self.layout_content();
+        }
+
+        #[unsafe(method(viewDidChangeEffectiveAppearance))]
+        fn appearance_changed(&self) {
+            unsafe { let _: () = msg_send![super(self), viewDidChangeEffectiveAppearance]; }
+            if let Some(scheme) = self.ivars().scheme.get() {
+                scheme.update_if_changes(crate::appkit::appearance::color_scheme(&self.effectiveAppearance()));
+            }
         }
 
         #[unsafe(method(setFrameSize:))]
@@ -67,12 +84,12 @@ define_class!(
 
 impl MountHost {
     fn new(mtm: MainThreadMarker, frame: NSRect) -> Retained<Self> {
-        let this = Self::alloc(mtm).set_ivars(RefCell::new(None));
+        let this = Self::alloc(mtm).set_ivars(MountState::default());
         unsafe { msg_send![super(this), initWithFrame: frame] }
     }
 
     fn set_content(&self, content: Option<(Retained<NSView>, EdgeInsets)>) {
-        let previous = self.ivars().replace(content.clone());
+        let previous = self.ivars().content.replace(content.clone());
         if previous.as_ref().map(|(view, _)| view) != content.as_ref().map(|(view, _)| view) {
             if let Some((view, _)) = previous {
                 view.removeFromSuperview();
@@ -85,7 +102,7 @@ impl MountHost {
     }
 
     fn layout_content(&self) {
-        let Some((view, padding)) = self.ivars().borrow().clone() else {
+        let Some((view, padding)) = self.ivars().content.borrow().clone() else {
             return;
         };
         let bounds = self.bounds();
@@ -115,6 +132,11 @@ pub fn mount_view(parent: &NSView, setup: impl FnOnce(&mut SetupContext)) -> Mou
     );
     parent.addSubview(&host);
     MountedView::new(mtm, |ctx| {
+        let scheme = ctx.provide_context(
+            &COLOR_SCHEME,
+            crate::appkit::appearance::color_scheme(&host.effectiveAppearance()),
+        );
+        let _ = host.ivars().scheme.set(scheme);
         let current_view = ctx.create_signal(None);
         ctx.set_static_context(
             &super::VIEW_REGISTRY_KEY,
@@ -178,6 +200,10 @@ impl Component for Window {
         window.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
         window.center();
         window.makeKeyAndOrderFront(None);
+        crate::appkit::appearance::watch(ctx, window.clone().into_super().into_super(), {
+            let window = window.clone();
+            move || window.effectiveAppearance()
+        });
 
         let current_view = ctx.create_signal(None);
         let registry = WindowViewRegistry {

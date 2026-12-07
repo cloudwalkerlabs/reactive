@@ -27,6 +27,7 @@ fn widgets_demo(ctx: &mut SetupContext) {
     let alignment = ctx.create_signal(4usize);
     let checked = ctx.create_signal(false);
     let toggle_events = ctx.create_signal(0usize);
+    let color_scheme = ctx.use_context(&COLOR_SCHEME);
 
     let column = FlexProps {
         direction: FlexDirection::Column,
@@ -47,10 +48,16 @@ fn widgets_demo(ctx: &mut SetupContext) {
             .with_child({
                 let value = value.clone();
                 move |_| {
-                    Label::new(move || format!("Slider value: {}", value.read()))
-                        .font_size(15.0)
-                        .font_weight(FontWeight::Semibold.into_signal())
-                        .color(Color::Accent.into_signal())
+                    Label::new(move || {
+                        let appearance = match color_scheme.as_ref().map(Signal::read) {
+                            Some(ColorScheme::Dark) => "Dark",
+                            _ => "Light",
+                        };
+                        format!("Slider value: {} · {appearance}", value.read())
+                    })
+                    .font_size(15.0)
+                    .font_weight(FontWeight::Semibold.into_signal())
+                    .color(Color::Accent.into_signal())
                 }
             })
             .with_child({
@@ -84,6 +91,7 @@ fn widgets_demo(ctx: &mut SetupContext) {
                         let checked = checked.clone();
                         move |_| {
                             Button::new("Flip from app", move || checked.update(!checked.read()))
+                                .role(ButtonRole::Primary)
                         }
                     })
                     .with_child(move |_| {

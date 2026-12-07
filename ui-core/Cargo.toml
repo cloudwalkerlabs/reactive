@@ -142,6 +142,7 @@ objc2-ui-kit = { version = "0.3", optional = true, default-features = false, fea
     "UITextField",
     "UITextInputTraits",
     "UITextView",
+    "UITraitCollection",
     "UITextPasteConfigurationSupporting",
     "NSTextStorage",
     "UIView",

@@ -154,7 +154,7 @@ impl widgets::Label for Label {
     }
 }
 
-fn semantic_color(view: &JavaObject, attribute: &str, fallback: u32) -> u32 {
+pub(super) fn semantic_color(view: &JavaObject, attribute: &str, fallback: u32) -> u32 {
     use crate::android::java::{check, env};
     let mut env = env();
     let attr = env

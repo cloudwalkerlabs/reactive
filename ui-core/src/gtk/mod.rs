@@ -1,7 +1,7 @@
 mod ui;
 pub use ui::*;
 
-use crate::widgets::{APP_LIFECYCLE, AppLifecycle};
+use crate::widgets::{APP_LIFECYCLE, AppLifecycle, COLOR_SCHEME, ColorScheme};
 use gtk4::glib;
 use gtk4::prelude::*;
 use reactive_core::{ReactiveScope, SetupContext, StoredSignal};
@@ -57,6 +57,30 @@ fn update_lifecycle(app: &gtk4::Application, lifecycle: &StoredSignal<AppLifecyc
     lifecycle.update_if_changes(value);
 }
 
+fn provide_color_scheme(ctx: &SetupContext) {
+    fn current(settings: &gtk4::Settings) -> ColorScheme {
+        if settings.is_gtk_application_prefer_dark_theme()
+            || settings
+                .gtk_theme_name()
+                .is_some_and(|theme| theme.to_ascii_lowercase().ends_with("dark"))
+        {
+            ColorScheme::Dark
+        } else {
+            ColorScheme::Light
+        }
+    }
+
+    let settings = gtk4::Settings::default().expect("GTK display initialized");
+    let scheme = ctx.provide_context(&COLOR_SCHEME, current(&settings));
+    let changed = move |settings: &gtk4::Settings| scheme.update_if_changes(current(settings));
+    let variant = settings.connect_gtk_application_prefer_dark_theme_notify(changed.clone());
+    let theme = settings.connect_gtk_theme_name_notify(changed);
+    ctx.on_cleanup(move || {
+        settings.disconnect(variant);
+        settings.disconnect(theme);
+    });
+}
+
 /// Start the GTK application with the default application ID. See
 /// [`run_app_with_id`].
 pub fn run_app(setup: impl FnOnce(&mut SetupContext) + 'static) {
@@ -82,6 +106,7 @@ pub fn run_app_with_id(application_id: &str, setup: impl FnOnce(&mut SetupContex
         if let Some(setup_fn) = setup.borrow_mut().take() {
             let scope = ReactiveScope::default();
             let mut ctx = SetupContext::new_root(&scope);
+            provide_color_scheme(&ctx);
             let lifecycle = ctx.provide_context(&APP_LIFECYCLE, AppLifecycle::Inactive);
             let root = ctx.component_id();
             let on_window_added = lifecycle.clone();

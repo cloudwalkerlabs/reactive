@@ -2,17 +2,29 @@
 //! root view controller whose view hosts the content inside the safe area.
 //! The initial size is ignored: the window always fills the scene.
 
-use crate::widgets::{CommonModifiers, CommonWindow, EdgeInsets, Modifier, NativeViewRegistry};
+use crate::widgets::{
+    COLOR_SCHEME, ColorScheme, CommonModifiers, CommonWindow, EdgeInsets, Modifier,
+    NativeViewRegistry,
+};
 use objc2::rc::Retained;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{NSObjectProtocol, NSString};
-use objc2_ui_kit::{UIColor, UIView, UIViewController, UIWindow};
+use objc2_ui_kit::{
+    UIColor, UITraitCollection, UITraitEnvironment, UIUserInterfaceStyle, UIView, UIViewController,
+    UIWindow,
+};
 use reactive_core::{Component, ComponentId, SetupContext, Signal, StoredSignal};
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;
 
 pub type Window = CommonWindow<Retained<UIView>>;
+
+#[derive(Default)]
+struct RootState {
+    content: RefCell<Option<(Retained<UIView>, EdgeInsets)>>,
+    scheme: OnceCell<StoredSignal<ColorScheme>>,
+}
 
 define_class!(
     // SAFETY: UIView has no subclassing requirements and this class does not
@@ -20,7 +32,7 @@ define_class!(
     #[unsafe(super(UIView))]
     #[thread_kind = MainThreadOnly]
     #[name = "ReactiveRootView"]
-    #[ivars = RefCell<Option<(Retained<UIView>, EdgeInsets)>>]
+    #[ivars = RootState]
     struct RootView;
 
     unsafe impl NSObjectProtocol for RootView {}
@@ -32,6 +44,14 @@ define_class!(
                 let _: () = msg_send![super(self), layoutSubviews];
             }
             self.layout_content();
+        }
+
+        #[unsafe(method(traitCollectionDidChange:))]
+        fn appearance_changed(&self, previous: Option<&UITraitCollection>) {
+            unsafe { let _: () = msg_send![super(self), traitCollectionDidChange: previous]; }
+            if let Some(scheme) = self.ivars().scheme.get() {
+                scheme.update_if_changes(self.color_scheme());
+            }
         }
 
         #[unsafe(method(safeAreaInsetsDidChange))]
@@ -46,12 +66,27 @@ define_class!(
 
 impl RootView {
     fn new(mtm: MainThreadMarker) -> Retained<Self> {
-        let this = Self::alloc(mtm).set_ivars(RefCell::new(None));
+        let this = Self::alloc(mtm).set_ivars(RootState::default());
         unsafe { msg_send![super(this), init] }
     }
 
+    fn color_scheme(&self) -> ColorScheme {
+        if unsafe { self.traitCollection().userInterfaceStyle() } == UIUserInterfaceStyle::Dark {
+            ColorScheme::Dark
+        } else {
+            ColorScheme::Light
+        }
+    }
+
+    fn provide_scheme(&self, ctx: &SetupContext) {
+        let _ = self
+            .ivars()
+            .scheme
+            .set(ctx.provide_context(&COLOR_SCHEME, self.color_scheme()));
+    }
+
     fn set_content(&self, content: Option<(Retained<UIView>, EdgeInsets)>) {
-        let old = self.ivars().replace(content.clone());
+        let old = self.ivars().content.replace(content.clone());
         if let Some((old, _)) = old
             && content.as_ref().is_none_or(|(new, _)| new != &old)
         {
@@ -65,7 +100,7 @@ impl RootView {
 
     /// Fills the safe area, minus the content's padding modifier.
     fn layout_content(&self) {
-        let Some((view, padding)) = self.ivars().borrow().clone() else {
+        let Some((view, padding)) = self.ivars().content.borrow().clone() else {
             return;
         };
 
@@ -108,6 +143,7 @@ pub fn mount_view(parent: &UIView, setup: impl FnOnce(&mut SetupContext)) -> Mou
             let host = host.clone();
             move || host.removeFromSuperview()
         });
+        host.provide_scheme(ctx);
         let current_view = install_registry(ctx);
         setup(ctx);
         bind_root_view(ctx, host, current_view);
@@ -161,6 +197,7 @@ impl Component for Window {
             }
         });
 
+        root_view.provide_scheme(ctx);
         let current_view = install_registry(ctx);
         ctx.boxed_child(child);
         bind_root_view(ctx, root_view, current_view);

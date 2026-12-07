@@ -43,8 +43,8 @@ pub(crate) mod text_input;
 mod toggle;
 mod window;
 
-pub use button::Button;
-pub use color::Color;
+pub use button::{Button, ButtonRole};
+pub use color::{COLOR_SCHEME, Color, ColorScheme};
 pub use common_modifiers::*;
 pub use divider::{Divider, DividerOrientation, NativeDivider};
 pub use flex::*;
