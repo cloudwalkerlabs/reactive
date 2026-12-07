@@ -71,6 +71,25 @@ impl<R: 'static> NavStack<R> {
             true
         });
     }
+
+    #[cfg(feature = "uikit")]
+    pub(crate) fn finish_native_pop(&self, displayed: &[Rc<R>], visible: usize) {
+        if visible == 0 || visible >= displayed.len() {
+            return;
+        }
+        self.routes.update_with(|routes| {
+            if routes.len() != displayed.len()
+                || !routes
+                    .iter()
+                    .zip(displayed)
+                    .all(|(current, shown)| Rc::ptr_eq(current, shown))
+            {
+                return false;
+            }
+            *routes = Rc::from(&routes[..visible]);
+            true
+        });
+    }
 }
 
 #[cfg(test)]

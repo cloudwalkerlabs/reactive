@@ -84,6 +84,7 @@ pub mod ui {
     pub type ProgressIndicator = <DefaultPlatform as Platform>::ProgressIndicator;
     pub type Slider = <DefaultPlatform as Platform>::Slider;
     pub type Toggle = <DefaultPlatform as Platform>::Toggle;
+    pub type NavigationStack<R> = ui_core::widgets::NavigationStack<DefaultPlatform, R>;
     pub type Picker = <DefaultPlatform as Platform>::Picker;
     pub type ScrollView = <DefaultPlatform as Platform>::ScrollView;
     pub type Stack = <DefaultPlatform as Platform>::Stack;

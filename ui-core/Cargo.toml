@@ -148,6 +148,7 @@ objc2-ui-kit = { version = "0.3", optional = true, default-features = false, fea
     "NSTextStorage",
     "UIView",
     "UIViewController",
+    "UINavigationController",
     "UIWindow",
     "UIWindowScene",
     "NSText",

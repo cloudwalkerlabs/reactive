@@ -26,6 +26,7 @@ pub(crate) mod list_state;
 mod modifier;
 mod native;
 mod nav_stack;
+mod navigation_stack;
 mod picker;
 mod platform;
 pub(crate) mod pressable;
@@ -64,6 +65,15 @@ pub use list_state::{ListState, ScrollAlign};
 pub use modifier::*;
 pub use native::*;
 pub use nav_stack::NavStack;
+#[cfg(any(
+    feature = "android",
+    feature = "appkit",
+    feature = "gtk",
+    feature = "uikit",
+    feature = "winui"
+))]
+pub(crate) use navigation_stack::bind_routes;
+pub use navigation_stack::{NavigationPlatform, NavigationStack, RouteContent};
 pub use picker::Picker;
 pub use platform::{APP_LIFECYCLE, AppLifecycle, Platform};
 #[cfg(any(feature = "android", feature = "uikit"))]

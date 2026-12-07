@@ -4,6 +4,7 @@ mod flex;
 mod image;
 mod label;
 mod list;
+mod navigation_stack;
 mod panel;
 mod picker;
 pub mod platform;

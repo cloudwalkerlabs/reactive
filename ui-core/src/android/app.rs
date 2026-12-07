@@ -158,7 +158,11 @@ type BackHandler = Box<dyn FnMut() -> bool>;
 struct ActivityBack {
     activity: JavaObject,
     handler: RefCell<Option<BackHandler>>,
+    scoped: RefCell<Vec<Rc<dyn Fn() -> bool>>>,
 }
+
+static ACTIVITY_BACK: reactive_core::ContextKey<Rc<ActivityBack>> =
+    reactive_core::ContextKey::new();
 
 thread_local! {
     static APP: OnceCell<Rc<AppState>> = const { OnceCell::new() };
@@ -170,6 +174,23 @@ pub(crate) fn register_back_handler(handler: impl FnMut() -> bool + 'static) {
         back.handler.replace(Some(Box::new(handler)));
         back.activity
             .call_void("enableReactiveBackHandler", "()V", &[]);
+    }
+}
+
+pub(crate) fn register_scoped_back_handler(
+    ctx: &SetupContext,
+    handler: impl Fn() -> bool + 'static,
+) {
+    if let Some(back) = ctx.use_context(&ACTIVITY_BACK).map(|signal| signal.read()) {
+        let handler: Rc<dyn Fn() -> bool> = Rc::new(handler);
+        back.scoped.borrow_mut().push(handler.clone());
+        back.activity
+            .call_void("enableReactiveBackHandler", "()V", &[]);
+        ctx.on_cleanup(move || {
+            back.scoped
+                .borrow_mut()
+                .retain(|registered| !Rc::ptr_eq(registered, &handler));
+        });
     }
 }
 
@@ -254,12 +275,14 @@ extern "system" fn native_create(env: JNIEnv, activity: JObject) -> jlong {
     let back = Rc::new(ActivityBack {
         activity: activity.clone(),
         handler: RefCell::new(None),
+        scoped: RefCell::new(Vec::new()),
     });
     let (root, (lifecycle, scheme)) = app.scope.setup_child(app.root, |ctx| {
         let lifecycle = app.lifecycle.host(ctx);
         let scheme = ctx.provide_context(&COLOR_SCHEME, activity_color_scheme(&activity));
         ctx.set_static_context(&ACTIVITY, activity);
         ctx.set_static_context(&TICK_WAKER, app.waker.clone());
+        ctx.set_static_context(&ACTIVITY_BACK, back.clone());
         let previous = ACTIVE_BACK.with(|active| active.replace(Rc::downgrade(&back)));
         setup_view(ctx);
         ACTIVE_BACK.with(|active| active.replace(previous));
@@ -399,6 +422,10 @@ extern "system" fn native_lifecycle(
 
 extern "system" fn native_on_back(_env: JNIEnv, _activity: JObject, handle: jlong) -> jboolean {
     let back = unsafe { &*(handle as *const ActivityState) }.back.clone();
+    let scoped = back.scoped.borrow().clone();
+    if scoped.iter().rev().any(|handler| handler()) {
+        return 1;
+    }
     let Some(mut handler) = back.handler.take() else {
         return 0;
     };
