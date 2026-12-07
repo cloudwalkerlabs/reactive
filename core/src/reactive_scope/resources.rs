@@ -58,9 +58,7 @@ impl ReactiveScope {
             in_flight,
         };
 
-        if let Some(component) = self.0.borrow_mut().components.get_mut(component_id) {
-            component.push_effect(effect);
-        }
+        self.add_effect(component_id, effect);
 
         signal.read_only()
     }
@@ -167,6 +165,24 @@ mod tests {
         input.update_if_changes(2);
         scope.tick(&mut Context::from_waker(noop_waker_ref()));
         assert_eq!(resource.read(), ResourceState::Loading(Some(10)));
+    }
+
+    #[test]
+    fn resource_woken_from_another_thread_runs_without_a_dirty_signal() {
+        let scope = ReactiveScope::new();
+        let root = scope.create_child_component(None);
+        let (sender, receiver) = futures::channel::oneshot::channel();
+        let mut receiver = Some(receiver);
+        let resource = scope.create_resource(root, (), move |()| receiver.take().unwrap());
+        let mut cx = Context::from_waker(noop_waker_ref());
+        scope.tick(&mut cx);
+        assert_eq!(resource.read(), ResourceState::Loading(None));
+
+        std::thread::spawn(move || sender.send(42).unwrap())
+            .join()
+            .unwrap();
+        scope.tick(&mut cx);
+        assert_eq!(resource.read(), ResourceState::Ready(Ok(42)));
     }
 
     #[test]

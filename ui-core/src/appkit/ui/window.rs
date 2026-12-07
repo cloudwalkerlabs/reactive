@@ -42,6 +42,68 @@ struct WindowViewRegistry {
     current_view: StoredSignal<Option<(Retained<NSView>, Modifier)>>,
 }
 
+pub use crate::apple::app_loop::MountedView;
+
+/// Mounts a reactive subtree in a region of an existing AppKit view, on the
+/// main thread. Give the host view its size through the native layout system.
+pub fn mount_view(parent: &NSView, setup: impl FnOnce(&mut SetupContext)) -> MountedView {
+    let mtm = MainThreadMarker::new().expect("mount_view must run on the main thread");
+    let host = NSView::initWithFrame(mtm.alloc(), parent.bounds());
+    host.setAutoresizingMask(
+        NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable,
+    );
+    parent.addSubview(&host);
+    MountedView::new(mtm, |ctx| {
+        let current_view = ctx.create_signal(None);
+        ctx.set_static_context(
+            &super::VIEW_REGISTRY_KEY,
+            Rc::new(WindowViewRegistry {
+                current_view: current_view.clone(),
+            }) as Rc<dyn NativeViewRegistry<_>>,
+        );
+        ctx.on_cleanup({
+            let host = host.clone();
+            move || host.removeFromSuperview()
+        });
+        setup(ctx);
+        ctx.create_effect(move |_, previous: Option<Option<Retained<NSView>>>| {
+            let content = current_view.read();
+            let previous = previous.flatten();
+            let view = content.as_ref().map(|(view, _)| view);
+            let changed = previous.as_ref() != view;
+            if changed {
+                if let Some(view) = previous {
+                    view.removeFromSuperview();
+                }
+                if let Some(view) = view {
+                    view.setAutoresizingMask(
+                        NSAutoresizingMaskOptions::ViewWidthSizable
+                            | NSAutoresizingMaskOptions::ViewHeightSizable,
+                    );
+                    host.addSubview(view);
+                }
+            }
+            if let Some((view, modifier)) = content {
+                let padding = modifier.get_paddings().read().unwrap_or_default();
+                let bounds = host.bounds();
+                view.setFrame(NSRect::new(
+                    NSPoint::new(
+                        bounds.origin.x + padding.left as f64,
+                        bounds.origin.y + padding.bottom as f64,
+                    ),
+                    NSSize::new(
+                        (bounds.size.width - padding.left as f64 - padding.right as f64).max(0.0),
+                        (bounds.size.height - padding.top as f64 - padding.bottom as f64).max(0.0),
+                    ),
+                ));
+                Some(view)
+            } else {
+                None
+            }
+        });
+    })
+}
+
 impl NativeViewRegistry<Retained<NSView>> for WindowViewRegistry {
     fn update_view(&self, _component_id: ComponentId, view: Retained<NSView>, modifier: Modifier) {
         self.current_view.update(Some((view, modifier)));

@@ -10,14 +10,49 @@ use crate::android::JavaObject;
 use crate::android::app::register;
 use crate::android::java::{check, env};
 use jni::JNIEnv;
-use jni::objects::{JClass, JValue};
-use jni::sys::{jint, jlong};
+use jni::objects::{GlobalRef, JClass, JMethodID, JValue};
+use jni::signature::{Primitive, ReturnType};
+use jni::sys::{jint, jlong, jvalue};
 use reactive_core::SetupContext;
 use std::any::Any;
 use std::ffi::c_void;
 use std::rc::Rc;
+use std::sync::OnceLock;
 
 const CLASS: &str = "com/reactive/ReactiveLayout";
+
+struct ViewMethods {
+    class: GlobalRef,
+    measure: JMethodID,
+    measured_width: JMethodID,
+    measured_height: JMethodID,
+    layout: JMethodID,
+}
+
+fn view_methods(env: &mut JNIEnv) -> &'static ViewMethods {
+    static METHODS: OnceLock<ViewMethods> = OnceLock::new();
+    METHODS.get_or_init(|| {
+        let class = env.find_class("android/view/View");
+        let class = check(env, class, "android.view.View");
+        let mut method = |name, signature| {
+            let result = env.get_method_id(&class, name, signature);
+            check(env, result, name)
+        };
+        let measure = method("measure", "(II)V");
+        let measured_width = method("getMeasuredWidth", "()I");
+        let measured_height = method("getMeasuredHeight", "()I");
+        let layout = method("layout", "(IIII)V");
+        let global = check(env, env.new_global_ref(&class), "View global ref");
+        let _ = env.delete_local_ref(class);
+        ViewMethods {
+            class: global,
+            measure,
+            measured_width,
+            measured_height,
+            layout,
+        }
+    })
+}
 
 /// Measure and layout passes of a `ReactiveLayout`, all values in pixels.
 ///
@@ -143,6 +178,38 @@ pub fn resolve_size(desired: i32, spec: i32) -> i32 {
 
 /// Calls `View.measure` on a child and returns its measured size in pixels.
 pub fn measure_view(view: &JavaObject, width_spec: i32, height_spec: i32) -> (i32, i32) {
+    let mut env = env();
+    let methods = view_methods(&mut env);
+    assert!(!view.as_obj().is_null(), "cannot measure a null View");
+    let is_view = env.is_instance_of(view.as_obj(), &methods.class);
+    if check(&env, is_view, "is View") {
+        // SAFETY: this is a View and the cached IDs and argument/return types
+        // match the View method descriptors. The cache retains the class.
+        unsafe {
+            let result = env.call_method_unchecked(
+                view.as_obj(),
+                methods.measure,
+                ReturnType::Primitive(Primitive::Void),
+                &[jvalue { i: width_spec }, jvalue { i: height_spec }],
+            );
+            check(&env, result, "View.measure");
+            let mut dimension = |method, name| {
+                let result = env
+                    .call_method_unchecked(
+                        view.as_obj(),
+                        method,
+                        ReturnType::Primitive(Primitive::Int),
+                        &[],
+                    )
+                    .and_then(|value| value.i());
+                check(&env, result, name)
+            };
+            return (
+                dimension(methods.measured_width, "View.getMeasuredWidth"),
+                dimension(methods.measured_height, "View.getMeasuredHeight"),
+            );
+        }
+    }
     view.call_void(
         "measure",
         "(II)V",
@@ -156,6 +223,28 @@ pub fn measure_view(view: &JavaObject, width_spec: i32, height_spec: i32) -> (i3
 
 /// Calls `View.layout` on a child with edges relative to its parent.
 pub fn layout_view(view: &JavaObject, left: i32, top: i32, right: i32, bottom: i32) {
+    let mut env = env();
+    let methods = view_methods(&mut env);
+    assert!(!view.as_obj().is_null(), "cannot lay out a null View");
+    let is_view = env.is_instance_of(view.as_obj(), &methods.class);
+    if check(&env, is_view, "is View") {
+        // SAFETY: the receiver is a View and the cached descriptor is (IIII)V.
+        let result = unsafe {
+            env.call_method_unchecked(
+                view.as_obj(),
+                methods.layout,
+                ReturnType::Primitive(Primitive::Void),
+                &[
+                    jvalue { i: left },
+                    jvalue { i: top },
+                    jvalue { i: right },
+                    jvalue { i: bottom },
+                ],
+            )
+        };
+        check(&env, result, "View.layout");
+        return;
+    }
     view.call_void(
         "layout",
         "(IIII)V",

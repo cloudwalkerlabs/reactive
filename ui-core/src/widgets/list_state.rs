@@ -36,12 +36,10 @@ pub struct ListState(Rc<State>);
 struct State {
     visible_range: StoredSignal<Range<usize>>,
     first_visible: StoredSignal<usize>,
-    offset: Cell<f32>,
-    offset_changed: StoredSignal<()>,
+    offset: StoredSignal<f32>,
     is_scrolling: StoredSignal<bool>,
     can_scroll_back: StoredSignal<bool>,
     can_scroll_forward: StoredSignal<bool>,
-    offset_wanted: Cell<bool>,
     position: Cell<Option<(usize, f32)>>,
     request: Cell<Option<ScrollRequest>>,
     requested: StoredSignal<()>,
@@ -62,12 +60,10 @@ impl ListState {
         Self(Rc::new(State {
             visible_range: ctx.create_signal(0..0),
             first_visible: ctx.create_signal(0),
-            offset: Cell::new(0.0),
-            offset_changed: ctx.create_signal(()),
+            offset: ctx.create_signal(0.0),
             is_scrolling: ctx.create_signal(false),
             can_scroll_back: ctx.create_signal(false),
             can_scroll_forward: ctx.create_signal(false),
-            offset_wanted: Cell::new(false),
             position: Cell::new(None),
             request: Cell::new(None),
             requested: ctx.create_signal(()),
@@ -81,13 +77,7 @@ impl ListState {
 
     /// Distance scrolled into the first visible item, in platform layout units.
     pub fn scroll_offset(&self) -> impl Signal<Value = f32> + Clone + 'static {
-        let state = self.clone();
-        move || {
-            state.0.offset_wanted.set(true);
-            // The native snapshot is kept even before the signal has readers.
-            state.0.offset_changed.read();
-            state.0.offset.get()
-        }
+        self.0.offset.clone().read_only()
     }
 
     pub fn visible_range(&self) -> ReadStoredSignal<Range<usize>> {
@@ -197,9 +187,7 @@ impl ListScroll {
             state.position.set(Some((range.start, offset)));
         }
         let offset = if range.is_empty() { 0.0 } else { offset };
-        if state.offset.replace(offset) != offset && state.offset_wanted.get() {
-            state.offset_changed.update(());
-        }
+        state.offset.update_if_changes(offset);
         state.first_visible.update_if_changes(range.start);
         state.visible_range.update_if_changes(range);
         state.is_scrolling.update_if_changes(scrolling);

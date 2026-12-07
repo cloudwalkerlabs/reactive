@@ -14,7 +14,9 @@ use crate::component_scope::{ComponentId, ComponentScope};
 use crate::signal::StoredSignal;
 use slotmap::SlotMap;
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::rc::{Rc, Weak};
+use std::sync::{Arc, Mutex};
 
 pub(crate) use trackers::{ActiveSignalTracker, DirtySignalSet};
 
@@ -24,6 +26,8 @@ pub(crate) struct ReactiveScopeData {
     pub(crate) root: Vec<ComponentId>,
     pub(crate) dirty_signals: DirtySignalSet,
     pub(crate) active_signal_tracker: ActiveSignalTracker,
+    ready_futures: Arc<Mutex<HashSet<ComponentId>>>,
+    next_component_order: u64,
 }
 
 /// A handle to the reactive runtime. Cheap to clone — all clones share the

@@ -4,8 +4,9 @@
 //! flips an atomic flag and posts one `dispatch_async_f` to the main queue.
 //! The reactive scope itself is only ever touched on the main thread.
 
+use crate::widgets::{APP_LIFECYCLE, AppLifecycle};
 use objc2::MainThreadMarker;
-use reactive_core::{ContextKey, ReactiveScope};
+use reactive_core::{ComponentId, ContextKey, ReactiveScope, SetupContext, StoredSignal};
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::sync::Arc;
@@ -143,6 +144,45 @@ impl AppLoop {
 impl Drop for AppLoop {
     fn drop(&mut self) {
         drop(self.shutdown());
+    }
+}
+
+/// Owns a reactive tree embedded in an existing native view. Keep this handle
+/// alive for as long as the host should display the tree. Dropping it detaches
+/// the mounted content and disposes its components on the main thread.
+pub struct MountedView {
+    app_loop: AppLoop,
+    root: ComponentId,
+    lifecycle: StoredSignal<AppLifecycle>,
+}
+
+impl MountedView {
+    pub(crate) fn new(mtm: MainThreadMarker, setup: impl FnOnce(&mut SetupContext)) -> Self {
+        let scope = ReactiveScope::default();
+        let app_loop = AppLoop::new(scope.clone(), mtm);
+        let mut ctx = SetupContext::new_root(&scope);
+        ctx.set_static_context(&TICK_WAKER, app_loop.waker());
+        let lifecycle = ctx.provide_context(&APP_LIFECYCLE, AppLifecycle::Inactive);
+        setup(&mut ctx);
+        app_loop.schedule_tick();
+        Self {
+            app_loop,
+            root: ctx.component_id(),
+            lifecycle,
+        }
+    }
+
+    /// Updates the lifecycle signal from the enclosing native host.
+    pub fn set_lifecycle(&self, value: AppLifecycle) {
+        self.lifecycle.update_if_changes(value);
+    }
+}
+
+impl Drop for MountedView {
+    fn drop(&mut self) {
+        if let Some(scope) = self.app_loop.shutdown() {
+            scope.dispose_component(self.root);
+        }
     }
 }
 

@@ -2,9 +2,10 @@ use crate::component_scope::{ComponentId, Effect, FnTracking};
 use crate::reactive_scope::ReactiveScopeData;
 use crate::signal::stored::SignalId;
 use crate::sorted_vec::SortedVec;
+use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Mutex, Weak};
 use std::task::{Context, Poll, Wake, Waker};
 // ---------------------------------------------------------------------------
 // Per-future waker
@@ -13,6 +14,8 @@ use std::task::{Context, Poll, Wake, Waker};
 struct FutureWaker {
     flag: Weak<AtomicBool>,
     outer: Waker,
+    owner: ComponentId,
+    ready: Arc<Mutex<HashSet<ComponentId>>>,
 }
 
 impl Wake for FutureWaker {
@@ -24,15 +27,23 @@ impl Wake for FutureWaker {
         // If the Arc is gone the EffectState was dropped (component disposed) — do nothing.
         if let Some(flag) = self.flag.upgrade() {
             flag.store(true, Ordering::Release);
+            self.ready.lock().unwrap().insert(self.owner);
             self.outer.wake_by_ref();
         }
     }
 }
 
-fn make_waker(flag: Weak<AtomicBool>, outer: &Waker) -> Waker {
+fn make_waker(
+    flag: Weak<AtomicBool>,
+    outer: &Waker,
+    owner: ComponentId,
+    ready: Arc<Mutex<HashSet<ComponentId>>>,
+) -> Waker {
     Waker::from(Arc::new(FutureWaker {
         flag,
         outer: outer.clone(),
+        owner,
+        ready,
     }))
 }
 
@@ -47,7 +58,7 @@ struct EffectUpdate {
     dirty: bool,
 }
 
-fn traverse_collect(
+fn collect_component(
     data: &mut ReactiveScopeData,
     start: ComponentId,
     dirty: &SortedVec<SignalId>,
@@ -66,39 +77,22 @@ fn traverse_collect(
             .map(|t| (start, Rc::clone(t))),
     );
 
-    let effects = std::mem::take(&mut scope.active_effects);
-    let children = std::mem::take(&mut scope.children);
-
-    let mut keep = Vec::new();
-    for effect in effects {
-        let is_dirty = effect.signal_accessed.intersects(dirty);
-        let future_needs_poll = effect
-            .in_flight
-            .as_ref()
-            .is_some_and(|f| f.woken.load(Ordering::Acquire));
-
-        if is_dirty || future_needs_poll {
-            updates.push(EffectUpdate {
+    updates.extend(
+        scope
+            .active_effects
+            .extract_if(.., |effect| {
+                effect.signal_accessed.intersects(dirty)
+                    || effect
+                        .in_flight
+                        .as_ref()
+                        .is_some_and(|f| f.woken.load(Ordering::Acquire))
+            })
+            .map(|effect| EffectUpdate {
                 component_id: start,
+                dirty: effect.signal_accessed.intersects(dirty),
                 effect,
-                dirty: is_dirty,
-            });
-        } else {
-            keep.push(effect);
-        }
-    }
-
-    if let Some(scope) = data.components.get_mut(start) {
-        scope.active_effects = keep;
-    }
-
-    for child in &children {
-        traverse_collect(data, *child, dirty, updates, fn_trackings);
-    }
-
-    if let Some(scope) = data.components.get_mut(start) {
-        scope.children = children;
-    }
+            }),
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -113,30 +107,42 @@ impl ReactiveScope {
         // No user closures are called here, so it is safe to hold borrow_mut.
         let mut updates: Vec<EffectUpdate> = Vec::new();
         let mut fn_trackings: Vec<(ComponentId, Rc<FnTracking>)> = Vec::new();
-        {
+        let (dirty_signals, ready_futures) = {
             let mut data = self.0.borrow_mut();
             data.dirty_signals.set_waker(future_ctx.waker().clone());
-            let dirty_signal_set = data.dirty_signals.take();
-            let root = std::mem::take(&mut data.root);
-
-            for &component in &root {
-                traverse_collect(
-                    &mut data,
-                    component,
-                    &dirty_signal_set,
-                    &mut updates,
-                    &mut fn_trackings,
-                );
+            let dirty = data.dirty_signals.take();
+            let mut owners = data.dirty_signals.affected_components(&dirty);
+            owners.extend(std::mem::take(&mut *data.ready_futures.lock().unwrap()));
+            let mut owners: Vec<_> = owners
+                .into_iter()
+                .filter_map(|id| data.order_path(id).map(|order| (order, id)))
+                .collect();
+            owners.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
+            for (_, owner) in owners {
+                collect_component(&mut data, owner, &dirty, &mut updates, &mut fn_trackings);
             }
-
-            data.root = root;
-        } // borrow released
+            (data.dirty_signals.clone(), data.ready_futures.clone())
+        };
 
         // Phase 2: execute effects with no borrow held.
         // Effects receive &ReactiveScope and may freely call any scope method.
         for mut update in updates {
+            let owner = update.component_id;
+            if !self.0.borrow().components.contains_key(owner) {
+                dirty_signals.update_subscriptions(
+                    owner,
+                    &update.effect.signal_accessed,
+                    &Default::default(),
+                );
+                continue;
+            }
             if update.dirty {
                 let (signal_accessed, in_flight) = (update.effect.effect_fn)(self);
+                dirty_signals.update_subscriptions(
+                    owner,
+                    &update.effect.signal_accessed,
+                    &signal_accessed,
+                );
                 update.effect.signal_accessed = signal_accessed;
                 update.effect.in_flight = in_flight;
             }
@@ -147,7 +153,12 @@ impl ReactiveScope {
                 // Reset before polling so any wake() concurrent with the poll is
                 // visible on the next tick's Acquire load.
                 in_flight.woken.store(false, Ordering::SeqCst);
-                let waker = make_waker(Arc::downgrade(&in_flight.woken), future_ctx.waker());
+                let waker = make_waker(
+                    Arc::downgrade(&in_flight.woken),
+                    future_ctx.waker(),
+                    owner,
+                    ready_futures.clone(),
+                );
                 let mut ctx = Context::from_waker(&waker);
                 if let Poll::Ready(()) = in_flight.future.as_mut().poll(&mut ctx) {
                     update.effect.in_flight = None;
@@ -157,6 +168,12 @@ impl ReactiveScope {
             // Phase 3: push the effect back — brief borrow.
             if let Some(c) = self.0.borrow_mut().components.get_mut(update.component_id) {
                 c.push_effect(update.effect);
+            } else {
+                dirty_signals.update_subscriptions(
+                    owner,
+                    &update.effect.signal_accessed,
+                    &Default::default(),
+                );
             }
         }
 
@@ -168,7 +185,11 @@ impl ReactiveScope {
             if !self.0.borrow().components.contains_key(owner) {
                 continue;
             }
-            tracking.signals.take();
+            dirty_signals.update_subscriptions(
+                owner,
+                &tracking.signals.take(),
+                &Default::default(),
+            );
             (tracking.on_signal_changed.borrow_mut())();
         }
     }

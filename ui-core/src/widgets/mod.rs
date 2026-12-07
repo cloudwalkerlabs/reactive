@@ -48,7 +48,9 @@ pub use list_diff::{DiffOp, DiffResult, ListUpdate, diff, sequential_updates};
 pub use list_state::{ListState, ScrollAlign};
 pub use modifier::*;
 pub use native::*;
-pub use platform::Platform;
+pub use platform::{APP_LIFECYCLE, AppLifecycle, Platform};
+#[cfg(any(feature = "android", feature = "uikit"))]
+pub(crate) use platform::{HostLifecycle, MobileLifecycle};
 pub use progress_indicator::ProgressIndicator;
 pub use slider::Slider;
 pub use stack::*;

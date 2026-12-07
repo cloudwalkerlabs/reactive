@@ -28,6 +28,7 @@ android {
 }
 
 dependencies {
+    api("androidx.activity:activity:1.10.1")
     // `List` is a RecyclerView; apps get it through this library.
     api("androidx.recyclerview:recyclerview:1.4.0")
 }

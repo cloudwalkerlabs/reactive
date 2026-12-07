@@ -1,5 +1,9 @@
 # Getting Started
 
+An app that needs to keep signals or resources across Android Activity recreation or iOS scene reconnection can declare `reactive::app!(state = setup_state, view = setup_view)`. Put long-lived state in contexts provided by `setup_state` and build native views in `setup_view`. Read `APP_LIFECYCLE` from the prelude for `Active`, `Inactive`, and `Background` transitions. On mobile, the view sees its own host's state and shared app state sees the most active host.
+
+To embed a subtree, use `reactive::platform::appkit::mount_view` with an `NSView`, `reactive::platform::uikit::mount_view` with a `UIView` (including an existing controller's view), or `reactive::platform::android::mount_view` with the host Activity and a `ContentFrame` around its `FrameLayout`. Call from the native main thread and keep the returned `MountedView` until the host removes the content. Embedded hosts can forward their lifecycle with `MountedView::set_lifecycle`.
+
 An app is one Rust library crate. `cargo reactive` builds it for desktop, Android and iOS. The Gradle and Xcode projects are generated for you and kept out of the way.
 
 ## Install

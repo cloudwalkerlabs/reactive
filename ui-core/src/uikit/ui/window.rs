@@ -90,6 +90,30 @@ struct WindowViewRegistry {
     current_view: StoredSignal<Option<(Retained<UIView>, Modifier)>>,
 }
 
+pub use crate::apple::app_loop::MountedView;
+
+/// Mounts a reactive subtree inside a native UIView, such as the view of an
+/// existing UIViewController. Call on the main thread.
+pub fn mount_view(parent: &UIView, setup: impl FnOnce(&mut SetupContext)) -> MountedView {
+    let mtm = MainThreadMarker::new().expect("mount_view must run on the main thread");
+    let host = RootView::new(mtm);
+    host.setFrame(parent.bounds());
+    host.setAutoresizingMask(
+        objc2_ui_kit::UIViewAutoresizing::FlexibleWidth
+            | objc2_ui_kit::UIViewAutoresizing::FlexibleHeight,
+    );
+    parent.addSubview(&host);
+    MountedView::new(mtm, |ctx| {
+        ctx.on_cleanup({
+            let host = host.clone();
+            move || host.removeFromSuperview()
+        });
+        let current_view = install_registry(ctx);
+        setup(ctx);
+        bind_root_view(ctx, host, current_view);
+    })
+}
+
 impl NativeViewRegistry<Retained<UIView>> for WindowViewRegistry {
     fn update_view(&self, _component_id: ComponentId, view: Retained<UIView>, modifier: Modifier) {
         self.current_view.update(Some((view, modifier)));
@@ -137,23 +161,9 @@ impl Component for Window {
             }
         });
 
-        let current_view = ctx.create_signal(None);
-        ctx.set_static_context(
-            &super::VIEW_REGISTRY_KEY,
-            Rc::new(WindowViewRegistry {
-                current_view: current_view.clone(),
-            }) as Rc<dyn NativeViewRegistry<_>>,
-        );
-
+        let current_view = install_registry(ctx);
         ctx.boxed_child(child);
-
-        ctx.create_effect(move |_, _| {
-            let content = current_view.read().map(|(view, modifier)| {
-                let padding = modifier.get_paddings().read().unwrap_or_default();
-                (view, padding)
-            });
-            root_view.set_content(content);
-        });
+        bind_root_view(ctx, root_view, current_view);
 
         ctx.create_effect(move |_, _| {
             let title = NSString::from_str(&title.read());
@@ -161,4 +171,29 @@ impl Component for Window {
             scene.setTitle(Some(&title));
         });
     }
+}
+
+fn install_registry(ctx: &SetupContext) -> StoredSignal<Option<(Retained<UIView>, Modifier)>> {
+    let current_view = ctx.create_signal(None);
+    ctx.set_static_context(
+        &super::VIEW_REGISTRY_KEY,
+        Rc::new(WindowViewRegistry {
+            current_view: current_view.clone(),
+        }) as Rc<dyn NativeViewRegistry<_>>,
+    );
+    current_view
+}
+
+fn bind_root_view(
+    ctx: &SetupContext,
+    root_view: Retained<RootView>,
+    current_view: StoredSignal<Option<(Retained<UIView>, Modifier)>>,
+) {
+    ctx.create_effect(move |_, _| {
+        let content = current_view.read().map(|(view, modifier)| {
+            let padding = modifier.get_paddings().read().unwrap_or_default();
+            (view, padding)
+        });
+        root_view.set_content(content);
+    });
 }

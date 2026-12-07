@@ -38,12 +38,7 @@ Even values that change on every scroll frame are signals, so that an app that n
 
 ### No cost for a signal nobody reads
 
-Writing a `StoredSignal` today always costs something, read or not. `mark_dirty` (`core/src/reactive_scope/trackers.rs`) adds the signal to the dirty set and wakes the scheduler. The next `tick` (`core/src/reactive_scope/tick.rs`) then walks the whole component tree, intersecting every effect's dependencies with the dirty set. Nothing records which signals have readers. A backend that wrote the offset on every frame would therefore schedule a tick and walk the tree on every frame, even with no reader.
-
-So, in order:
-
-1. **In the scroll-state work: notify only after the first read.** The scroll callback keeps the current offset in a plain cell and saves the last nonempty position for restoration. The signal's first read sets a flag. Subsequent offset changes wake the runtime only after this flag is set, and a late reader sees the current offset immediately. The coarse signals (`first_visible`, `visible_range`, `is_scrolling`, `can_scroll_*`) notify only when their values change.
-2. **Later, separately: readers per signal in `core`.** The tick already recomputes each effect's dependency set. Diffing old against new would give a reader count per signal, and `mark_dirty` could then skip the wake for a signal with no readers. Every signal would benefit. This changes the runtime's hot path and has to account for memos, `FunctionTracker`s and resources, so it gets its own change and tests. Once it lands, the `wanted` flag can go without changing the API.
+The scroll callback stores the latest offset and only reports a change when the value differs. A late reader sees the current offset immediately. `core` tracks subscribed components per signal, so offset updates only wake the scheduler when an effect or a function tracker reads that signal. The runtime drops a dependency when the reader stops tracking it or its component is disposed.
 
 ### The offset is within the first visible item
 

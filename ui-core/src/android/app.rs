@@ -6,14 +6,17 @@
 //! never touches the JVM.
 
 use super::java::{self, JavaObject};
-use super::ui::{ACTIVITY, TICK_WAKER};
+use super::ui::{ACTIVITY, ContentFrame, TICK_WAKER, window::install_registry};
+use crate::widgets::{AppLifecycle, HostLifecycle, MobileLifecycle};
 use jni::objects::JObject;
-use jni::sys::{JNI_VERSION_1_6, jint, jlong};
+use jni::sys::{JNI_ERR, JNI_VERSION_1_6, jboolean, jint, jlong};
 use jni::{JNIEnv, JavaVM, NativeMethod};
 use reactive_core::{ComponentId, ReactiveScope, SetupContext};
+use std::cell::{OnceCell, RefCell};
 use std::ffi::{CString, c_char, c_int, c_void};
 use std::io::{PipeReader, PipeWriter, Read, Write};
 use std::os::fd::AsRawFd;
+use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::task::{Context, Wake, Waker};
@@ -50,7 +53,8 @@ unsafe extern "C" {
     fn __android_log_write(prio: c_int, tag: *const c_char, text: *const c_char) -> c_int;
 }
 
-static SETUP: OnceLock<fn(&mut SetupContext)> = OnceLock::new();
+type Setup = fn(&mut SetupContext);
+static SETUP: OnceLock<(Setup, Setup)> = OnceLock::new();
 
 /// Wake signal shared with every [`Waker`] handed out by the tick loop.
 ///
@@ -82,6 +86,83 @@ struct AppState {
     looper: *mut ALooper,
     signal: Arc<TickSignal>,
     waker: Waker,
+    lifecycle: Rc<MobileLifecycle>,
+}
+
+struct ActivityState {
+    root: ComponentId,
+    app: Rc<AppState>,
+    back: Rc<ActivityBack>,
+    lifecycle: HostLifecycle,
+}
+
+/// Owns a tree mounted in an existing Android view. Drop on the UI thread
+/// before the host view is destroyed (for example, in `onDestroyView`).
+pub struct MountedView {
+    root: ComponentId,
+    app: Rc<AppState>,
+    lifecycle: HostLifecycle,
+}
+
+impl MountedView {
+    /// Updates the lifecycle signal from the enclosing native host.
+    pub fn set_lifecycle(&self, value: AppLifecycle) {
+        self.lifecycle.update(value);
+        if value == AppLifecycle::Background {
+            tick_now(&self.app.scope, &self.app.waker);
+        }
+    }
+}
+
+impl Drop for MountedView {
+    fn drop(&mut self) {
+        self.app.scope.dispose_component(self.root);
+    }
+}
+
+/// Mounts into a FrameLayout in an existing Activity or Fragment. Call on
+/// the main thread after the host loads the library containing `android_main!`.
+pub fn mount_view(
+    activity: JavaObject,
+    parent: ContentFrame,
+    setup: impl FnOnce(&mut SetupContext),
+) -> MountedView {
+    let &(setup_state, _) = SETUP
+        .get()
+        .expect("load the app library before mounting a view");
+    let app = APP.with(|app| app.get_or_init(|| start_app(setup_state)).clone());
+    let (root, lifecycle) = app.scope.setup_child(app.root, |ctx| {
+        let lifecycle = app.lifecycle.host(ctx);
+        ctx.set_static_context(&ACTIVITY, activity);
+        install_registry(ctx, parent);
+        setup(ctx);
+        lifecycle
+    });
+    MountedView {
+        root,
+        app,
+        lifecycle,
+    }
+}
+
+type BackHandler = Box<dyn FnMut() -> bool>;
+
+struct ActivityBack {
+    activity: JavaObject,
+    handler: RefCell<Option<BackHandler>>,
+}
+
+thread_local! {
+    static APP: OnceCell<Rc<AppState>> = const { OnceCell::new() };
+    static ACTIVE_BACK: RefCell<Weak<ActivityBack>> = const { RefCell::new(Weak::new()) };
+}
+
+pub(crate) fn register_back_handler(handler: impl FnMut() -> bool + 'static) {
+    if let Some(back) = ACTIVE_BACK.with(|active| active.borrow().upgrade()) {
+        back.handler.replace(Some(Box::new(handler)));
+        back.activity
+            .call_void("enableReactiveBackHandler", "()V", &[]);
+    }
 }
 
 /// Entry point for [`android_main!`](crate::android_main). Stores the app's
@@ -91,7 +172,22 @@ struct AppState {
 /// # Safety
 /// `vm` must be the `JavaVM` pointer passed to `JNI_OnLoad`.
 pub unsafe fn on_load(vm: *mut jni::sys::JavaVM, setup: fn(&mut SetupContext)) -> jint {
+    unsafe { on_load_with_state(vm, |_| {}, setup) }
+}
+
+/// Like [`on_load`], with a process-lifetime state setup callback. Each
+/// activity mounts its view callback as a child of that state.
+///
+/// # Safety
+/// `vm` must be the `JavaVM` pointer passed to `JNI_OnLoad`.
+pub unsafe fn on_load_with_state(vm: *mut jni::sys::JavaVM, state: Setup, view: Setup) -> jint {
     install_panic_hook();
+    // Return a library-load error if the Java and Rust entry points disagree.
+    // A panic must never unwind through JNI_OnLoad.
+    std::panic::catch_unwind(|| unsafe { register_app(vm, state, view) }).unwrap_or(JNI_ERR)
+}
+
+unsafe fn register_app(vm: *mut jni::sys::JavaVM, state: Setup, view: Setup) -> jint {
     let vm = unsafe { JavaVM::from_raw(vm) }.expect("valid JavaVM");
     let mut env = vm.get_env().expect("JNI_OnLoad runs on an attached thread");
 
@@ -101,6 +197,8 @@ pub unsafe fn on_load(vm: *mut jni::sys::JavaVM, setup: fn(&mut SetupContext)) -
         &[
             ("nativeCreate", "()J", native_create as *mut c_void),
             ("nativeDestroy", "(J)V", native_destroy as *mut c_void),
+            ("nativeLifecycle", "(JI)V", native_lifecycle as *mut c_void),
+            ("nativeOnBack", "(J)Z", native_on_back as *mut c_void),
         ],
     );
     super::ui::layout::register_natives(&mut env);
@@ -109,7 +207,7 @@ pub unsafe fn on_load(vm: *mut jni::sys::JavaVM, setup: fn(&mut SetupContext)) -
     super::ui::text_input::register_natives(&mut env);
 
     java::init_vm(vm);
-    let _ = SETUP.set(setup);
+    let _ = SETUP.set((state, view));
     JNI_VERSION_1_6
 }
 
@@ -134,9 +232,31 @@ pub(crate) fn register(
 }
 
 extern "system" fn native_create(env: JNIEnv, activity: JObject) -> jlong {
-    let setup = SETUP.get().expect("android_main! setup function");
+    let &(setup_state, setup_view) = SETUP.get().expect("android_main! setup function");
     let activity = JavaObject::new(&env, &activity);
+    let app = APP.with(|app| app.get_or_init(|| start_app(setup_state)).clone());
+    let back = Rc::new(ActivityBack {
+        activity: activity.clone(),
+        handler: RefCell::new(None),
+    });
+    let (root, lifecycle) = app.scope.setup_child(app.root, |ctx| {
+        let lifecycle = app.lifecycle.host(ctx);
+        ctx.set_static_context(&ACTIVITY, activity);
+        ctx.set_static_context(&TICK_WAKER, app.waker.clone());
+        let previous = ACTIVE_BACK.with(|active| active.replace(Rc::downgrade(&back)));
+        setup_view(ctx);
+        ACTIVE_BACK.with(|active| active.replace(previous));
+        lifecycle
+    });
+    Box::into_raw(Box::new(ActivityState {
+        root,
+        app,
+        back,
+        lifecycle,
+    })) as jlong
+}
 
+fn start_app(setup: Setup) -> Rc<AppState> {
     let (reader, writer) = std::io::pipe().expect("create tick pipe");
     let signal = Arc::new(TickSignal {
         scheduled: AtomicBool::new(false),
@@ -148,8 +268,8 @@ extern "system" fn native_create(env: JNIEnv, activity: JObject) -> jlong {
 
     let scope = ReactiveScope::default();
     let mut ctx = SetupContext::new_root(&scope);
-    ctx.set_static_context(&ACTIVITY, activity);
     ctx.set_static_context(&TICK_WAKER, waker.clone());
+    let lifecycle = MobileLifecycle::new(&ctx);
     setup(&mut ctx);
 
     let looper = unsafe { ALooper_forThread() };
@@ -162,39 +282,88 @@ extern "system" fn native_create(env: JNIEnv, activity: JObject) -> jlong {
     let fd = signal.reader.as_raw_fd();
     waker.wake_by_ref();
 
-    let state = Box::into_raw(Box::new(AppState {
+    let state = Rc::new(AppState {
         scope,
         root: ctx.component_id(),
         looper,
         waker,
         signal,
-    }));
+        lifecycle,
+    });
 
-    unsafe {
+    let registered = unsafe {
         ALooper_addFd(
             looper,
             fd,
             ALOOPER_POLL_CALLBACK,
             ALOOPER_EVENT_INPUT,
             Some(on_tick),
-            state.cast(),
-        );
-    }
+            Rc::as_ptr(&state).cast_mut().cast(),
+        )
+    };
+    assert_eq!(registered, 1, "register reactive tick pipe with ALooper");
 
-    state as jlong
+    state
+}
+
+extern "system" fn native_lifecycle(
+    _env: JNIEnv,
+    _activity: JObject,
+    handle: jlong,
+    lifecycle: jint,
+) {
+    let state = unsafe { &*(handle as *const ActivityState) };
+    let lifecycle = match lifecycle {
+        0 => AppLifecycle::Active,
+        1 => AppLifecycle::Inactive,
+        2 => AppLifecycle::Background,
+        _ => return,
+    };
+    ACTIVE_BACK.with(|active| {
+        let mut active = active.borrow_mut();
+        let back = Rc::downgrade(&state.back);
+        if lifecycle == AppLifecycle::Active {
+            *active = back;
+        } else if active.ptr_eq(&back) {
+            *active = Weak::new();
+        }
+    });
+    state.lifecycle.update(lifecycle);
+    if lifecycle == AppLifecycle::Background {
+        let app = state.app.clone();
+        tick_now(&app.scope, &app.waker);
+    }
+}
+
+extern "system" fn native_on_back(_env: JNIEnv, _activity: JObject, handle: jlong) -> jboolean {
+    let back = unsafe { &*(handle as *const ActivityState) }.back.clone();
+    let Some(mut handler) = back.handler.take() else {
+        return 0;
+    };
+    let handled = handler();
+    // A running callback can replace itself. Keep that replacement.
+    if back.handler.borrow().is_none() {
+        back.handler.replace(Some(handler));
+    }
+    handled.into()
 }
 
 extern "system" fn native_destroy(_env: JNIEnv, _activity: JObject, handle: jlong) {
-    let state = unsafe { Box::from_raw(handle as *mut AppState) };
-    unsafe {
-        ALooper_removeFd(state.looper, state.signal.reader.as_raw_fd());
-        ALooper_release(state.looper);
+    let state = unsafe { Box::from_raw(handle as *mut ActivityState) };
+    state.app.scope.dispose_component(state.root);
+}
+
+impl Drop for AppState {
+    fn drop(&mut self) {
+        unsafe {
+            ALooper_removeFd(self.looper, self.signal.reader.as_raw_fd());
+            ALooper_release(self.looper);
+        }
     }
-    state.scope.dispose_component(state.root);
 }
 
 unsafe extern "C" fn on_tick(_fd: c_int, _events: c_int, data: *mut c_void) -> c_int {
-    let state = unsafe { &mut *(data as *mut AppState) };
+    let state = unsafe { &*(data as *const AppState) };
 
     let mut byte = [0u8; 1];
     let _ = (&state.signal.reader).read_exact(&mut byte);
