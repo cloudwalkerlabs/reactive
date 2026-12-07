@@ -81,7 +81,7 @@ The layout model is the heart of the framework, so it comes before widget breadt
 
 ## Phase 4: Production app foundations
 
-Everything needed to build and ship a real multi-screen app rather than single-screen demos. Research docs capture the proposed Rust APIs, platform mappings and repo integration details.
+Everything needed to build and ship a real multi-screen app rather than single-screen demos. Research docs capture the proposed Rust APIs, platform mappings and repo integration details. See the [Phase 4 handoff](./phase-4-handoff.md) for validation and remaining work.
 
 - [x] **Forms, focus and everyday controls** ([forms-and-interaction.md](./forms-and-interaction.md)):
   - [x] `TextInput` placeholder, enabled and read-only state on all five backends.
@@ -101,7 +101,8 @@ Everything needed to build and ship a real multi-screen app rather than single-s
 - [ ] **Navigation, modals and multi-screen flows** ([navigation-and-modals.md](./navigation-and-modals.md)):
   - [x] Shared `HostedView` primitive (generalizing `ListRow`'s private-registry host) for mounting and disposing subtrees.
   - [x] App-owned `NavStack<R>` route state.
-  - [ ] `NavigationStack` (with iOS interactive swipe-back and Android back-handler integration) and `TabView`.
+  - [x] `NavigationStack` with iOS interactive swipe-back and Android back-handler integration.
+  - [ ] `TabView` native implementations are in the draft. Native selection and state retention validation are pending.
   - [ ] Transient native surfaces: `Alert`, `Sheet` / bottom sheet, context menus, and desktop secondary `Window` close-request hooks.
 - [ ] **Accessibility, localization and app testing** ([production-readiness.md](./production-readiness.md)):
   - `Accessibility` metadata (`label`, `hint`, `role`, `hidden`) on `NativeView` for VoiceOver, TalkBack and AT-SPI.

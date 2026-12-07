@@ -1,0 +1,17 @@
+# Phase 4 handoff
+
+Continue on the `phase-4-production-foundations` branch in [draft PR #33](https://github.com/simophin/reactive/pull/33). The branch started from `master` at `310fa03`. The [roadmap](roadmap.md) records feature status. Keep the PR in draft, commit milestones incrementally, and attach native screenshots as the work lands.
+
+## Checkpoint
+
+- **Forms complete.** The branch includes focus, edit access modes, placeholders, single-line text and submit, secure entry, Toggle, Divider, Picker, Pressable, and ScrollView. The PR has form and widget screenshots from Android, UIKit, AppKit, GTK on macOS, and Windows 11 WinUI. Android smoke tests covered app-driven and native updates, scrolling, text submit, and masking.
+- **Styling and insets complete.** The branch includes semantic colors, reactive appearance, label and image styling, button roles, and native Flex and Stack surfaces. All five backends rendered the styled demo. Android and UIKit reported a positive keyboard overlap after the soft keyboard opened and zero after it closed. Both have screenshots in the PR. Android and UIKit also switched between light and dark in the running demo.
+- **Navigation stack implemented.** `HostedView` retains each route subtree. The shared `NavStack` owns route state. `83e1657` adds `NavigationStack` and `examples/navigation-demo`. Android hardware back, UIKit edge-swipe pop, and app-driven pop preserved the home screen's counter in native tests. AppKit and GTK compiled. WinUI built and rendered on Windows 11 through SSH. Desktop push/pop runtime coverage and UIKit cancelled-swipe coverage are pending.
+- **TabView checkpoint.** The branch has the native implementations and public API. Rust compiled for Android, UIKit, AppKit, GTK and WinUI. Native tab selection, initial selection, app-driven selection, and state retention still need to be exercised. The Android Java tab helper still needs a Gradle build. Start by adding tabs to the navigation demo and checking these paths on all five backends. Keep the roadmap's TabView checkbox open until validation is done.
+- **Remaining Phase 4 work.** Implement native alerts, sheets, context menus, and desktop secondary window close-request hooks. Then implement native accessibility metadata, locale and Taffy RTL, and the headless MockPlatform and TestHarness. Re-run platform validation and update the PR summary and screenshots before handing the completed phase back for review.
+
+## Resuming platform validation
+
+- Use the configured GitHub identity from the repository's `.envrc`. Verify the login before writes. Screenshots in the PR reference immutable commits on `pr-assets`; application sources stay on the Phase 4 branch.
+- Use `cargo fmt --all --check`, `cargo test --workspace`, and the platform demo entry points. The Android emulator smoke scripts and iOS Maestro flows, when available in the original workspace, are in the system temporary directory under the `reactive-phase4-` prefix. The original run used a disposable AVD for Android, an iPhone 17 simulator for UIKit, and both AppKit and GTK natively on macOS.
+- Use the Windows 11 SSH host specified by the user for native WinUI validation. The original run staged a source archive on that host and used a temporary interactive scheduled task to run the demo while retrieving its screenshot through SSH. The debug WinUI screenshot hook accepts `REACTIVE_WINUI_SCREENSHOT`. Preserve other work and remove task-specific staging when validation ends.
