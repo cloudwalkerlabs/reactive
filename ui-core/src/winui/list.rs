@@ -602,6 +602,161 @@ impl ViewportModel {
     }
 }
 
+/// Coordinates [`ViewportModel`] with the host's layout passes, `ViewChanged`
+/// events, and post-layout `DispatcherQueue` flushes.
+///
+/// Kept pure (no WinUI handles) so the full host lifecycle—including
+/// intermediate `ViewChanged` → measure/arrange → dispatcher flush during an
+/// animated `ChangeView`—is directly unit-testable.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ProgrammaticMove {
+    target: f64,
+    animated: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct ViewChangedEffect {
+    ranges: RealizationSet,
+    schedule_reconcile: bool,
+}
+
+struct ScrollCoordinator {
+    model: ViewportModel,
+    layout_dirty: bool,
+    pending_reconcile: bool,
+    /// Set while a native `ChangeView` we initiated is in flight. While an
+    /// animated move is awaiting its final `ViewChanged(is_intermediate=false)`,
+    /// intermediate layout passes and flushes do not issue a second move.
+    programmatic_move: Option<ProgrammaticMove>,
+}
+
+impl ScrollCoordinator {
+    fn new(initial_reconcile: bool) -> Self {
+        Self {
+            model: ViewportModel::new(),
+            layout_dirty: true,
+            pending_reconcile: initial_reconcile,
+            programmatic_move: None,
+        }
+    }
+
+    fn on_data_updated(&mut self, old_indices: &[Option<usize>], content_changed: &[bool]) {
+        self.model.remap(old_indices, content_changed);
+        self.layout_dirty = true;
+    }
+
+    fn on_scroll_signal(&mut self) -> bool {
+        self.pending_reconcile = true;
+        !self.layout_dirty
+    }
+
+    fn on_measure_begin(&self, offset: f32, viewport: f32) -> RealizationSet {
+        self.model.realization_set(offset, viewport)
+    }
+
+    fn on_measure_end(&mut self, measured: &[(usize, f32)]) -> f32 {
+        let prev_estimate = self.model.estimated;
+        self.model.record_measurements(measured);
+        if (self.model.estimated - prev_estimate).abs() > 0.5
+            && self.model.anchor.is_some()
+            && self.programmatic_move.is_none()
+        {
+            self.pending_reconcile = true;
+        }
+        self.model.total_extent()
+    }
+
+    fn on_arrange_end(&mut self) -> bool {
+        self.layout_dirty = false;
+        self.pending_reconcile && !self.awaiting_animation_completion()
+    }
+
+    fn awaiting_animation_completion(&self) -> bool {
+        self.programmatic_move.is_some_and(|m| m.animated)
+    }
+
+    fn on_view_changed(
+        &mut self,
+        offset: f64,
+        viewport: f64,
+        is_intermediate: bool,
+    ) -> ViewChangedEffect {
+        let was_programmatic = self.programmatic_move.is_some();
+        if let Some(mv) = self.programmatic_move {
+            if !is_intermediate || (!mv.animated && (offset - mv.target).abs() <= 1.0) {
+                self.programmatic_move = None;
+            }
+        }
+
+        if !was_programmatic {
+            self.model.on_user_scroll(offset, viewport);
+        }
+
+        let ranges = self.model.realization_set(offset as f32, viewport as f32);
+        let schedule_reconcile = if is_intermediate {
+            false
+        } else if self.model.has_active_request() {
+            self.pending_reconcile = true;
+            true
+        } else {
+            false
+        };
+
+        ViewChangedEffect {
+            ranges,
+            schedule_reconcile,
+        }
+    }
+
+    fn on_flush(
+        &mut self,
+        current_offset: f64,
+        viewport: f64,
+        max_offset: f64,
+        new_request: Option<ScrollRequest>,
+    ) -> ReconcileAction {
+        if self.layout_dirty {
+            return ReconcileAction::Settled;
+        }
+        if self.model.len() == 0 {
+            self.pending_reconcile = false;
+            self.programmatic_move = None;
+            return ReconcileAction::Settled;
+        }
+        if viewport <= 0.0 {
+            return ReconcileAction::Settled;
+        }
+
+        if let Some(req) = new_request {
+            self.programmatic_move = None;
+            self.model.set_request(req);
+        } else if self.awaiting_animation_completion() {
+            // An animated native `ChangeView` is still in flight; wait for its
+            // final `ViewChanged(is_intermediate = false)` before reconciling.
+            return ReconcileAction::Settled;
+        }
+
+        let action = self.model.reconcile(current_offset, viewport, max_offset);
+        match action {
+            ReconcileAction::Settled => {
+                self.pending_reconcile = false;
+            }
+            ReconcileAction::MeasureDestination => {
+                self.layout_dirty = true;
+                self.pending_reconcile = true;
+            }
+            ReconcileAction::ScrollTo { target, animated } => {
+                // Clear `pending_reconcile` once the move is issued; any
+                // follow-up reconciliation waits until native `ViewChanged`
+                // finishes (`!is_intermediate`).
+                self.pending_reconcile = false;
+                self.programmatic_move = Some(ProgrammaticMove { target, animated });
+            }
+        }
+        action
+    }
+}
+
 // --- Native WinUI Panel host -------------------------------------------------
 
 struct RowSlot<I: 'static> {
@@ -618,23 +773,14 @@ struct ListPanelState<I: 'static, Comp: ListComparator<I> + 'static> {
     scroll_viewer: RefCell<Option<ScrollViewer>>,
     panel: RefCell<Option<Panel>>,
     items: RefCell<ListItems<I>>,
-    model: RefCell<ViewportModel>,
+    coord: RefCell<ScrollCoordinator>,
     /// Currently realized rows, keyed by item index.
     active_rows: RefCell<BTreeMap<usize, RowSlot<I>>>,
     /// Detached rows available for reuse when scrolling.
     recycle_pool: RefCell<Vec<RowSlot<I>>>,
     scroll: Option<Rc<ListScroll>>,
-    /// `true` after a data change until `ArrangeOverride` lays out the updated
-    /// items, so scroll requests are not consumed against stale extents.
-    layout_dirty: Cell<bool>,
-    /// `true` while a post-layout reconciliation is needed once `ScrollViewer`
-    /// publishes its updated scrollable extent.
-    pending_reconcile: Cell<bool>,
     reconcile_scheduled: Cell<bool>,
     flush_cb_id: Cell<Option<usize>>,
-    /// Non-`None` while a programmatic `ChangeView` we initiated is in flight,
-    /// so its `ViewChanged` callbacks don't overwrite the anchor as user input.
-    programmatic_target: Cell<Option<f64>>,
 }
 
 impl<I: Clone + 'static, Comp: ListComparator<I> + 'static> ListPanelState<I, Comp> {
@@ -745,7 +891,6 @@ impl<I: Clone + 'static, Comp: ListComparator<I> + 'static> ListPanelState<I, Co
     }
 
     fn schedule_reconcile(&self) {
-        self.pending_reconcile.set(true);
         if self.reconcile_scheduled.replace(true) {
             return;
         }
@@ -768,58 +913,38 @@ impl<I: Clone + 'static, Comp: ListComparator<I> + 'static> ListPanelState<I, Co
 
     fn flush_reconcile(&self) {
         self.reconcile_scheduled.set(false);
-        if self.layout_dirty.get() {
-            return;
-        }
         self.reconcile_viewport();
     }
 
     fn reconcile_viewport(&self) {
-        if self.layout_dirty.get() {
-            return;
-        }
-        let count = self.model.borrow().len();
-        if count == 0 {
-            self.pending_reconcile.set(false);
-            return;
-        }
         let (current_offset, viewport, max_offset) = self.scroll_metrics();
-        if viewport <= 0.0 {
-            return;
-        }
+        let count = self.coord.borrow().model.len();
+        let new_request = if count > 0 && viewport > 0.0 && !self.coord.borrow().layout_dirty {
+            self.scroll
+                .as_ref()
+                .and_then(|scroll| scroll.take_request(count))
+        } else {
+            None
+        };
 
-        // Consume any newly queued `scroll_to` / restore request into the
-        // unified anchor model before reconciling.
-        if let Some(scroll) = &self.scroll
-            && let Some(req) = scroll.take_request(count)
-        {
-            self.programmatic_target.set(None);
-            self.model.borrow_mut().set_request(req);
-        }
-
-        let action = self
-            .model
-            .borrow_mut()
-            .reconcile(current_offset, viewport, max_offset);
+        let action =
+            self.coord
+                .borrow_mut()
+                .on_flush(current_offset, viewport, max_offset, new_request);
 
         match action {
-            ReconcileAction::Settled => {
-                self.pending_reconcile.set(false);
-            }
+            ReconcileAction::Settled => {}
             ReconcileAction::MeasureDestination => {
                 let ranges = self
-                    .model
+                    .coord
                     .borrow()
-                    .realization_set(current_offset as f32, viewport as f32);
+                    .on_measure_begin(current_offset as f32, viewport as f32);
                 self.realize_set(&ranges);
-                self.layout_dirty.set(true);
-                self.pending_reconcile.set(true);
                 if let Some(panel) = self.panel.borrow().as_ref() {
                     super::ignore_error(panel.InvalidateMeasure());
                 }
             }
             ReconcileAction::ScrollTo { target, animated } => {
-                self.programmatic_target.set(Some(target));
                 if let Ok(boxed) =
                     PropertyValue::CreateDouble(target).and_then(|v| v.cast::<IReference<f64>>())
                 {
@@ -837,47 +962,22 @@ impl<I: Clone + 'static, Comp: ListComparator<I> + 'static> ListPanelState<I, Co
                         }
                     }
                 }
-                if !self.model.borrow().has_active_request() {
-                    self.pending_reconcile.set(false);
-                }
             }
         }
     }
 
     fn on_view_changed(&self, is_intermediate: bool) {
         let (offset, viewport, _) = self.scroll_metrics();
+        let effect = self
+            .coord
+            .borrow_mut()
+            .on_view_changed(offset, viewport, is_intermediate);
 
-        let is_programmatic = self.programmatic_target.get().is_some_and(|target| {
-            if !is_intermediate || (offset - target).abs() <= 1.0 {
-                self.programmatic_target.set(None);
-                true
-            } else {
-                // Still animating towards our programmatic target.
-                true
-            }
-        });
-
-        if !is_programmatic {
-            // Genuine user scroll: anchor the viewport to the item currently at
-            // the leading edge so measuring newly realized rows cannot jump the
-            // viewport to a different item when estimates shift.
-            self.model.borrow_mut().on_user_scroll(offset, viewport);
-        }
-
-        let ranges = self
-            .model
-            .borrow()
-            .realization_set(offset as f32, viewport as f32);
-        if self.realize_set(&ranges) {
-            // Do not interrupt an in-flight animated scroll with a reconcile
-            // mid-flight; wait until `!is_intermediate`.
-            if !is_intermediate || !self.model.borrow().has_active_request() {
-                self.pending_reconcile.set(true);
-            }
+        if self.realize_set(&effect.ranges) {
             if let Some(panel) = self.panel.borrow().as_ref() {
                 super::ignore_error(panel.InvalidateMeasure());
             }
-        } else if !is_intermediate && self.model.borrow().has_active_request() {
+        } else if effect.schedule_reconcile {
             self.schedule_reconcile();
         }
         self.report_scroll(is_intermediate);
@@ -891,7 +991,7 @@ impl<I: Clone + 'static, Comp: ListComparator<I> + 'static> ListPanelState<I, Co
             return;
         }
         let (offset, viewport, scrollable) = self.scroll_metrics();
-        let (range, item_offset) = self.model.borrow().visible_rows(offset, viewport);
+        let (range, item_offset) = self.coord.borrow().model.visible_rows(offset, viewport);
         let back = offset > 0.5;
         let forward = scrollable > 0.5 && offset < scrollable - 0.5;
         scroll.report(range, item_offset, is_scrolling, back, forward);
@@ -917,14 +1017,13 @@ impl<I: Clone + 'static, Comp: ListComparator<I> + 'static> PanelLayout
     fn measure(&self, available: WinSize) -> WinSize {
         let (offset, viewport, _) = self.scroll_metrics();
         let ranges = self
-            .model
+            .coord
             .borrow()
-            .realization_set(offset as f32, viewport as f32);
+            .on_measure_begin(offset as f32, viewport as f32);
         self.realize_set(&ranges);
 
         let mut max_cross = 0.0f32;
         let mut measured = Vec::new();
-        let prev_estimate = self.model.borrow().estimated;
 
         match self.orientation {
             ListOrientation::Vertical => {
@@ -956,15 +1055,7 @@ impl<I: Clone + 'static, Comp: ListComparator<I> + 'static> PanelLayout
                     }
                 }
 
-                let mut model = self.model.borrow_mut();
-                model.record_measurements(&measured);
-                if (model.estimated - prev_estimate).abs() > 0.5
-                    && model.anchor.is_some()
-                    && self.programmatic_target.get().is_none()
-                {
-                    self.pending_reconcile.set(true);
-                }
-                let total_h = model.total_extent();
+                let total_h = self.coord.borrow_mut().on_measure_end(&measured);
                 let width = if available.Width.is_finite() {
                     available.Width.max(0.0)
                 } else {
@@ -1004,15 +1095,7 @@ impl<I: Clone + 'static, Comp: ListComparator<I> + 'static> PanelLayout
                     }
                 }
 
-                let mut model = self.model.borrow_mut();
-                model.record_measurements(&measured);
-                if (model.estimated - prev_estimate).abs() > 0.5
-                    && model.anchor.is_some()
-                    && self.programmatic_target.get().is_none()
-                {
-                    self.pending_reconcile.set(true);
-                }
-                let total_w = model.total_extent();
+                let total_w = self.coord.borrow_mut().on_measure_end(&measured);
                 let height = if available.Height.is_finite() {
                     available.Height.max(0.0)
                 } else {
@@ -1029,12 +1112,12 @@ impl<I: Clone + 'static, Comp: ListComparator<I> + 'static> PanelLayout
     fn arrange(&self, final_size: WinSize) -> WinSize {
         let placements: Vec<_> = {
             let active = self.active_rows.borrow();
-            let model = self.model.borrow();
+            let coord = self.coord.borrow();
             active
                 .iter()
                 .filter_map(|(&idx, slot)| {
                     let view = slot.view.as_ref()?.clone();
-                    let (start, end) = model.item_span(idx);
+                    let (start, end) = coord.model.item_span(idx);
                     let extent = (end - start).max(0.0);
                     let rect = match self.orientation {
                         ListOrientation::Vertical => Rect {
@@ -1059,11 +1142,9 @@ impl<I: Clone + 'static, Comp: ListComparator<I> + 'static> PanelLayout
             super::ignore_error(view.Arrange(rect));
         }
 
-        self.layout_dirty.set(false);
+        let should_reconcile = self.coord.borrow_mut().on_arrange_end();
         self.report_scroll(false);
-        // Reconcile the anchored viewport offset after `ScrollViewer` finishes
-        // its own Arrange pass and publishes the new scrollable extent.
-        if self.pending_reconcile.get() {
+        if should_reconcile {
             self.schedule_reconcile();
         }
         final_size
@@ -1198,15 +1279,12 @@ fn setup_list<L, I, Comp>(
         scroll_viewer: RefCell::new(Some(scroll_viewer.clone())),
         panel: RefCell::new(None),
         items: RefCell::new(ListItems::default()),
-        model: RefCell::new(ViewportModel::new()),
+        coord: RefCell::new(ScrollCoordinator::new(has_scroll)),
         active_rows: RefCell::new(BTreeMap::new()),
         recycle_pool: RefCell::new(Vec::new()),
         scroll: scroll.clone(),
-        layout_dirty: Cell::new(true),
-        pending_reconcile: Cell::new(has_scroll),
         reconcile_scheduled: Cell::new(false),
         flush_cb_id: Cell::new(None),
-        programmatic_target: Cell::new(None),
     });
 
     let panel = create_panel(ctx, panel_state.clone());
@@ -1298,11 +1376,10 @@ fn setup_list<L, I, Comp>(
             }
 
             panel_state
-                .model
+                .coord
                 .borrow_mut()
-                .remap(&old_indices, &content_changed);
+                .on_data_updated(&old_indices, &content_changed);
             *panel_state.active_rows.borrow_mut() = next_active;
-            panel_state.layout_dirty.set(true);
             drop(new_items);
 
             super::ignore_error(panel.InvalidateMeasure());
@@ -1318,8 +1395,7 @@ fn setup_list<L, I, Comp>(
         let panel_state = Rc::clone(&panel_state);
         ctx.create_effect(move |_, _| {
             scroll.watch();
-            panel_state.pending_reconcile.set(true);
-            if !panel_state.layout_dirty.get() {
+            if panel_state.coord.borrow_mut().on_scroll_signal() {
                 panel_state.schedule_reconcile();
             }
         });
@@ -1514,5 +1590,84 @@ mod tests {
                 animated: false,
             }
         );
+    }
+
+    #[test]
+    fn coordinator_waits_for_animation_completion_across_intermediate_layout_and_flush() {
+        let mut coord = ScrollCoordinator::new(false);
+        let viewport = 480.0;
+        let row_h = 40.0;
+
+        // Initial 2,000-row mount + first layout pass.
+        let initial_indices = vec![None; 2_000];
+        let unchanged = vec![false; 2_000];
+        coord.on_data_updated(&initial_indices, &unchanged);
+        let ranges = coord.on_measure_begin(0.0, viewport as f32);
+        let measured: Vec<_> = ranges.iter().map(|i| (i, row_h)).collect();
+        coord.on_measure_end(&measured);
+        assert!(!coord.on_arrange_end());
+
+        // App calls scroll_to(1000, Start, animated = true).
+        assert!(coord.on_scroll_signal());
+        let req = ScrollRequest {
+            index: 1_000,
+            align: ScrollAlign::Start,
+            animated: true,
+            offset: 0.0,
+        };
+        let max_offset = (coord.model.total_extent() as f64 - viewport).max(0.0);
+        assert_eq!(
+            coord.on_flush(0.0, viewport, max_offset, Some(req)),
+            ReconcileAction::MeasureDestination
+        );
+
+        // Destination pre-measurement pass (keeps source rows + probes destination).
+        let prep_ranges = coord.on_measure_begin(0.0, viewport as f32);
+        assert!(prep_ranges.contains(0) && prep_ranges.contains(1_000));
+        let measured: Vec<_> = prep_ranges.iter().map(|i| (i, row_h)).collect();
+        coord.on_measure_end(&measured);
+        assert!(coord.on_arrange_end());
+
+        // Flush issues the first actual animated move to 40,000 DIP.
+        let max_offset = (coord.model.total_extent() as f64 - viewport).max(0.0);
+        let target = coord.model.item_span(1_000).0 as f64;
+        assert_eq!(
+            coord.on_flush(0.0, viewport, max_offset, None),
+            ReconcileAction::ScrollTo {
+                target,
+                animated: true,
+            }
+        );
+
+        // Intermediate ViewChanged at 20,000 DIP realizes rows 500..512 and
+        // triggers a measure/arrange pass. Neither arrange nor a dispatcher
+        // flush may issue a second native move while the animation is in flight.
+        let mid_offset = 20_000.0;
+        let mid_effect = coord.on_view_changed(mid_offset, viewport, true);
+        assert!(mid_effect.ranges.contains(500) && mid_effect.ranges.contains(511));
+        assert!(!mid_effect.schedule_reconcile);
+
+        let mid_ranges = coord.on_measure_begin(mid_offset as f32, viewport as f32);
+        let mid_measured: Vec<_> = mid_ranges.iter().map(|i| (i, row_h)).collect();
+        coord.on_measure_end(&mid_measured);
+        assert!(
+            !coord.on_arrange_end(),
+            "arrange during in-flight animation must not schedule a reconcile"
+        );
+        assert_eq!(
+            coord.on_flush(mid_offset, viewport, max_offset, None),
+            ReconcileAction::Settled,
+            "flush during in-flight animation must not snap with a second ChangeView"
+        );
+
+        // Final ViewChanged(is_intermediate = false) arrives when animation lands.
+        let final_effect = coord.on_view_changed(target, viewport, false);
+        assert!(final_effect.ranges.contains(1_000));
+        assert!(final_effect.schedule_reconcile);
+        assert_eq!(
+            coord.on_flush(target, viewport, max_offset, None),
+            ReconcileAction::Settled
+        );
+        assert!(!coord.model.has_active_request());
     }
 }
