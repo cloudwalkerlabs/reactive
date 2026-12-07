@@ -2,7 +2,7 @@
 
 Where the project stands and what comes next, in priority order. Tick items off as they land, and add new findings to the right phase. Backend-specific detail lives in the backend docs: [android.md](./android.md) and [text-editing-research.md](./text-editing-research.md).
 
-_Last reviewed 2026-12-07, after Phase 3 runtime and platform hardening._
+_Last reviewed 2026-12-08, after Phase 4 native navigation and overlay validation._
 
 ## Where we are
 
@@ -81,7 +81,13 @@ The layout model is the heart of the framework, so it comes before widget breadt
 
 ## Phase 4: Production app foundations
 
-Everything needed to build and ship a real multi-screen app rather than single-screen demos. Research docs capture the proposed Rust APIs, platform mappings and repo integration details. See the [Phase 4 handoff](./phase-4-handoff.md) for validation and remaining work.
+[PR #33](https://github.com/simophin/reactive/pull/33) merged the production app foundations and records native screenshots from all five backends.
+
+Native interaction checks used `navigation-demo`:
+
+- On AppKit, GTK, and Windows 11 WinUI, the home counter stayed at 1 after pushing Details and popping Home, and again after switching to Settings and back. Cancelling an alert and dismissing a sheet both updated the Settings action label.
+- On the iPhone 17 simulator (iOS 26.4), UIKit reported a cancelled interactive pop after a short edge swipe. Details stayed visible. A completed edge swipe returned to Home with the counter at 1, as did the demo’s Return home button. The alert, sheet, and long-press context menu each updated the action label.
+- The Android emulator checks recorded in PR #33 covered hardware Back, app-driven and native tab switching with retained state, and native alert presentation and dismissal.
 
 - [x] **Forms, focus and everyday controls** ([forms-and-interaction.md](./forms-and-interaction.md)):
   - [x] `TextInput` placeholder, enabled and read-only state on all five backends.
