@@ -12,6 +12,9 @@ pub trait TextInput: Component + WithModifier + Sized + 'static {
 
     fn font_size(self, size: impl Signal<Value = f64> + 'static) -> Self;
 
+    /// Shows a hint while the editor is empty without changing its contents.
+    fn placeholder(self, placeholder: impl Signal<Value = String> + 'static) -> Self;
+
     /// Connects app-owned keyboard focus to this input.
     fn focus(self, focus: FocusHandle) -> Self;
 

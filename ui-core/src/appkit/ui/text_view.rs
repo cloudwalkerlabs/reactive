@@ -19,16 +19,20 @@ use crate::widgets::{
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
-use objc2_app_kit::{NSFont, NSTextDelegate, NSTextInputClient, NSTextView, NSTextViewDelegate};
-use objc2_foundation::{NSNotification, NSObjectProtocol, NSRange, NSString};
+use objc2_app_kit::{
+    NSColor, NSFont, NSFontAttributeName, NSForegroundColorAttributeName, NSTextDelegate,
+    NSTextInputClient, NSTextView, NSTextViewDelegate,
+};
+use objc2_foundation::{NSDictionary, NSNotification, NSObjectProtocol, NSRange, NSRect, NSString};
 use reactive_core::{Component, SetupContext, Signal};
-use std::cell::{Cell, OnceCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::ops::Range;
 
 pub struct TextInput {
     editor: TextEditor,
     font_size: Option<Box<dyn Signal<Value = f64>>>,
     focus: Option<FocusHandle>,
+    placeholder: Option<Box<dyn Signal<Value = String>>>,
     enabled: Option<Box<dyn Signal<Value = bool>>>,
     read_only: Option<Box<dyn Signal<Value = bool>>>,
     modifier: Modifier,
@@ -50,6 +54,7 @@ struct Shared {
 struct Ivars {
     shared: OnceCell<Shared>,
     report_focus: OnceCell<Box<dyn Fn(bool)>>,
+    placeholder: RefCell<Option<Retained<NSString>>>,
 }
 
 define_class!(
@@ -62,6 +67,29 @@ define_class!(
     unsafe impl NSObjectProtocol for ReactiveTextView {}
 
     impl ReactiveTextView {
+        #[unsafe(method(drawRect:))]
+        fn draw_rect(&self, rect: NSRect) {
+            unsafe { let _: () = msg_send![super(self), drawRect: rect]; }
+            let placeholder = self.ivars().placeholder.borrow();
+            if let Some(placeholder) = placeholder.as_ref()
+                && self.string().is_empty()
+            {
+                let mut point = self.textContainerOrigin();
+                if let Some(container) = unsafe { self.textContainer() } {
+                    point.x += container.lineFragmentPadding();
+                }
+                let color = NSColor::placeholderTextColor();
+                let font = self.font().unwrap_or_else(|| NSFont::systemFontOfSize(NSFont::systemFontSize()));
+                let attrs = unsafe {
+                    NSDictionary::from_slices(
+                        &[NSForegroundColorAttributeName, NSFontAttributeName],
+                        &[&*color as &AnyObject, &*font as &AnyObject],
+                    )
+                };
+                unsafe { let _: () = msg_send![placeholder, drawAtPoint: point, withAttributes: &*attrs]; }
+            }
+        }
+
         #[unsafe(method(becomeFirstResponder))]
         fn become_first_responder(&self) -> bool {
             let focused = unsafe { msg_send![super(self), becomeFirstResponder] };
@@ -326,6 +354,7 @@ impl Component for TextInput {
             editor,
             font_size,
             focus,
+            placeholder,
             enabled,
             read_only,
             modifier,
@@ -381,10 +410,22 @@ impl Component for TextInput {
             });
         }
 
+        if let Some(placeholder) = placeholder {
+            let view = text_view.clone();
+            ctx.create_effect(move |_, _| {
+                let value = placeholder.read();
+                *view.ivars().placeholder.borrow_mut() =
+                    (!value.is_empty()).then(|| NSString::from_str(&value));
+                view.setNeedsDisplay(true);
+            });
+        }
+
         let view = text_view.clone();
         ctx.create_effect(move |_, _| {
             view.shared().editor.with_state(|_| ());
-            view.sync();
+            if view.sync() && view.ivars().placeholder.borrow().is_some() {
+                view.setNeedsDisplay(true);
+            }
         });
 
         ctx.on_cleanup(move || text_view.setDelegate(None));
@@ -404,10 +445,16 @@ impl crate::widgets::TextInput for TextInput {
             editor,
             font_size: None,
             focus: None,
+            placeholder: None,
             enabled: None,
             read_only: None,
             modifier: Modifier::default(),
         }
+    }
+
+    fn placeholder(mut self, placeholder: impl Signal<Value = String> + 'static) -> Self {
+        self.placeholder = Some(Box::new(placeholder));
+        self
     }
 
     fn enabled(mut self, enabled: impl Signal<Value = bool> + 'static) -> Self {

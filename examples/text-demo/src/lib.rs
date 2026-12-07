@@ -55,6 +55,7 @@ fn text_demo(ctx: &mut SetupContext) {
                 move |flex| {
                     TextInput::new(editor)
                         .font_size(16.0)
+                        .placeholder("Type some text")
                         .focus(focus)
                         .enabled(
                             access

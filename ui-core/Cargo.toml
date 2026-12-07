@@ -116,6 +116,7 @@ objc2-ui-kit = { version = "0.3", optional = true, default-features = false, fea
     "UIImageView",
     "UIInterface",
     "UILabel",
+    "NSTextContainer",
     "UIProgressView",
     "UIResponder",
     "UIScene",

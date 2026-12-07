@@ -36,6 +36,7 @@ pub struct TextInput {
     editor: TextEditor,
     font_size: Option<Box<dyn Signal<Value = f64>>>,
     focus: Option<FocusHandle>,
+    placeholder: Option<Box<dyn Signal<Value = String>>>,
     enabled: Option<Box<dyn Signal<Value = bool>>>,
     read_only: Option<Box<dyn Signal<Value = bool>>>,
     modifier: Modifier,
@@ -329,6 +330,7 @@ impl Component for TextInput {
             editor,
             font_size,
             focus,
+            placeholder,
             enabled,
             read_only,
             modifier,
@@ -392,6 +394,11 @@ impl Component for TextInput {
             }
         }
 
+        if let Some(placeholder) = placeholder {
+            let view = view.clone();
+            ctx.create_effect(move |_, _| view.set_text("setHint", &placeholder.read()));
+        }
+
         if let Some(font_size) = font_size {
             ctx.create_effect(move |_, _| {
                 // Size in `sp`, so the user's font scale is respected.
@@ -423,10 +430,16 @@ impl crate::widgets::TextInput for TextInput {
             editor,
             font_size: None,
             focus: None,
+            placeholder: None,
             enabled: None,
             read_only: None,
             modifier: Modifier::default(),
         }
+    }
+
+    fn placeholder(mut self, placeholder: impl Signal<Value = String> + 'static) -> Self {
+        self.placeholder = Some(Box::new(placeholder));
+        self
     }
 
     fn enabled(mut self, enabled: impl Signal<Value = bool> + 'static) -> Self {

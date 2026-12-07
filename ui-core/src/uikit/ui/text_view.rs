@@ -24,10 +24,11 @@ use crate::widgets::{
 };
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
-use objc2_foundation::{NSObjectProtocol, NSRange, NSString};
+use objc2::{ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2_foundation::{NSObjectProtocol, NSPoint, NSRange, NSString};
 use objc2_ui_kit::{
-    UIFont, UIScrollViewDelegate, UITextInput, UITextInputDelegate, UITextView, UITextViewDelegate,
+    UIColor, UIFont, UILabel, UIScrollViewDelegate, UITextInput, UITextInputDelegate, UITextView,
+    UITextViewDelegate,
 };
 use reactive_core::{Component, SetupContext, Signal};
 use std::cell::{Cell, OnceCell};
@@ -37,6 +38,7 @@ pub struct TextInput {
     editor: TextEditor,
     font_size: Option<Box<dyn Signal<Value = f64>>>,
     focus: Option<FocusHandle>,
+    placeholder: Option<Box<dyn Signal<Value = String>>>,
     enabled: Option<Box<dyn Signal<Value = bool>>>,
     read_only: Option<Box<dyn Signal<Value = bool>>>,
     modifier: Modifier,
@@ -449,6 +451,7 @@ impl Component for TextInput {
             editor,
             font_size,
             focus,
+            placeholder,
             enabled,
             read_only,
             modifier,
@@ -492,11 +495,50 @@ impl Component for TextInput {
             }
         }
 
+        let placeholder_label = placeholder.as_ref().map(|_| {
+            let label = UILabel::new(MainThreadMarker::new().unwrap());
+            let color: Retained<UIColor> =
+                unsafe { msg_send![UIColor::class(), placeholderTextColor] };
+            unsafe {
+                label.setTextColor(Some(&color));
+                label.setFont(text_view.font().as_deref());
+            }
+            text_view.addSubview(&label);
+            label
+        });
+
         if let Some(font_size) = font_size {
-            let text_view = text_view.clone();
+            let view = text_view.clone();
+            let label = placeholder_label.clone();
             ctx.create_effect(move |_, _| {
-                text_view.setFont(Some(&UIFont::systemFontOfSize(font_size.read())));
-                invalidate_layout(&text_view);
+                let font = UIFont::systemFontOfSize(font_size.read());
+                view.setFont(Some(&font));
+                if let Some(label) = &label {
+                    unsafe { label.setFont(Some(&font)) };
+                    label.sizeToFit();
+                }
+                invalidate_layout(&view);
+            });
+        }
+
+        if let (Some(label), Some(placeholder)) = (placeholder_label, placeholder) {
+            let view = text_view.clone();
+            ctx.create_effect(move |_, _| {
+                let value = placeholder.read();
+                let empty = view
+                    .shared()
+                    .editor
+                    .with_state(|state| state.text.is_empty());
+                label.setHidden(!empty || value.is_empty());
+                label.setText(Some(&NSString::from_str(&value)));
+                label.sizeToFit();
+                let insets = view.textContainerInset();
+                let mut frame = label.frame();
+                frame.origin = NSPoint::new(
+                    insets.left + view.textContainer().lineFragmentPadding(),
+                    insets.top,
+                );
+                label.setFrame(frame);
             });
         }
 
@@ -523,10 +565,16 @@ impl crate::widgets::TextInput for TextInput {
             editor,
             font_size: None,
             focus: None,
+            placeholder: None,
             enabled: None,
             read_only: None,
             modifier: Modifier::default(),
         }
+    }
+
+    fn placeholder(mut self, placeholder: impl Signal<Value = String> + 'static) -> Self {
+        self.placeholder = Some(Box::new(placeholder));
+        self
     }
 
     fn enabled(mut self, enabled: impl Signal<Value = bool> + 'static) -> Self {

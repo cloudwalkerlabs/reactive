@@ -29,6 +29,10 @@ static PROP_ENABLED: Prop<TextInput, TextBox, bool> =
 static PROP_READ_ONLY: Prop<TextInput, TextBox, bool> =
     Prop::new(|textbox, read_only| super::ignore_error(textbox.SetIsReadOnly(read_only)));
 
+static PROP_PLACEHOLDER: Prop<TextInput, TextBox, String> = Prop::new(|textbox, text| {
+    super::ignore_error(textbox.SetPlaceholderText(&super::hstring(&text)));
+});
+
 struct TextInputState {
     textbox: TextBox,
     editor: TextEditor,
@@ -328,6 +332,10 @@ impl widgets::TextInput for TextInput {
 
     fn read_only(self, read_only: impl Signal<Value = bool> + 'static) -> Self {
         self.bind(PROP_READ_ONLY, read_only)
+    }
+
+    fn placeholder(self, placeholder: impl Signal<Value = String> + 'static) -> Self {
+        self.bind(PROP_PLACEHOLDER, placeholder)
     }
 
     fn focus(self, focus: FocusHandle) -> Self {

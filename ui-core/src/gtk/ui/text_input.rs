@@ -33,6 +33,7 @@ pub struct GtkTextInputWidget {
     editor: TextEditor,
     font_size: Option<Box<dyn Signal<Value = f64>>>,
     focus: Option<FocusHandle>,
+    placeholder: Option<Box<dyn Signal<Value = String>>>,
     enabled: Option<Box<dyn Signal<Value = bool>>>,
     read_only: Option<Box<dyn Signal<Value = bool>>>,
     modifier: Modifier,
@@ -228,6 +229,7 @@ impl Component for GtkTextInputWidget {
             editor,
             font_size,
             focus,
+            placeholder,
             enabled,
             read_only,
             modifier,
@@ -282,6 +284,20 @@ impl Component for GtkTextInputWidget {
             in_user_action: Cell::new(false),
             staged: RefCell::new(None),
         });
+        if let Some(placeholder) = placeholder {
+            let label = gtk4::Label::new(None);
+            label.add_css_class("dim-label");
+            label.set_can_target(false);
+            text_view.add_overlay(&label, text_view.left_margin(), text_view.top_margin());
+            let editor = shared.editor.clone();
+            ctx.create_effect(move |_, _| {
+                let value = placeholder.read();
+                let empty = editor.with_state(|state| state.text.is_empty());
+                label.set_label(&value);
+                label.set_visible(empty && !value.is_empty());
+            });
+        }
+
         let weak = Rc::downgrade(&shared);
         let upgrade = move || Weak::upgrade(&weak);
         let buffer = text_view.buffer();
@@ -428,10 +444,16 @@ impl TextInput for GtkTextInputWidget {
             editor,
             font_size: None,
             focus: None,
+            placeholder: None,
             enabled: None,
             read_only: None,
             modifier: Modifier::default(),
         }
+    }
+
+    fn placeholder(mut self, placeholder: impl Signal<Value = String> + 'static) -> Self {
+        self.placeholder = Some(Box::new(placeholder));
+        self
     }
 
     fn enabled(mut self, enabled: impl Signal<Value = bool> + 'static) -> Self {
