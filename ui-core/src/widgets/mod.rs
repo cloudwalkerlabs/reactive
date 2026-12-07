@@ -1,6 +1,7 @@
 mod button;
 mod common_modifiers;
 mod flex;
+mod focus;
 mod image;
 mod image_codec;
 mod label;
@@ -36,6 +37,7 @@ mod window;
 pub use button::Button;
 pub use common_modifiers::*;
 pub use flex::*;
+pub use focus::FocusHandle;
 pub use image::Image;
 pub use image_codec::ImageCodec;
 pub use label::*;
