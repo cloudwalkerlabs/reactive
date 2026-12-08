@@ -3,6 +3,7 @@
 - [Getting Started](./getting-started.md): `cargo reactive`, the `reactive` crate, app configuration
 - [Upgrading an ejected native project](./native-project-upgrades.md) and [implementation handoff](./native-project-upgrades-handoff.md)
 - [Architecture Principles](./architecture-principles.md)
+- [Shared Taffy Layout and Grid](./taffy-grid.md) — design and implementation handoff
 - [Android Backend (View system)](./android.md)
 - [Text Editing: Owning Text and Selection](./text-editing-research.md)
 - [List Scroll State](./list-scroll-state.md): design for reading and driving a list's scroll position (not built yet)
