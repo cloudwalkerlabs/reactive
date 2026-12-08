@@ -127,6 +127,22 @@ fn search_screen(ctx: &mut SetupContext) {
     let resource: ReadStoredSignal<ResourceState<SearchOutcome>> =
         ctx.create_resource(search_input, |(query, _tick)| search_hn(query));
 
+    // Only completed searches change the row data. During debounce and loading
+    // the list keeps its current rows and scroll position.
+    let hits = ctx.create_signal(Rc::<[SearchHit]>::from([]));
+    ctx.create_effect({
+        let hits = hits.clone();
+        let resource = resource.clone();
+        move |_, _| {
+            if let ResourceState::Ready(outcome) = resource.read() {
+                hits.update_if_changes(match outcome {
+                    SearchOutcome::Results { hits, .. } => hits,
+                    _ => Rc::from([]),
+                });
+            }
+        }
+    });
+
     ctx.on_cleanup(|| {
         // Demonstrates component cleanup when the window closes.
     });
@@ -135,14 +151,12 @@ fn search_screen(ctx: &mut SetupContext) {
     let root_padding = {
         let insets = insets.clone();
         move || {
-            let safe = insets
-                .as_ref()
-                .map(|s| s.read().safe_area)
-                .unwrap_or_default();
+            let window = insets.as_ref().map(|s| s.read()).unwrap_or_default();
+            let safe = window.safe_area;
             EdgeInsets {
                 top: safe.top + 16,
                 right: safe.right + 16,
-                bottom: safe.bottom + 16,
+                bottom: safe.bottom.max(window.ime.bottom) + 16,
                 left: safe.left + 16,
             }
         }
@@ -205,7 +219,9 @@ fn search_screen(ctx: &mut SetupContext) {
                         .return_key(ReturnKey::Search, move || {
                             submit_tick.update(submit_tick.read() + 1);
                         })
-                        .modifier(Modifier::new().with(scope.flex_grow(), 1.0_f32))
+                        .modifier(Modifier::new()
+                            .with(scope.flex_grow(), 1.0_f32)
+                            .with(scope.flex_shrink(), 1.0_f32))
                 })
                 .with_child(move |_| {
                     Button::new("Refresh", move || {
@@ -242,11 +258,7 @@ fn search_screen(ctx: &mut SetupContext) {
                 })
         })
         .with_child(move |scope| {
-            results_list(move || match resource.read() {
-                ResourceState::Ready(SearchOutcome::Results { hits, .. })
-                | ResourceState::Loading(Some(SearchOutcome::Results { hits, .. })) => hits,
-                _ => Rc::from([]),
-            })
+            results_list(hits)
             .modifier(Modifier::new().with(scope.flex_grow(), 1.0_f32))
         }),
     );
