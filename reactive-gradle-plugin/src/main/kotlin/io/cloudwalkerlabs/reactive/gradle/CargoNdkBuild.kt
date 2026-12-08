@@ -1,4 +1,4 @@
-package com.reactive.gradle
+package io.cloudwalkerlabs.reactive.gradle
 
 import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException

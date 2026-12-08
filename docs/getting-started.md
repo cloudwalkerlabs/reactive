@@ -93,12 +93,12 @@ cargo reactive eject ios        # moves it to ./ios
 
 `cargo reactive generate <platform>` regenerates a project without building it. `cargo reactive open <platform>` opens it in Android Studio or Xcode.
 
-**Android.** Generated apps use `com.reactive.android.application`. It applies the base integration, builds the Rust library with cargo-ndk for each variant, and adds the matching runtime and standalone-host AARs. The host AAR contributes the standard launcher through Android's manifest merger.
+**Android.** Generated apps use `io.cloudwalkerlabs.reactive.android.application`. It applies the base integration, builds the Rust library with cargo-ndk for each variant, and adds the matching runtime and standalone-host AARs. The host AAR contributes the standard launcher through Android's manifest merger.
 
 An existing Android app or library with its own host can keep using the base plugin alongside its Android plugin:
 
 ```kotlin
-plugins { id("com.reactive.android") version "0.1.0" }
+plugins { id("io.cloudwalkerlabs.reactive.android") version "0.1.0" }
 reactive {
     crateDir.set(file("../rust"))
     packageName.set("my-app")
@@ -128,7 +128,7 @@ Keep your Android application plugin and replace the Reactive plugin ID in the a
 ```kotlin
 plugins {
     id("com.android.application") version "9.3.3"
-    id("com.reactive.android.application") version "0.1.0"
+    id("io.cloudwalkerlabs.reactive.android.application") version "0.1.0"
 }
 
 reactive {
@@ -138,10 +138,10 @@ reactive {
 }
 ```
 
-Remove the stock `ReactiveActivity` declaration from the app manifest, including its lifecycle flags, `com.reactive.lib_name` metadata and `MAIN`/`LAUNCHER` filter. Keep the application label, icon, theme, permissions and other app components. If the activity has custom filters, keep an entry with the same fully qualified name under `<application>`. The manifest merger adds those filters to the standard activity.
+Remove the stock `ReactiveActivity` declaration from the app manifest, including its lifecycle flags, `io.cloudwalkerlabs.reactive.lib_name` metadata and `MAIN`/`LAUNCHER` filter. Keep the application label, icon, theme, permissions and other app components. If the activity has custom filters, keep an entry with the same fully qualified name under `<application>`. The manifest merger adds those filters to the standard activity.
 
 ```xml
-<activity android:name="com.reactive.ReactiveActivity">
+<activity android:name="io.cloudwalkerlabs.reactive.ReactiveActivity">
     <intent-filter>
         <action android:name="android.intent.action.VIEW" />
         <category android:name="android.intent.category.DEFAULT" />

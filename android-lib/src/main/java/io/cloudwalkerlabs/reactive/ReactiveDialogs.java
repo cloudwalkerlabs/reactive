@@ -1,4 +1,4 @@
-package com.reactive;
+package io.cloudwalkerlabs.reactive;
 
 import android.app.Activity;
 import android.app.AlertDialog;

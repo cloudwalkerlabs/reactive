@@ -1,4 +1,4 @@
-package com.reactive;
+package io.cloudwalkerlabs.reactive;
 
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
@@ -9,18 +9,18 @@ import androidx.activity.OnBackPressedCallback;
 
 /**
  * Hosts a Rust component tree. The native library is named by the activity's
- * {@code com.reactive.lib_name} meta-data, like {@code android.app.NativeActivity}:
+ * {@code io.cloudwalkerlabs.reactive.lib_name} meta-data, like {@code android.app.NativeActivity}:
  *
  * <pre>{@code
- * <activity android:name="com.reactive.ReactiveActivity" android:exported="true">
- *     <meta-data android:name="com.reactive.lib_name" android:value="my_app" />
+ * <activity android:name="io.cloudwalkerlabs.reactive.ReactiveActivity" android:exported="true">
+ *     <meta-data android:name="io.cloudwalkerlabs.reactive.lib_name" android:value="my_app" />
  * </activity>
  * }</pre>
  *
  * The library declares its entry point with {@code ui_core::android_main!}.
  */
 public class ReactiveActivity extends ComponentActivity {
-    public static final String META_LIB_NAME = "com.reactive.lib_name";
+    public static final String META_LIB_NAME = "io.cloudwalkerlabs.reactive.lib_name";
     private static final int ACTIVE = 0;
     private static final int INACTIVE = 1;
     private static final int BACKGROUND = 2;

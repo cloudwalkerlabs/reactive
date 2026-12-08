@@ -10,8 +10,8 @@ pub struct PickerButton(JavaObject);
 
 pub type Picker = NativeView<JavaObject, PickerButton>;
 
-const CLASS: &str = "com/reactive/ReactivePicker";
-const SET_CALLBACK: &str = "(Lcom/reactive/NativeCallback;)V";
+const CLASS: &str = "io/cloudwalkerlabs/reactive/ReactivePicker";
+const SET_CALLBACK: &str = "(Lio/cloudwalkerlabs/reactive/NativeCallback;)V";
 
 pub(crate) fn register_class(env: &mut JNIEnv) {
     let class = env.find_class(CLASS);

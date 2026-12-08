@@ -1,4 +1,4 @@
-//! `TextInput` on Android: a `com.reactive.ReactiveEditText` that projects a
+//! `TextInput` on Android: a `io.cloudwalkerlabs.reactive.ReactiveEditText` that projects a
 //! [`TextEditor`].
 //!
 //! The view's `Editable` keeps the text on the Java side, so the text system
@@ -32,7 +32,7 @@ use std::ffi::c_void;
 use std::ops::Range;
 use std::rc::Rc;
 
-const CLASS: &str = "com/reactive/ReactiveEditText";
+const CLASS: &str = "io/cloudwalkerlabs/reactive/ReactiveEditText";
 
 pub struct TextInput {
     editor: TextEditor,

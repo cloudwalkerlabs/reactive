@@ -78,13 +78,13 @@ macro_rules! java_view_types {
 java_view_types! {
     /// `android.widget.TextView`
     TextView,
-    /// `com.reactive.ReactiveEditText` showing a [`text_input::TextInput`].
+    /// `io.cloudwalkerlabs.reactive.ReactiveEditText` showing a [`text_input::TextInput`].
     EditTextView,
     /// `android.widget.ImageView`
     ImageView,
     /// `android.widget.Button`
     ButtonView,
-    /// `com.reactive.ReactiveLayout` driven by [`flex::Flex`]
+    /// `io.cloudwalkerlabs.reactive.ReactiveLayout` driven by [`flex::Flex`]
     FlexLayout,
     /// `android.widget.FrameLayout` hosting the activity content.
     ContentFrame,
@@ -94,6 +94,6 @@ java_view_types! {
     SeekBarView,
     /// `android.widget.ProgressBar` showing a [`progress_indicator::ProgressIndicator`].
     ProgressBarView,
-    /// `com.reactive.ReactiveLayout` driven by [`stack::Stack`]
+    /// `io.cloudwalkerlabs.reactive.ReactiveLayout` driven by [`stack::Stack`]
     StackLayoutView,
 }

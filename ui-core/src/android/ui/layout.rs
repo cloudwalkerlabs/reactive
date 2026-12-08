@@ -1,4 +1,4 @@
-//! Custom layouts backed by `com.reactive.ReactiveLayout`, a `ViewGroup`
+//! Custom layouts backed by `io.cloudwalkerlabs.reactive.ReactiveLayout`, a `ViewGroup`
 //! whose `onMeasure`/`onLayout` call into a Rust [`ViewGroupLayout`].
 //!
 //! The Java class knows nothing about any layout algorithm. A container
@@ -19,7 +19,7 @@ use std::ffi::c_void;
 use std::rc::Rc;
 use std::sync::OnceLock;
 
-const CLASS: &str = "com/reactive/ReactiveLayout";
+const CLASS: &str = "io/cloudwalkerlabs/reactive/ReactiveLayout";
 
 struct ViewMethods {
     class: GlobalRef,

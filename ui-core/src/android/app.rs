@@ -141,7 +141,7 @@ pub fn mount_view(
         let lifecycle = app.lifecycle.host(ctx);
         let scheme = ctx.provide_context(&COLOR_SCHEME, activity_color_scheme(&activity));
         let locale = java::call_static_object(
-            "com/reactive/ReactiveDialogs",
+            "io/cloudwalkerlabs/reactive/ReactiveDialogs",
             "currentLocale",
             "()Ljava/lang/String;",
             &[],
@@ -154,7 +154,7 @@ pub fn mount_view(
         .unwrap_or_else(|| "en-US".to_string());
         let rtl = {
             let mut env = java::env();
-            let res = match java::app_class("com/reactive/ReactiveDialogs") {
+            let res = match java::app_class("io/cloudwalkerlabs/reactive/ReactiveDialogs") {
                 Some(cls) => env.call_static_method(
                     <&jni::objects::JClass>::from(cls.as_obj()),
                     "isRtl",
@@ -162,7 +162,7 @@ pub fn mount_view(
                     &[jni::objects::JValue::Object(activity.as_obj())],
                 ),
                 None => env.call_static_method(
-                    "com/reactive/ReactiveDialogs",
+                    "io/cloudwalkerlabs/reactive/ReactiveDialogs",
                     "isRtl",
                     "(Landroid/app/Activity;)Z",
                     &[jni::objects::JValue::Object(activity.as_obj())],
@@ -234,7 +234,7 @@ pub(crate) fn register_scoped_back_handler(
 }
 
 /// Entry point for [`android_main!`](crate::android_main). Stores the app's
-/// setup function and registers the native methods of the `com.reactive`
+/// setup function and registers the native methods of the `io.cloudwalkerlabs.reactive`
 /// Java classes.
 ///
 /// # Safety
@@ -261,7 +261,7 @@ unsafe fn register_app(vm: *mut jni::sys::JavaVM, state: Setup, view: Setup) -> 
 
     register(
         &mut env,
-        "com/reactive/ReactiveActivity",
+        "io/cloudwalkerlabs/reactive/ReactiveActivity",
         &[
             ("nativeCreate", "()J", native_create as *mut c_void),
             ("nativeDestroy", "(J)V", native_destroy as *mut c_void),
@@ -322,7 +322,7 @@ extern "system" fn native_create(env: JNIEnv, activity: JObject) -> jlong {
         let lifecycle = app.lifecycle.host(ctx);
         let scheme = ctx.provide_context(&COLOR_SCHEME, activity_color_scheme(&activity));
         let locale = java::call_static_object(
-            "com/reactive/ReactiveDialogs",
+            "io/cloudwalkerlabs/reactive/ReactiveDialogs",
             "currentLocale",
             "()Ljava/lang/String;",
             &[],
@@ -335,7 +335,7 @@ extern "system" fn native_create(env: JNIEnv, activity: JObject) -> jlong {
         .unwrap_or_else(|| "en-US".to_string());
         let rtl = {
             let mut env = java::env();
-            let res = match java::app_class("com/reactive/ReactiveDialogs") {
+            let res = match java::app_class("io/cloudwalkerlabs/reactive/ReactiveDialogs") {
                 Some(cls) => env.call_static_method(
                     <&jni::objects::JClass>::from(cls.as_obj()),
                     "isRtl",
@@ -343,7 +343,7 @@ extern "system" fn native_create(env: JNIEnv, activity: JObject) -> jlong {
                     &[jni::objects::JValue::Object(activity.as_obj())],
                 ),
                 None => env.call_static_method(
-                    "com/reactive/ReactiveDialogs",
+                    "io/cloudwalkerlabs/reactive/ReactiveDialogs",
                     "isRtl",
                     "(Landroid/app/Activity;)Z",
                     &[jni::objects::JValue::Object(activity.as_obj())],

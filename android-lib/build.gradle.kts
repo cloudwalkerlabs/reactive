@@ -3,11 +3,11 @@ plugins {
     `maven-publish`
 }
 
-group = "com.reactive"
+group = "io.cloudwalkerlabs.reactive"
 version = "0.1.0"
 
 android {
-    namespace = "com.reactive"
+    namespace = "io.cloudwalkerlabs.reactive"
     compileSdk = 36
 
     defaultConfig {
@@ -33,7 +33,7 @@ dependencies {
     api("androidx.recyclerview:recyclerview:1.4.0")
 }
 
-// `./gradlew publishToMavenLocal` publishes com.reactive:android-lib:0.1.0.
+// `./gradlew publishToMavenLocal` publishes io.cloudwalkerlabs.reactive:android-lib:0.1.0.
 publishing {
     publications {
         register<MavenPublication>("release") {

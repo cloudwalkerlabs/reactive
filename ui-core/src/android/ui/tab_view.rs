@@ -5,7 +5,7 @@ use jni::JNIEnv;
 use jni::objects::JValue;
 use reactive_core::SetupContext;
 
-const CLASS: &str = "com/reactive/ReactiveTabView";
+const CLASS: &str = "io/cloudwalkerlabs/reactive/ReactiveTabView";
 
 pub(crate) fn register_class(env: &mut JNIEnv) {
     crate::android::app::register(env, CLASS, &[]);
@@ -33,7 +33,7 @@ impl TabPlatform for super::platform::Android {
                         let java_title = java::check(&env, env.new_string(title), "tab title");
                         native.call_void(
                             "addTab",
-                            "(Ljava/lang/String;Landroid/view/View;Lcom/reactive/NativeCallback;)V",
+                            "(Ljava/lang/String;Landroid/view/View;Lio/cloudwalkerlabs/reactive/NativeCallback;)V",
                             &[
                                 JValue::Object(&java_title),
                                 JValue::Object(page.as_obj()),

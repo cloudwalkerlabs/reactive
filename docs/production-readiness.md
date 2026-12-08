@@ -105,7 +105,7 @@ This preserves SolidJS semantics and existing `core/` APIs with zero changes to 
 
 `cargo-reactive/src/project.rs` already reads `name`, `identifier`, `icon`, `android.{min_sdk, target_sdk, compile_sdk, version_code, permissions, abis}`, and `ios.{deployment_target, development_team, build_number}`. To ship to stores, the remaining gaps are:
 
-- **Android release builds:** AAB output (`bundleRelease`), keystore signing configuration (env vars / gradle properties, never committed secrets), ProGuard/R8 keep rules for `com.reactive.*` JNI callbacks in `android-lib/consumer-rules.pro`.
+- **Android release builds:** AAB output (`bundleRelease`), keystore signing configuration (env vars / gradle properties, never committed secrets), ProGuard/R8 keep rules for `io.cloudwalkerlabs.reactive.*` JNI callbacks in `android-lib/consumer-rules.pro`.
 - **iOS release builds:** `xcodebuild archive` + export IPA, provisioning profile / signing config, launch screen / splash config, and real-device run verification (`cargo reactive run --target ios --device`).
 - **macOS bundling:** `.app` bundle generation with `Info.plist`, app icon (`.icns`), and codesign/notarization hooks (currently desktop builds a raw binary).
 - **`resources/` bundling:** ensure build-time assets from `resources/` are copied into Android `assets/`, iOS/macOS app bundles, and Linux data dirs, and resolved uniformly at runtime.
@@ -122,6 +122,6 @@ This preserves SolidJS semantics and existing `core/` APIs with zero changes to 
 
 ## Open questions
 
-- **Android R8/ProGuard consumer rules.** Should `android-lib` ship `consumer-rules.pro` keeping `com.reactive.**` native entry points now, before release builds are tested? (Yes — otherwise the first `minifyEnabled true` build will strip methods called from Rust via JNI.)
+- **Android R8/ProGuard consumer rules.** Should `android-lib` ship `consumer-rules.pro` keeping `io.cloudwalkerlabs.reactive.**` native entry points now, before release builds are tested? (Yes — otherwise the first `minifyEnabled true` build will strip methods called from Rust via JNI.)
 - **Tree-order sorting for targeted ticks.** If `core/` switches to subscriber-indexed ticks, how should parent-before-child ordering be maintained cheaply? Assigning each `ComponentScope` a monotonic depth (or lazily maintaining DFS order on structural changes) makes sorting dirty effects O(k log k) in the number of dirty effects rather than O(N) in tree size.
 - **Concrete vs. generic app components for testing.** `reactive::prelude::*` aliases `DefaultPlatform` concrete types (`Label`, `Button`, …) for ergonomics. For `MockPlatform` to test real app code without forcing `<P: Platform>` everywhere, `reactive` could offer a `mock` Cargo feature that swaps `DefaultPlatform` to `MockPlatform` during `cargo test`.

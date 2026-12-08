@@ -18,7 +18,7 @@ dotenvy = "0"
 
 [package.metadata.reactive]
 name = "Flex Demo"
-identifier = "com.reactive.flexdemo"
+identifier = "io.cloudwalkerlabs.reactive.flexdemo"
 
 [package.metadata.reactive.android]
 min_sdk = 26

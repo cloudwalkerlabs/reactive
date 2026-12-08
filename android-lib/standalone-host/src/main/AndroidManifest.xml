@@ -1,12 +1,12 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
         <activity
-            android:name="com.reactive.ReactiveActivity"
+            android:name="io.cloudwalkerlabs.reactive.ReactiveActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
             android:enableOnBackInvokedCallback="true"
             android:exported="true">
             <meta-data
-                android:name="com.reactive.lib_name"
+                android:name="io.cloudwalkerlabs.reactive.lib_name"
                 android:value="${reactiveLibName}" />
 
             <intent-filter>

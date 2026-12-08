@@ -4,7 +4,7 @@ use jni::objects::{JObject, JValue};
 use reactive_core::{SetupContext, Signal};
 use std::rc::Rc;
 
-const CLASS: &str = "com/reactive/ReactiveDialogs";
+const CLASS: &str = "io/cloudwalkerlabs/reactive/ReactiveDialogs";
 
 impl NativeAccessibility for JavaObject {
     fn bind_accessibility(

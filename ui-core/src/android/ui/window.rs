@@ -13,7 +13,7 @@ use std::rc::Rc;
 /// On Android the window is the hosting activity: its content view and title.
 /// The initial size is ignored.
 pub type Window = CommonWindow<JavaObject>;
-const CLASS: &str = "com/reactive/ReactiveWindowLayout";
+const CLASS: &str = "io/cloudwalkerlabs/reactive/ReactiveWindowLayout";
 
 struct InsetsBinding {
     insets: StoredSignal<WindowInsets>,

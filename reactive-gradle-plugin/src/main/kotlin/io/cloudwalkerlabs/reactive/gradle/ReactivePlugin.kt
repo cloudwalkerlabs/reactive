@@ -1,13 +1,13 @@
-package com.reactive.gradle
+package io.cloudwalkerlabs.reactive.gradle
 
 import com.android.build.api.variant.AndroidComponentsExtension
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 
 /**
- * `com.reactive.android`: builds a Rust crate with cargo-ndk for each Android
+ * `io.cloudwalkerlabs.reactive.android`: builds a Rust crate with cargo-ndk for each Android
  * variant, packages the resulting `.so` files, and adds the
- * `com.reactive:android-lib` support library.
+ * `io.cloudwalkerlabs.reactive:android-lib` support library.
  *
  * Apply together with `com.android.application` or `com.android.library`.
  */
@@ -34,7 +34,7 @@ class ReactivePlugin : Plugin<Project> {
         project.afterEvaluate {
             if (!configured) {
                 throw org.gradle.api.GradleException(
-                    "Plugin com.reactive.android requires com.android.application or com.android.library " +
+                    "Plugin io.cloudwalkerlabs.reactive.android requires com.android.application or com.android.library " +
                         "to be applied to ${project.path}."
                 )
             }
@@ -65,6 +65,6 @@ class ReactivePlugin : Plugin<Project> {
             variant.sources.jniLibs?.addGeneratedSourceDirectory(task, CargoNdkBuild::outputDir)
         }
 
-        project.dependencies.add("implementation", "com.reactive:android-lib:$PLUGIN_VERSION")
+        project.dependencies.add("implementation", "io.cloudwalkerlabs.reactive:android-lib:$PLUGIN_VERSION")
     }
 }

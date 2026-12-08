@@ -1,4 +1,4 @@
-//! Android: a Gradle project that applies `com.reactive.android.application`, which builds
+//! Android: a Gradle project that applies `io.cloudwalkerlabs.reactive.android.application`, which builds
 //! the crate with cargo-ndk.
 
 use crate::project::Project;
@@ -11,7 +11,7 @@ use std::process::Command;
 const AGP_VERSION: &str = "9.3.3";
 const REACTIVE_VERSION: &str = env!("CARGO_PKG_VERSION");
 const DEFAULT_RELEASE_ABIS: &[&str] = &["arm64-v8a", "x86_64"];
-const ACTIVITY: &str = "com.reactive.ReactiveActivity";
+const ACTIVITY: &str = "io.cloudwalkerlabs.reactive.ReactiveActivity";
 
 const SETTINGS: &str = include_str!("../templates/android/settings.gradle.kts");
 const BUILD: &str = include_str!("../templates/android/build.gradle.kts");

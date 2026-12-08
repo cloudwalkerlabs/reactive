@@ -1,11 +1,11 @@
-package com.reactive.gradle
+package io.cloudwalkerlabs.reactive.gradle
 
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
 
 /**
- * Configuration for the `com.reactive.android` plugin.
+ * Configuration for the `io.cloudwalkerlabs.reactive.android` plugin.
  *
  * ```kotlin
  * reactive {
