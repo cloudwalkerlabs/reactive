@@ -1,6 +1,7 @@
 # Docs
 
 - [Getting Started](./getting-started.md): `cargo reactive`, the `reactive` crate, app configuration
+- [Upgrading an ejected native project](./native-project-upgrades.md) and [implementation handoff](./native-project-upgrades-handoff.md)
 - [Architecture Principles](./architecture-principles.md)
 - [Android Backend (View system)](./android.md)
 - [Text Editing: Owning Text and Selection](./text-editing-research.md)
