@@ -51,9 +51,19 @@ If you are new to Reactive, read [Part 1](./01-welcome/README.md) and [Part 2](.
 
 ---
 
-## Companion Examples
+## Companion Examples & Progressive Demos
 
-Every major feature in this manual has a runnable example in the repository:
+### Progressive Documentation Demos (`demos/` standalone workspace)
+
+A standalone Cargo workspace in [`demos/`](../../demos/README.md) walks through Reactive from a minimal starter app to an async-loading endless `LazyList` and headless testing:
+
+- [`demos/counter-demo`](../../demos/counter-demo/src/lib.rs) — Minimal starter app: `reactive::app!`, `StoredSignal`, computed closures vs. `create_memo`, `Show`, and `SurfaceStyle`
+- [`demos/form-demo`](../../demos/form-demo/src/lib.rs) — Account setup form: `TextInput`, `SecureInput`, `FocusHandle`, `Picker`, `Toggle`, `ScrollView`, `Alert`, `ContextKey`, `COLOR_SCHEME`, and `Accessibility`
+- [`demos/async-search-demo`](../../demos/async-search-demo/src/lib.rs) — Live Hacker News Algolia search: `create_resource` + `ResourceState` stale-while-revalidate, `create_stream`, Tokio integration, and `Match` + `extract!`
+- [`demos/endless-feed-demo`](../../demos/endless-feed-demo/src/lib.rs) — Async-loading endless `LazyList` backed by the live Hacker News Algolia API: `LazyList` sections (`item`, `items_keyed`, `item_when`), `ListState::visible_range()` infinite scroll, `NavigationStack`, `ContextMenu`, `WINDOW_INSETS`, and `app!(state = ..., view = ...)`
+- [`demos/notes-demo`](../../demos/notes-demo/src/lib.rs) — Platform-generic `fn<P: Platform>` components, `ContextKey` store, `APP_LIFECYCLE`/`LOCALE`/`LAYOUT_DIRECTION`, and headless `MockPlatform` + `TestHarness` tests
+
+### Focused Widget Showcases (`examples/`)
 
 - [`examples/flex-demo`](../../examples/flex-demo/src/lib.rs) — Flexbox layout, responsive modifiers, and `Show`
 - [`examples/widgets-demo`](../../examples/widgets-demo/src/lib.rs) — Everyday controls, `Stack` alignment, `SurfaceStyle`, `COLOR_SCHEME`, and `WINDOW_INSETS`

@@ -1,0 +1,24 @@
+[package]
+name = "notes-demo"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["rlib", "cdylib", "staticlib"]
+
+[features]
+gtk = ["reactive/gtk"]
+
+[dependencies]
+reactive.workspace = true
+
+[dev-dependencies]
+reactive = { workspace = true, features = ["test-utils"] }
+
+[package.metadata.reactive]
+name = "Notes Demo"
+identifier = "io.cloudwalkerlabs.reactive.notesdemo"
+
+[package.metadata.reactive.android]
+min_sdk = 26
