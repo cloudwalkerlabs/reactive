@@ -1,6 +1,6 @@
 # Upgrading an ejected native project
 
-Proposed design. Ejecting gives an app ownership of its native project. A compatible framework upgrade should still deliver fixes to the build and runtime integration through a dependency update. For example, an Android app with a custom product flavor should receive a fix to the standard activity declaration by upgrading its Reactive plugin and rebuilding that flavor.
+Ejecting gives an app ownership of its native project. A compatible framework upgrade should still deliver fixes to the build and runtime integration through a dependency update. For example, an Android app with a custom product flavor should receive a fix to the standard activity declaration by upgrading its Reactive plugin and rebuilding that flavor.
 
 ## Ownership after ejection
 
@@ -34,4 +34,4 @@ Validating a native C + GTK4 CMake host across a package version bump (`0.1.0` -
 - **Relocatable linkage:** rewrite the macOS `cdylib` install name from Cargo's absolute build path to `@rpath/lib<stem>.dylib`, set `SONAME` on Linux, populate both `IMPORTED_IMPLIB` and `IMPORTED_LOCATION` on Windows, and configure `INSTALL_RPATH` (`@loader_path/../lib` on macOS, `$ORIGIN/../lib` on Linux) or co-locate `<stem>.dll` next to the `.exe` on Windows.
 - **Shared surface:** GTK and Windows can share the top-level CMake package interface (`reactive_add_crate`, `reactive_install_crate`, `reactive.h`, and `REACTIVE_APP_ID`), keeping RPATH/DLL-placement and Windows App SDK runtime deployment details behind platform branches in the CMake package.
 
-See the [implementation handoff](./native-project-upgrades-handoff.md) for all three validation results.
+Validation results for Android, iOS, and the CMake GTK4 consumer are recorded in PRs #37, #38, and #39. Publishing the shared `Reactive` CMake package is tracked in [roadmap.md](./roadmap.md#phase-5-distribution).

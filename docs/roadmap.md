@@ -2,7 +2,7 @@
 
 Where the project stands and what comes next, in priority order. Tick items off as they land, and add new findings to the right phase. Backend-specific detail lives in the backend docs: [android.md](./android.md) and [text-editing-research.md](./text-editing-research.md).
 
-_Last reviewed 2026-12-08, after Phase 4 native navigation and overlay validation._
+_Last reviewed 2026-12-08, after native project upgrade validation (Android, iOS, and desktop CMake contract)._
 
 ## Where we are
 
@@ -120,6 +120,8 @@ Native interaction checks used `navigation-demo`:
 
 ## Phase 5: Distribution
 
+- [x] **Upgradeable ejected native projects** ([native-project-upgrades.md](./native-project-upgrades.md)): Android `com.reactive.android.application` standalone host convention (#37), versioned iOS `cargo-reactive reactive ios-build` helper (#38), and desktop `reactive_main` export + CMake GTK4 consumer contract validation (#39).
+- [ ] Publish a shared `Reactive` CMake config package (`ReactiveConfig.cmake`, `ReactiveConfigVersion.cmake`, `reactive.h`, `reactive_add_crate` / `reactive_install_crate`) for native GTK and Windows CMake hosts, implementing the `cdylib` and relocatable linkage contract validated in [native-project-upgrades.md](./native-project-upgrades.md) (#39).
 - [ ] Release packaging in `cargo reactive` ([production-readiness.md](./production-readiness.md)): Android AAB + release signing + `android-lib` R8/ProGuard keep rules, iOS archive/export + real-device run, macOS `.app` bundling, and bundling `resources/` into mobile packages.
 - [ ] Publish `android-lib` and the Gradle plugin to Maven Central and the Gradle Plugin Portal.
 - [ ] Publish the crates to crates.io, settling names and versioning (`core` → `reactive-core`?).
