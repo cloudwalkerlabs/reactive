@@ -1,4 +1,4 @@
-package com.reactive.gradle
+package io.cloudwalkerlabs.reactive.gradle
 
 import com.android.build.api.dsl.ApplicationExtension
 import com.android.build.api.variant.ApplicationAndroidComponentsExtension
@@ -9,7 +9,7 @@ import org.gradle.api.Project
 class ReactiveApplicationPlugin : Plugin<Project> {
     override fun apply(project: Project) {
         project.pluginManager.apply("com.android.application")
-        project.pluginManager.apply("com.reactive.android")
+        project.pluginManager.apply("io.cloudwalkerlabs.reactive.android")
 
         val android = project.extensions.getByType(ApplicationExtension::class.java)
         android.compileSdk = 36
@@ -24,6 +24,6 @@ class ReactiveApplicationPlugin : Plugin<Project> {
         components.onVariants { variant ->
             variant.manifestPlaceholders.put("reactiveLibName", reactive.libraryName)
         }
-        project.dependencies.add("implementation", "com.reactive:standalone-host:$PLUGIN_VERSION")
+        project.dependencies.add("implementation", "io.cloudwalkerlabs.reactive:standalone-host:$PLUGIN_VERSION")
     }
 }

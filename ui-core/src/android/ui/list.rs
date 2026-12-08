@@ -1,5 +1,5 @@
 //! `List` on Android: a `RecyclerView` with a linear layout, driven by
-//! `com.reactive.ReactiveListAdapter`.
+//! `io.cloudwalkerlabs.reactive.ReactiveListAdapter`.
 //!
 //! Each view holder owns a [`ListRow`], kept here under a key the holder
 //! stores. A holder's first bind sets the row up; a later bind (a recycle, or a
@@ -34,7 +34,7 @@ use std::ffi::c_void;
 use std::rc::Rc;
 use std::task::Waker;
 
-const CLASS: &str = "com/reactive/ReactiveListAdapter";
+const CLASS: &str = "io/cloudwalkerlabs/reactive/ReactiveListAdapter";
 
 type SetupFn = Box<dyn FnOnce(ListOrientation, Modifier, Option<ListState>, &mut SetupContext)>;
 

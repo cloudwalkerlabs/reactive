@@ -39,7 +39,7 @@ examples/list-demo/       — Shared list demo app: vertical and horizontal list
 examples/text-demo/       — Shared text input demo: a TextEditor with an edit filter, app-side edits and the model shown beside the view
 examples/widgets-demo/    — Shared demo of the smaller widgets: a slider driving a progress bar, a spinner, and a Stack stepping through every alignment
 android-lib/              — Java support classes for the Android backend
-reactive-gradle-plugin/   — `com.reactive.android` Gradle plugin: cargo-ndk per variant, adds android-lib
+reactive-gradle-plugin/   — `io.cloudwalkerlabs.reactive.android` Gradle plugin: cargo-ndk per variant, adds android-lib
 ```
 
 `ui-core` owns the platform-specific UI modules behind feature gates:
@@ -202,13 +202,13 @@ Effects are physically moved out of `ComponentScope.active_effects` via `extract
 
 Classic `android.view.View` backend; Rust owns real views via JNI (`jni` crate, no codegen). Design, findings and TODOs: [docs/android.md](docs/android.md).
 
-- **Entry point** — `ui_core::android_main!(setup_fn)` expands to `JNI_OnLoad`, which registers native methods and stores the setup fn. `com.reactive.ReactiveActivity` (named by `com.reactive.lib_name` manifest meta-data) calls `nativeCreate`/`nativeDestroy`; the activity is provided via the `ACTIVITY` context key.
+- **Entry point** — `ui_core::android_main!(setup_fn)` expands to `JNI_OnLoad`, which registers native methods and stores the setup fn. `io.cloudwalkerlabs.reactive.ReactiveActivity` (named by `io.cloudwalkerlabs.reactive.lib_name` manifest meta-data) calls `nativeCreate`/`nativeDestroy`; the activity is provided via the `ACTIVITY` context key.
 - **Tick loop** (`app.rs`) — a pipe registered on the main thread's `ALooper`; wakers (any thread) write one byte, the looper callback ticks the scope inside a JNI local frame.
 - **`java.rs`** — `JavaObject` (`GlobalRef` wrapper) and call helpers; Java exceptions are described and cleared before panicking. Panics are logged to logcat (tag `reactive`).
 - **Widgets** (`ui/`) — `Label` (TextView), `Image` (ImageView, `BitmapCodec` via `BitmapFactory`), `Button` (click via `NativeCallback`), `Flex`, `List` (see below), `Window` (activity content `FrameLayout` with `fitsSystemWindows`, title), `TextInput` (see below), `Slider` (`SeekBar`), `ProgressIndicator` (`ProgressBar`) and `Stack` (a `ReactiveLayout` running the shared `StackLayout`). No placeholders are left.
-- **TextInput** (`ui/text_input.rs`) — `com.reactive.ReactiveEditText`. Its `Editable` (a `SpannableStringBuilder` from `setEditableFactory`) calls `nativeReplace` before each `replace()` and lands it only if Rust accepts it unchanged; Rust writes rejections' replacements back through `applyEdit`. Selection is proposed from `onSelectionChanged` and corrected at once; compositions end in `onEndBatchEdit` once no `SPAN_COMPOSING` span is left.
-- **List** (`ui/list.rs`) — a `RecyclerView` whose `com.reactive.ReactiveListAdapter` hosts one shared `ListRow` per view holder. List changes become `notifyItem*` calls via `sequential_updates`. A recycled row ticks at once through `app::tick_now`, and the adapter's pool reports dropped holders so their rows are disposed.
-- **Custom layouts** — `com.reactive.ReactiveLayout` (ViewGroup) forwards `onMeasure`/`onLayout` to any Rust `ViewGroupLayout` installed with `layout::attach` (`ui-core/src/android/ui/layout.rs`).
+- **TextInput** (`ui/text_input.rs`) — `io.cloudwalkerlabs.reactive.ReactiveEditText`. Its `Editable` (a `SpannableStringBuilder` from `setEditableFactory`) calls `nativeReplace` before each `replace()` and lands it only if Rust accepts it unchanged; Rust writes rejections' replacements back through `applyEdit`. Selection is proposed from `onSelectionChanged` and corrected at once; compositions end in `onEndBatchEdit` once no `SPAN_COMPOSING` span is left.
+- **List** (`ui/list.rs`) — a `RecyclerView` whose `io.cloudwalkerlabs.reactive.ReactiveListAdapter` hosts one shared `ListRow` per view holder. List changes become `notifyItem*` calls via `sequential_updates`. A recycled row ticks at once through `app::tick_now`, and the adapter's pool reports dropped holders so their rows are disposed.
+- **Custom layouts** — `io.cloudwalkerlabs.reactive.ReactiveLayout` (ViewGroup) forwards `onMeasure`/`onLayout` to any Rust `ViewGroupLayout` installed with `layout::attach` (`ui-core/src/android/ui/layout.rs`).
 - **Flex** — a `ViewGroupLayout` that runs `FlexTaffyContainer` in dp and measures children with `View.measure` (min-content approximated as `AT_MOST 0`).
 - **`android-lib/`** — Java only (`ReactiveActivity`, `ReactiveLayout`, `ReactiveListAdapter`, `ReactiveEditText`, `NativeCallback`); no Kotlin plugin needed. Its one dependency, `androidx.recyclerview`, is `api`, so apps get it too.
 - **Demo** — `cargo reactive run --target android -p flex-demo`; requires `cargo-ndk`. See docs/getting-started.md.
@@ -229,5 +229,5 @@ Classic `android.view.View` backend; Rust owns real views via JNI (`jni` crate, 
 
 ## Android Build Support
 
-- **`reactive-gradle-plugin/`** — `com.reactive.android` plugin (`reactive { crateDir; packageName }`); `gradlew -p reactive-gradle-plugin test publishToMavenLocal`.
+- **`reactive-gradle-plugin/`** — `io.cloudwalkerlabs.reactive.android` plugin (`reactive { crateDir; packageName }`); `gradlew -p reactive-gradle-plugin test publishToMavenLocal`.
 - The unused `dexer`, `dexer-macros` and `android-macros` crates were removed; they are preserved at the `archive/dexer` tag.

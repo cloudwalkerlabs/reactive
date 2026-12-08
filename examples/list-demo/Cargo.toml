@@ -17,7 +17,7 @@ tracing-subscriber = "0.3.23"
 
 [package.metadata.reactive]
 name = "List Demo"
-identifier = "com.reactive.listdemo"
+identifier = "io.cloudwalkerlabs.reactive.listdemo"
 
 [package.metadata.reactive.android]
 min_sdk = 26

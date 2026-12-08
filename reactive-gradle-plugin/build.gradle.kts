@@ -3,7 +3,7 @@ plugins {
     `maven-publish`
 }
 
-group = "com.reactive"
+group = "io.cloudwalkerlabs.reactive"
 version = "0.1.0"
 
 repositories {
@@ -34,16 +34,16 @@ kotlin {
 gradlePlugin {
     plugins {
         create("reactiveAndroidApplication") {
-            id = "com.reactive.android.application"
+            id = "io.cloudwalkerlabs.reactive.android.application"
             displayName = "Reactive Android application"
             description = "Configures the standard Reactive Android application host."
-            implementationClass = "com.reactive.gradle.ReactiveApplicationPlugin"
+            implementationClass = "io.cloudwalkerlabs.reactive.gradle.ReactiveApplicationPlugin"
         }
         create("reactiveAndroid") {
-            id = "com.reactive.android"
+            id = "io.cloudwalkerlabs.reactive.android"
             displayName = "Reactive Android"
-            description = "Builds a Rust crate with cargo-ndk and packages it with the com.reactive Android support library."
-            implementationClass = "com.reactive.gradle.ReactivePlugin"
+            description = "Builds a Rust crate with cargo-ndk and packages it with the io.cloudwalkerlabs.reactive Android support library."
+            implementationClass = "io.cloudwalkerlabs.reactive.gradle.ReactivePlugin"
         }
     }
 }
@@ -55,11 +55,11 @@ val generateVersionSource = tasks.register("generateVersionSource") {
     inputs.property("version", pluginVersion)
     outputs.dir(outDir)
     doLast {
-        val file = outDir.get().file("com/reactive/gradle/PluginVersion.kt").asFile
+        val file = outDir.get().file("io/cloudwalkerlabs/reactive/gradle/PluginVersion.kt").asFile
         file.parentFile.mkdirs()
         file.writeText(
             """
-            |package com.reactive.gradle
+            |package io.cloudwalkerlabs.reactive.gradle
             |
             |internal const val PLUGIN_VERSION = "$pluginVersion"
             |""".trimMargin()

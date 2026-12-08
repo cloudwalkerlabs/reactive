@@ -1,4 +1,4 @@
-package com.reactive.gradle
+package io.cloudwalkerlabs.reactive.gradle
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull

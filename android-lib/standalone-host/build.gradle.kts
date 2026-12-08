@@ -7,7 +7,7 @@ group = rootProject.group
 version = rootProject.version
 
 android {
-    namespace = "com.reactive.standalone"
+    namespace = "io.cloudwalkerlabs.reactive.standalone"
     compileSdk = 36
     defaultConfig { minSdk = 26 }
     publishing { singleVariant("release") }

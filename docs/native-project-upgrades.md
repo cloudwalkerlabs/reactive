@@ -16,7 +16,7 @@ Gradle wrappers, Android Gradle Plugin (AGP) versions and Xcode project formats 
 
 ## Android
 
-Generated and ejected apps use `com.reactive.android.application`. The convention composes the base Gradle plugin and adds a matching standalone-host AAR. Android merges the AAR's activity declaration into the app manifest. The Rust library name comes from the Cargo library target, so a flavor can change the application ID independently. Applications and libraries with a custom host can continue to apply `com.reactive.android`. See the [migration and manifest example](./getting-started.md#android-standalone-host-migration).
+Generated and ejected apps use `io.cloudwalkerlabs.reactive.android.application`. The convention composes the base Gradle plugin and adds a matching standalone-host AAR. Android merges the AAR's activity declaration into the app manifest. The Rust library name comes from the Cargo library target, so a flavor can change the application ID independently. Applications and libraries with a custom host can continue to apply `io.cloudwalkerlabs.reactive.android`. See the [migration and manifest example](./getting-started.md#android-standalone-host-migration).
 
 ## iOS
 

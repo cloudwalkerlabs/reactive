@@ -12,7 +12,7 @@ pub struct PressableView(JavaObject);
 
 pub type Pressable = NativeView<JavaObject, PressableView>;
 
-const CLASS: &str = "com/reactive/ReactivePressable";
+const CLASS: &str = "io/cloudwalkerlabs/reactive/ReactivePressable";
 const CLICK: &str = "setOnClickListener";
 const CLICK_SIG: &str = "(Landroid/view/View$OnClickListener;)V";
 
