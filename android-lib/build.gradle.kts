@@ -1,10 +1,10 @@
 plugins {
     id("com.android.library") version "9.3.3"
-    `maven-publish`
+    id("com.vanniktech.maven.publish") version "0.37.0"
 }
 
 group = "io.cloudwalkerlabs.reactive"
-version = "0.1.0"
+version = providers.gradleProperty("reactiveVersion").orElse("0.1.0").get()
 
 android {
     namespace = "io.cloudwalkerlabs.reactive"
@@ -19,12 +19,6 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-
-    publishing {
-        singleVariant("release") {
-            withSourcesJar()
-        }
-    }
 }
 
 dependencies {
@@ -33,17 +27,42 @@ dependencies {
     api("androidx.recyclerview:recyclerview:1.4.0")
 }
 
-// `./gradlew publishToMavenLocal` publishes io.cloudwalkerlabs.reactive:android-lib:0.1.0.
-publishing {
-    publications {
-        register<MavenPublication>("release") {
-            artifactId = "android-lib"
-            afterEvaluate { from(components["release"]) }
-            pom {
-                name.set("Reactive Android support library")
-                description.set("Java support classes (ReactiveActivity, ReactiveLayout, NativeCallback) for the reactive Rust UI framework's Android backend.")
-                packaging = "aar"
+// `./gradlew publishToMavenLocal` publishes io.cloudwalkerlabs.reactive:android-lib:<version>.
+// `./gradlew publishAndReleaseToMavenCentral` publishes to Maven Central.
+mavenPublishing {
+    publishToMavenCentral()
+    if (project.hasProperty("signingInMemoryKey") ||
+        project.hasProperty("signing.keyId") ||
+        project.hasProperty("signing.gnupg.keyName")
+    ) {
+        signAllPublications()
+    }
+
+    coordinates(group.toString(), "android-lib", version.toString())
+
+    pom {
+        name.set("Reactive Android Support Library")
+        description.set("Java support classes (ReactiveActivity, ReactiveLayout, NativeCallback) for the reactive Rust UI framework's Android backend.")
+        inceptionYear.set("2026")
+        url.set("https://github.com/cloudwalkerlabs/reactive")
+        licenses {
+            license {
+                name.set("MIT License")
+                url.set("https://opensource.org/licenses/MIT")
+                distribution.set("repo")
             }
+        }
+        developers {
+            developer {
+                id.set("cloudwalkerlabs")
+                name.set("Cloudwalker Labs")
+                url.set("https://github.com/cloudwalkerlabs")
+            }
+        }
+        scm {
+            url.set("https://github.com/cloudwalkerlabs/reactive")
+            connection.set("scm:git:git://github.com/cloudwalkerlabs/reactive.git")
+            developerConnection.set("scm:git:ssh://git@github.com/cloudwalkerlabs/reactive.git")
         }
     }
 }
