@@ -779,6 +779,7 @@ fn a_nested_container_counts_its_padding_once() {
 #[test]
 fn list_viewport_fits_beside_a_fixed_sibling_in_both_axes() {
     use crate::widgets::ListOrientation;
+    use taffy::prelude::TaffyMaxContent;
     for (props, axis, expected) in [
         (
             column(),
@@ -800,6 +801,13 @@ fn list_viewport_fits_beside_a_fixed_sibling_in_both_axes() {
             FakeView::fixed(2, 1000., 1000.),
             axis.viewport_modifier(Modifier::new().with(&KEY_FLEX_GROW, 1.0_f32)),
         );
+        // A containing page Flex first asks this column/row for its intrinsic
+        // size. It must not expand to fit the scrollable content at that point.
+        let intrinsic = harness.measure(unconstrained(), Size::MAX_CONTENT);
+        match axis {
+            ListOrientation::Vertical => assert_eq!(intrinsic.height, 20.),
+            ListOrientation::Horizontal => assert_eq!(intrinsic.width, 20.),
+        }
         harness.layout(100., 100.);
         assert_eq!(harness.frames()[1], expected);
     }
