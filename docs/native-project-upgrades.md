@@ -26,6 +26,12 @@ The app owns its targets, signing, entitlements, capabilities and additional pha
 
 ## GTK and Windows
 
-Both currently use the [Cargo desktop build path](../cargo-reactive/src/desktop.rs). Keep it for Rust applications. For a native project already driven by CMake, the candidate interface is a versioned CMake package that exposes a target the host can link. Establish the Rust entry point, runtime ownership and packaging requirements with a real GTK or Windows host first. Those findings determine what the include needs to supply and whether the two platforms can share it.
+Both keep the [Cargo desktop build path](../cargo-reactive/src/desktop.rs) for ordinary Rust applications. For a native host already driven by CMake, `reactive::app!` exports `extern "C" fn reactive_main() -> c_int` on desktop targets as well as iOS, and a versioned CMake config package (`find_package(Reactive <ver> CONFIG REQUIRED)`) can expose a shared-library (`cdylib`) imported target plus `reactive.h`.
 
-See the [implementation handoff](./native-project-upgrades-handoff.md) for the first change and its upgrade test.
+Validating a native C + GTK4 CMake host across a package version bump (`0.1.0` -> `0.2.0`) established the contract needed before publishing a shared CMake API:
+
+- **Artifact type:** consume the crate's `cdylib` (`IMPORTED SHARED`), not `staticlib`, so `rustc` encapsulates transitive GTK/OS/Rust-`std` link dependencies.
+- **Relocatable linkage:** rewrite the macOS `cdylib` install name from Cargo's absolute build path to `@rpath/lib<stem>.dylib`, set `SONAME` on Linux, populate both `IMPORTED_IMPLIB` and `IMPORTED_LOCATION` on Windows, and configure `INSTALL_RPATH` (`@loader_path/../lib` on macOS, `$ORIGIN/../lib` on Linux) or co-locate `<stem>.dll` next to the `.exe` on Windows.
+- **Shared surface:** GTK and Windows can share the top-level CMake package interface (`reactive_add_crate`, `reactive_install_crate`, `reactive.h`, and `REACTIVE_APP_ID`), keeping RPATH/DLL-placement and Windows App SDK runtime deployment details behind platform branches in the CMake package.
+
+See the [implementation handoff](./native-project-upgrades-handoff.md) for all three validation results.

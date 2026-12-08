@@ -55,7 +55,7 @@ fn app(ctx: &mut SetupContext) {
 - **`reactive::app!(setup)`.** This generates:
   - `pub fn run()`, which desktop `main` calls
   - `JNI_OnLoad` on Android
-  - `reactive_main` on iOS, which the generated Xcode `main.m` calls
+  - `reactive_main` on iOS and desktop targets, which a native host's `main` (such as the generated Xcode `main.m` on iOS or a CMake host on desktop) can call
 - **The `tokio` feature.** It enters a multi-threaded tokio runtime on the main thread before setup, so timers and IO work inside resources.
 
 ## Configuration

@@ -142,8 +142,9 @@ pub mod prelude {
 ///   app exits. Desktop binaries call it from `main`.
 /// - On Android, `JNI_OnLoad`, which `ReactiveActivity` reaches by loading the
 ///   library.
-/// - On iOS, `extern "C" fn reactive_main()`, which the Xcode host's `main`
-///   calls.
+/// - On iOS and desktop targets, `extern "C" fn reactive_main()`, which a
+///   native host's `main` (such as the Xcode host on iOS or a CMake host on
+///   desktop) can call.
 #[macro_export]
 macro_rules! app {
     ($setup:expr $(,)?) => {
@@ -184,7 +185,7 @@ macro_rules! app {
             }
         }
 
-        #[cfg(target_os = "ios")]
+        #[cfg(not(target_os = "android"))]
         #[unsafe(no_mangle)]
         pub extern "C" fn reactive_main() -> ::std::ffi::c_int {
             run();
