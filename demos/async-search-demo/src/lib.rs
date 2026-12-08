@@ -103,11 +103,23 @@ fn search_screen(ctx: &mut SetupContext) {
         })
     });
 
+    // Mirror the editor's text into a signal with `update_if_changes` so caret
+    // movement or selection changes (which still bump the editor revision) do
+    // not restart the resource for an unchanged query.
+    let query_text = ctx.create_signal(query_editor.text());
+    {
+        let query_editor = query_editor.clone();
+        let query_text = query_text.clone();
+        ctx.create_effect(move |_, _| {
+            query_text.update_if_changes(query_editor.text());
+        });
+    }
+
     // Combine query text + manual retry tick as the resource input.
     let search_input = {
-        let query_editor = query_editor.clone();
+        let query_text = query_text.clone();
         let reload_tick = reload_tick.clone();
-        move || (query_editor.text(), reload_tick.read())
+        move || (query_text.read(), reload_tick.read())
     };
 
     let resource: ReadStoredSignal<ResourceState<SearchOutcome>> =

@@ -18,6 +18,31 @@ static FORM_THEME: ContextKey<FormTheme> = ContextKey::new();
 const ROLES: [&str; 4] = ["Developer", "Designer", "Product Manager", "Researcher"];
 
 fn app(ctx: &mut SetupContext) {
+    ctx.child(
+        Window::new("Form Demo — Create Account", account_form, 520.0, 640.0).edge_to_edge(true),
+    );
+}
+
+fn validate_form(name: &str, email: &str, password: &str, confirm: &str) -> Vec<&'static str> {
+    let mut list = Vec::new();
+    if name.trim().chars().count() < 2 {
+        list.push("Display name must be at least 2 characters.");
+    }
+    if !email.contains('@') || !email.contains('.') {
+        list.push("Enter a valid email address.");
+    }
+    if password.chars().count() < 8 {
+        list.push("Password must be at least 8 characters.");
+    }
+    if confirm != password {
+        list.push("Passwords do not match.");
+    }
+    list
+}
+
+fn account_form(ctx: &mut SetupContext) {
+    // Read `COLOR_SCHEME` inside the window content so backends that provide it
+    // when mounting the window (UIKit, WinUI) resolve it properly.
     let color_scheme = ctx.use_context(&COLOR_SCHEME);
     let theme_signal = ctx.provide_context(
         &FORM_THEME,
@@ -27,7 +52,6 @@ fn app(ctx: &mut SetupContext) {
         },
     );
 
-    // Keep the custom context theme synced with the OS light/dark appearance.
     if let Some(scheme) = color_scheme {
         let theme_signal = theme_signal.clone();
         ctx.create_effect(move |_, _| {
@@ -54,13 +78,6 @@ fn app(ctx: &mut SetupContext) {
             theme_signal.update_if_changes(next);
         });
     }
-
-    ctx.child(
-        Window::new("Form Demo — Create Account", account_form, 520.0, 640.0).edge_to_edge(true),
-    );
-}
-
-fn account_form(ctx: &mut SetupContext) {
     let name_editor = TextEditor::new(ctx, "");
     let email_editor = TextEditor::new(ctx, "").with_edit_filter(|_, edit| {
         // Disallow whitespace in email addresses.
@@ -87,24 +104,7 @@ fn account_form(ctx: &mut SetupContext) {
         let email = email_editor.clone();
         let pass = password_editor.clone();
         let confirm = confirm_editor.clone();
-        move || {
-            let mut list = Vec::new();
-            if name.text().trim().len() < 2 {
-                list.push("Display name must be at least 2 characters.");
-            }
-            let email_val = email.text();
-            if !email_val.contains('@') || !email_val.contains('.') {
-                list.push("Enter a valid email address.");
-            }
-            let pass_val = pass.text();
-            if pass_val.len() < 8 {
-                list.push("Password must be at least 8 characters.");
-            }
-            if confirm.text() != pass_val {
-                list.push("Passwords do not match.");
-            }
-            list
-        }
+        move || validate_form(&name.text(), &email.text(), &pass.text(), &confirm.text())
     });
 
     let is_valid = {
@@ -374,4 +374,28 @@ fn field_label(text: &'static str) -> Label {
         .font_size(13.0)
         .font_weight(FontWeight::Semibold.into_signal())
         .color(Color::SecondaryLabel.into_signal())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_short_multibyte_name_and_password() {
+        // "é" is 2 UTF-8 bytes but only 1 character; "🎉🎉" is 8 bytes but only 2 characters.
+        let errs = validate_form("é", "ada@example.com", "🎉🎉", "🎉🎉");
+        assert!(errs.contains(&"Display name must be at least 2 characters."));
+        assert!(errs.contains(&"Password must be at least 8 characters."));
+    }
+
+    #[test]
+    fn accepts_valid_multibyte_name_and_password() {
+        let errs = validate_form(
+            "éé",
+            "ada@example.com",
+            "🎉🎉🎉🎉🎉🎉🎉🎉",
+            "🎉🎉🎉🎉🎉🎉🎉🎉",
+        );
+        assert!(errs.is_empty(), "unexpected errors: {errs:?}");
+    }
 }

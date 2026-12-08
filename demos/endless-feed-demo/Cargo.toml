@@ -21,3 +21,4 @@ identifier = "io.cloudwalkerlabs.reactive.endlessfeeddemo"
 
 [package.metadata.reactive.android]
 min_sdk = 26
+permissions = ["android.permission.INTERNET"]
