@@ -1,5 +1,6 @@
 # Docs
 
+- **[User Manual](./manual/README.md)**: complete concept-first guide to building apps with Reactive (reactivity, widgets, layout, lists, navigation, lifecycle, testing, and native escape hatches)
 - [Getting Started](./getting-started.md): `cargo reactive`, the `reactive` crate, app configuration
 - [Upgrading an ejected native project](./native-project-upgrades.md): ownership model for Android, iOS, and CMake desktop hosts
 - [Architecture Principles](./architecture-principles.md)
