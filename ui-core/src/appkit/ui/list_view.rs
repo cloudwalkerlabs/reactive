@@ -852,7 +852,7 @@ fn setup_list<I, L, Comp>(
         move |_| scroll,
         |scroll| scroll.into_super().into_super(),
         |_, _| {},
-        modifier,
+        orientation.viewport_modifier(modifier),
         &VIEW_REGISTRY_KEY,
     )
     .setup_in_component(ctx);

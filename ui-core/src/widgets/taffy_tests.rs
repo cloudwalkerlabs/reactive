@@ -775,3 +775,32 @@ fn a_nested_container_counts_its_padding_once() {
         }
     );
 }
+
+#[test]
+fn list_viewport_fits_beside_a_fixed_sibling_in_both_axes() {
+    use crate::widgets::ListOrientation;
+    for (props, axis, expected) in [
+        (
+            column(),
+            ListOrientation::Vertical,
+            frame(2, 0., 20., 100., 80.),
+        ),
+        (
+            row(),
+            ListOrientation::Horizontal,
+            frame(2, 20., 0., 80., 100.),
+        ),
+    ] {
+        let mut harness = Harness::new(props);
+        let header = harness.new_component();
+        let list = harness.new_component();
+        harness.insert(&header, FakeView::fixed(1, 20., 20.), Modifier::new());
+        harness.insert(
+            &list,
+            FakeView::fixed(2, 1000., 1000.),
+            axis.viewport_modifier(Modifier::new().with(&KEY_FLEX_GROW, 1.0_f32)),
+        );
+        harness.layout(100., 100.);
+        assert_eq!(harness.frames()[1], expected);
+    }
+}

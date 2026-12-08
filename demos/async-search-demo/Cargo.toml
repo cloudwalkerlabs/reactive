@@ -15,6 +15,7 @@ reactive = { workspace = true, features = ["tokio"] }
 futures.workspace = true
 reqwest.workspace = true
 serde.workspace = true
+tokio-util.workspace = true
 tokio.workspace = true
 
 [package.metadata.reactive]

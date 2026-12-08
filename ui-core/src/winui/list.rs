@@ -1363,7 +1363,7 @@ fn setup_list<L, I, Comp>(
         },
         |sv| super::to_element(&sv),
         |_, _| {},
-        modifier,
+        orientation.viewport_modifier(modifier),
         &super::VIEW_REGISTRY_KEY,
     )
     .setup_in_component(ctx);
