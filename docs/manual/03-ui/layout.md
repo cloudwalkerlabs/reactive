@@ -8,9 +8,9 @@ Reactive handles cross-platform layout using three container widgets that live d
 
 ---
 
-## Concept & Trade-Offs
+## How Layout Works
 
-Unlike React Native (which runs a separate shadow tree) or custom renderers (which measure everything themselves), Reactive containers **are** native container views (`ReactiveFlexView` on AppKit/UIKit, `ReactiveLayout` on Android, custom `gtk4::Widget` on GTK, custom `Panel` on WinUI).
+Reactive containers **are** native container views (`ReactiveFlexView` on AppKit/UIKit, `ReactiveLayout` on Android, custom `gtk4::Widget` on GTK, custom `Panel` on WinUI).
 
 ```mermaid
 flowchart TD
@@ -20,13 +20,9 @@ flowchart TD
     Flex -->|"Reads modifiers under FunctionTracker"| Mod["Signal change →\ninvalidate native layout"]
 ```
 
-### Pros
-- **Exact native text & control sizing.** Leaves measure themselves using the platform's own layout engine (AppKit `sizeThatFits`, UIKit `sizeThatFits`, Android `View.measure`, GTK `measure`, WinUI `Measure`), so fonts, localization, and native control chrome are always sized accurately.
-- **No layout effects per modifier.** Modifiers are read lazily during layout under a `FunctionTracker`. If a padding or flex-grow signal changes, Reactive invalidates the native container's layout so the platform re-measures it on the next frame.
+Leaves measure themselves using the platform's own layout engine (AppKit `sizeThatFits`, UIKit `sizeThatFits`, Android `View.measure`, GTK `measure`, WinUI `Measure`), while modifiers are read lazily during layout under a `FunctionTracker`. When a modifier signal changes, Reactive invalidates the container's layout so the platform re-measures it on the next frame.
 
-### Cons & Trade-Offs
-- **No CSS Grid yet (Flexbox + Stack cover most layouts).** Complex 2D grids are composed from nested `Flex` rows/columns or `FlexWrap::Wrap`.
-- **Don't put large dynamic lists in `ScrollView` + `Flex`.** `ScrollView` mounts *all* of its children at once. For more than ~30–50 items, use [`List` or `LazyList`](./lists.md), which recycle native rows.
+> **Note:** `ScrollView` mounts all of its children at once. For large dynamic collections (more than ~30–50 items), use [`List` or `LazyList`](./lists.md), which recycle native rows.
 
 ---
 

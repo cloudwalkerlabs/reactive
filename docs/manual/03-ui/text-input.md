@@ -6,7 +6,7 @@ Reactive solves this by making **`TextEditor`** the single source of truth.
 
 ---
 
-## Concept & Trade-Offs
+## How `TextEditor` Works
 
 ```mermaid
 flowchart LR
@@ -16,17 +16,10 @@ flowchart LR
     Ed -->|"4. replay changes_since(rev)"| OS
 ```
 
-### Why `TextEditor`?
-
-**Pros:**
-- **Synchronous filtering without flicker.** When the user types, the native backend asks `TextEditor` *before* committing the change. Your edit filter can `Accept`, `Reject`, or `Replace` the edit synchronously — so disallowed characters never flash on screen.
-- **IME-safe by design.** While an IME composition (e.g., Japanese, Chinese, Korean, or accented dead keys) is in progress, marked edits are accepted without breaking the composition, and the filter runs on the committed result when composition ends.
-- **No cursor jumping on app edits.** Programmatic edits (`editor.edit(...)`, `editor.set_text(...)`) are replayed to the native view as minimal range edits tracked by revision numbers.
-- **UTF-8 everywhere in Rust.** `Selection` and `Edit` ranges are always UTF-8 byte offsets in Rust; backends handle UTF-16 (Apple/Android/WinUI) and codepoint (GTK) conversion internally.
-
-**Cons & Gotchas:**
-- **Slightly more setup than a plain `StoredSignal<String>`.** You create a `TextEditor::new(ctx, initial)` rather than passing a `StoredSignal<String>` directly to `TextInput`.
-- **Filters only guard user edits.** Programmatic calls (`editor.set_text(...)`, `editor.edit(...)`) bypass the edit filter so your app can always put the editor into any valid state.
+- **Synchronous filtering:** When the user types, the native backend asks `TextEditor` before committing the change, so your edit filter can `Accept`, `Reject`, or `Replace` it without flicker.
+- **IME-safe:** Marked IME compositions (CJK, dead keys) are accepted while active, and the filter runs on the committed text when composition ends.
+- **Minimal app edits:** Programmatic mutations (`editor.edit(...)`, `editor.set_text(...)`) bypass user edit filters and replay to the native view as minimal range edits without jumping the cursor.
+- **UTF-8 offsets everywhere:** `Selection` and `Edit` ranges use UTF-8 byte offsets in Rust; backends convert to UTF-16 or codepoints internally.
 
 ---
 

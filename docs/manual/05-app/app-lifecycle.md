@@ -9,7 +9,7 @@ If your signals and async resources were created inside the view tree, they woul
 
 ---
 
-## Concept & Trade-Offs: Splitting `state` and `view`
+## Splitting `state` and `view`
 
 Reactive's `app!` macro supports an explicit two-tier root:
 
@@ -25,12 +25,9 @@ flowchart TD
     State --> View2
 ```
 
-### Pros
-- **Survives Activity recreation & scene reconnection cleanly.** Anything provided via `provide_context` / `set_static_context` in `setup_state` remains alive and accessible to every newly built `setup_view`.
-- **Clean separation of concerns.** App-level domain state (repositories, auth tokens, navigation state, long-lived resources) is decoupled from view-level UI state (open tooltips, temporary animations).
+Anything provided via `provide_context` or `set_static_context` in `setup_state` stays alive for the lifetime of the process and is visible to every newly created `setup_view`.
 
-### Cons & Gotchas
-- **Never create native views inside `setup_state`.** On mobile, there is no `Activity` or `UIWindowScene` yet when `setup_state` runs. Put only signals, memos, resources, and contexts in `setup_state`; build `Window` and widgets in `setup_view`.
+> **Important:** Never create native views inside `setup_state`. On mobile, there is no `Activity` or `UIWindowScene` yet when `setup_state` runs — put signals, memos, resources, and contexts in `setup_state`, and build `Window` and widgets in `setup_view`.
 
 ---
 

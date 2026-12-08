@@ -4,15 +4,11 @@ Reactive includes two companion crates — **`resources`** (runtime) and **`reso
 
 ---
 
-## Concept & Trade-Offs
+## Overview
 
-### Pros
-- **Compile-time checked asset paths & translation parameters.** Misspelling an asset name or forgetting a `{ $count }` placeholder is a Rust compiler error, not a runtime crash.
-- **Qualifier-based resolution.** Automatically picks the best variant for the user's current `locale`, screen `density` (`ldpi`..`xxxhdpi`), and `color_scheme` (`Light` / `Dark`).
-- **Reactive switching.** With the `reactive` feature enabled on `resources`, changing locale or dark mode updates resolved assets and translations automatically.
+`resources-build` scans your asset and `.ftl` string directories at compile time and generates typed Rust descriptors embedded via `include_bytes!`. At runtime, `resources` resolves the best variant for the active `locale`, screen `density` (`ldpi`..`xxxhdpi`), and `color_scheme` (`Light` / `Dark`), and updates reactively when the `reactive` feature is enabled.
 
-### Cons & Trade-Offs
-- **Embedded via `include_bytes!`.** Great for icons, UI illustrations, and translations; for very large media files (videos, multi-megabyte bundles), prefer loading from disk or platform app bundles instead of compiling them into the binary.
+> **Tip:** Because assets are embedded in the binary, this is ideal for icons, UI illustrations, and translations. For large media files (such as videos), load them from disk or platform app bundles instead.
 
 ---
 

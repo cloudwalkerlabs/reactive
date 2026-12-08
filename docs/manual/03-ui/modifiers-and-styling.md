@@ -43,8 +43,8 @@ let base = Modifier::new().paddings(EdgeInsets::all(12));
 let stretched = base.then(Modifier::new().with(scope.flex_grow(), 1.0));
 ```
 
-### Trade-Offs of Reactive's Modifier System
-Unlike Jetpack Compose — where modifiers can draw arbitrary canvases, clip shapes, or intercept gestures on any node — Reactive keeps modifiers focused on **layout metadata and native view properties** (padding, size, flex item props, accessibility). Visual backgrounds, borders, and rounded corners live on container surfaces (`SurfaceStyle`) so widgets remain thin wrappers around real native views.
+### Scope of Modifiers
+Modifiers in Reactive carry layout metadata and native view properties (padding, size, flex item props, accessibility). Visual backgrounds, borders, and rounded corners live on container surfaces (`SurfaceStyle`) so widgets remain thin wrappers around real native views.
 
 ---
 

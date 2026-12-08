@@ -4,9 +4,9 @@ UI apps constantly load data asynchronously — HTTP requests, database queries,
 
 ---
 
-## Concept & Trade-Offs
+## How Async Primitives Work
 
-Both primitives connect an **input signal** to an async producer and expose the result as a normal `ReadStoredSignal`:
+Both `create_resource` and `create_stream` connect an **input signal** to an async producer and expose the result as a normal `ReadStoredSignal`:
 
 ```mermaid
 flowchart LR
@@ -16,17 +16,13 @@ flowchart LR
     Ready --> UI["Match / Label / List"]
 ```
 
-### Pros
-- **Automatic race-condition handling.** If `user_id` changes from `1` to `2` while request `1` is still in flight, request `1`'s future is dropped and ignored — stale responses can never overwrite newer state.
-- **Stale-while-revalidate built in.** `ResourceState::Loading(Option<T>)` carries the last successfully loaded value while a reload is in progress, so you can show a subtle spinner over existing content instead of flashing a blank screen.
-- **Tied to component lifetime.** When the owning component unmounts, the in-flight future or stream is dropped automatically.
-
-### Cons & Gotchas
-- **Requires an async runtime for I/O and timers.** Reactive's tick loop polls futures on the main thread using its own `Waker`, so pure futures work out of the box — but if your futures use Tokio timers or networking (`reqwest`, `tokio::time::sleep`), enable the `tokio` feature on the `reactive` crate so Reactive enters a multi-threaded Tokio runtime before `setup` runs:
+- When `input_signal` changes while a request is in flight, the previous future is dropped and `ResourceState::Loading(last_ready)` preserves the previous value until the new future resolves.
+- When the owning component unmounts, the in-flight future or stream is dropped automatically.
+- If your futures use Tokio timers or networking (`reqwest`, `tokio::time::sleep`), enable the `tokio` feature so Reactive enters a multi-threaded Tokio runtime before `setup` runs:
   ```toml
   reactive = { version = "...", features = ["tokio"] }
   ```
-- **Keep heavy CPU work off the main thread.** Futures are polled on the UI thread; offload blocking or CPU-heavy work with `tokio::task::spawn_blocking`.
+- Futures are polled on the UI thread; offload blocking or CPU-heavy work with `tokio::task::spawn_blocking`.
 
 ---
 

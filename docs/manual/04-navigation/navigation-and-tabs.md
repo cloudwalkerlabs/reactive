@@ -7,7 +7,7 @@ Reactive provides two built-in navigation containers backed by native platform p
 
 ---
 
-## Concept & Trade-Offs
+## How State-Driven Navigation Works
 
 ```mermaid
 flowchart LR
@@ -18,14 +18,11 @@ flowchart LR
     State -.->|"disposes popped screen"| R2
 ```
 
-### Pros
-- **State-driven navigation.** Your route stack is a plain Rust `enum` inside `NavStack<R>` — deep links, programmatic resets, and unit tests in [`TestHarness`](../05-app/testing.md) manipulate it without touching native view controllers.
-- **Native back navigation.** Platform back buttons (iOS swipe-back/nav bar, Android system back button, desktop back controls) stay in sync with `NavStack<R>`.
-- **Automatic screen disposal.** Popping a route disposes its `ComponentScope`, cancelling any screen-local resources and effects.
+Your route stack is a plain Rust `enum` inside `NavStack<R>`. Platform back navigation (iOS swipe-back/nav bar, Android system back button, desktop back controls) stays in sync with `NavStack<R>`, and popping a route disposes its `ComponentScope` automatically.
 
-### Cons & Gotchas
-- **Route enums should be lightweight.** `NavStack` stores `Rc<[Rc<R>]>`. Pass IDs (e.g., `Route::Detail(u64)`) rather than huge structs, and look up or load full data inside the screen.
-- **All `TabView` tabs stay mounted.** Switching tabs preserves each tab's scroll position and local state — which is great for UX, but means heavy work inside inactive tabs should gate itself on whether its tab is selected if needed.
+> **Tips:**
+> - Keep route enum variants lightweight (e.g., `Route::Detail(u64)` rather than full records) and load details inside the screen.
+> - All `TabView` tabs stay mounted so each tab preserves its scroll position and local state.
 
 ---
 

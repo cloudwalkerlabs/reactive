@@ -77,7 +77,7 @@ Pressable::new(
 )
 ```
 
-> **Trade-off:** Prefer `Button` for standard actions so you get native button styling, keyboard focus, and accessibility roles automatically. Use `Pressable` for custom tappable surfaces, and pair it with [`.accessibility(...)`](../05-app/accessibility-and-i18n.md) when needed.
+> **Tip:** Prefer `Button` for standard actions so you get native button styling, keyboard focus, and accessibility roles automatically. Use `Pressable` for custom tappable surfaces, and pair it with [`.accessibility(...)`](../05-app/accessibility-and-i18n.md) when needed.
 
 ---
 

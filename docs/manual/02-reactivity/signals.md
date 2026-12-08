@@ -2,7 +2,7 @@
 
 A **signal** is the smallest unit of reactive state in Reactive. It holds a value, tracks who reads it, and notifies only those subscribers when the value changes.
 
-## Concept & Trade-Offs
+## How `Signal` Works
 
 In Reactive, every reactive value implements the `Signal` trait:
 
@@ -13,16 +13,11 @@ pub trait Signal: Any {
 }
 ```
 
-When `.read()` is called inside an effect, memo, or layout pass, the runtime records that signal as a dependency automatically — no manual subscription lists or dependency arrays.
+When `.read()` is called inside an effect, memo, or layout pass, the runtime records that signal as a dependency automatically — even across dynamic branches (`if a.read() { b.read() } else { c.read() }`).
 
-### Pros
-- **Automatic, exact dependency tracking.** Even dynamic branches (`if a.read() { b.read() } else { c.read() }`) subscribe only to the signals actually read on the latest run.
-- **Unified static + reactive API.** Because primitives, `&'static str`, `String`, closures `Fn() -> T`, and `StoredSignal<T>` all implement `Signal`, widgets accept static and reactive inputs through the exact same parameter.
-- **Zero-cost static props.** Passing `"Submit"` or `16.0` to a widget creates a zero-dependency effect that runs once and never subscribes to anything.
+Because primitives, `&'static str`, `String`, closures `Fn() -> T`, and `StoredSignal<T>` all implement `Signal`, widgets accept static and reactive inputs through the exact same parameter. Passing a static literal like `"Submit"` or `16.0` creates a zero-dependency binding that runs once and never subscribes to anything.
 
-### Cons & Gotchas
-- **`.read()` clones `T`.** `StoredSignal<T>` implements `Signal` when `T: Clone + 'static`. For large collections or strings, wrap them in `Rc<[T]>` or `Rc<T>` (see [Lists](../03-ui/lists.md)) so `.read()` is just a pointer clone.
-- **Eager reads break reactivity.** Calling `sig.read()` directly in a component's setup function captures a one-time snapshot instead of subscribing. Always read inside a closure, memo, or effect.
+> **Performance note:** `.read()` clones `T`. For large collections, wrap them in `Rc<[T]>` or `Rc<T>` (see [Lists](../03-ui/lists.md)) so `.read()` is just a pointer clone.
 
 ---
 

@@ -9,7 +9,7 @@ Knowing when to use each is one of the highest-leverage habits in fine-grained r
 
 ---
 
-## Concept & Trade-Offs
+## How They Differ
 
 ```mermaid
 flowchart LR
@@ -34,8 +34,7 @@ let count = ctx.create_signal(3_i32);
 let doubled = move || count.read() * 2;
 ```
 
-- **Pros:** Zero allocation, zero effect overhead, no stale cache, dead simple.
-- **Cons:** Re-evaluates every time `.read()` is called. If three widgets read it, it runs three times per update. Also not `Clone` unless wrapped.
+Derived closures have zero allocation and zero effect overhead, and re-evaluate whenever `.read()` is called. Use them for cheap one-off expressions like string formatting or simple math.
 
 ### Memos (`ctx.create_memo`)
 
@@ -61,13 +60,7 @@ let visible_tasks: ReadStoredSignal<Rc<[Task]>> = ctx.create_memo({
 });
 ```
 
-- **Pros:**
-  - Computes **once** per upstream change, no matter how many subscribers read `visible_tasks`.
-  - Returns a `ReadStoredSignal<T>`, which is `Clone` and can be passed freely to multiple child widgets (e.g., a `List` and a count `Label`).
-  - Integrates cleanly with [`List`](../03-ui/lists.md) and [`Match`](../02-reactivity/control-flow.md#match-and-extract).
-- **Cons:**
-  - Allocates a signal + an effect in the owning component.
-  - Runs eagerly when dependencies change (even if nobody is currently reading the memo).
+A memo computes **once** per upstream change regardless of how many subscribers read it, and returns a `Clone`-able `ReadStoredSignal<T>` that can be shared across multiple child widgets (such as a `List` and a count `Label`) or passed into [`Match`](./control-flow.md#match-and-extract).
 
 ---
 

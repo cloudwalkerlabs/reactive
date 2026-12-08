@@ -7,7 +7,7 @@ Cross-platform abstractions cover the common 80% of an app. For the remaining 20
 
 ---
 
-## Concept & Trade-Offs
+## How Both Directions Work
 
 ```mermaid
 flowchart LR
@@ -22,13 +22,7 @@ flowchart LR
     end
 ```
 
-### Pros
-- **Zero bridge overhead.** Your native view is a real child of the native container and participates directly in the platform's layout, focus, and hit-testing passes.
-- **Gradual adoption.** You can rewrite one screen or panel of an existing native app in Reactive without rewriting the whole app.
-
-### Cons & Trade-Offs
-- **Platform-specific `#[cfg(target_os = ...)]` code.** Anything using `reactive::platform::*` is tied to that OS and requires separate implementations (or a fallback) on other targets.
-- **Not directly unit-testable in `MockPlatform`.** Wrap your native escape hatch behind a small Rust trait or component boundary so the rest of your screen stays testable.
+Because Reactive views are real platform views, native escape hatches live directly in the same view hierarchy and layout pass with no bridge layer. Gate platform-specific code with `#[cfg(target_os = ...)]`, and wrap it behind a small trait or component boundary if you want the surrounding screen to stay unit-testable in `MockPlatform`.
 
 ---
 

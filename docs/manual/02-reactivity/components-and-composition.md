@@ -139,14 +139,9 @@ pub fn generic_counter<P: Platform>() -> impl Component {
 }
 ```
 
-### Trade-Offs
+### Choosing Between Concrete and Generic
 
-| Style | Pros | Cons |
-|---|---|---|
-| **Concrete (`reactive::prelude::*`)** | Clean signatures, zero turbofish, fast to write | Tied to `DefaultPlatform` (can't instantiate directly with `MockPlatform`) |
-| **Generic (`<P: Platform>`)** | Headless unit-testable with `MockPlatform`; reusable across crates | Extra `<P: Platform>` type parameter and `P::Widget` prefixes |
-
-A common pattern is to write core screens or reusable widgets generically over `P: Platform` (so they can be unit-tested with `TestHarness`), and wire them to `DefaultPlatform` at the app's `app!` entry point.
+Use concrete prelude types for quick app-level glue, and `<P: Platform>` for screens or reusable widgets you want to unit-test headlessly with `TestHarness` or share across crates. A common pattern is writing screens generically over `P: Platform` and wiring them to `DefaultPlatform` at the `app!` entry point.
 
 ---
 

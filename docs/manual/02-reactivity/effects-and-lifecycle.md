@@ -28,11 +28,9 @@ Key behaviors:
 3. **Dynamic dependencies.** Dependencies are re-captured on every run. If a branch stops reading a signal, the effect automatically unsubscribes from it.
 4. **Zero-dependency optimization.** If an effect reads *no* signals on its first run, the runtime moves it to an inert list so it never runs again (it is kept only until component cleanup).
 
-### Trade-Offs: Effects vs. Derived State
+### When to Use Effects vs. Derived State
 
-> **Rule of thumb:** Never use `create_effect` to copy one signal into another signal (`effect: b.update(a.read() * 2)`). Use a derived closure or [`create_memo`](./derived-state.md) instead.
-
-Writing to a signal inside an effect creates extra tick cycles and makes dataflow harder to trace. Reserve `create_effect` for genuine side effects (I/O, native API calls, logging, imperative controllers like `ListState::scroll_to`).
+> **Rule of thumb:** Avoid using `create_effect` to copy one signal into another (`effect: b.update(a.read() * 2)`). Use a derived closure or [`create_memo`](./derived-state.md) instead, and reserve `create_effect` for genuine side effects (I/O, native API calls, logging, or imperative controllers like `ListState::scroll_to`).
 
 ---
 
@@ -77,15 +75,10 @@ sequenceDiagram
     Tick->>Tick: Phase 2: Run dirty effects & poll woken futures
 ```
 
-### Why Batched Ticks?
-
-**Pros:**
-- **Automatic batching.** Updating three signals in a button click handler triggers **one** tick, not three intermediate inconsistent UI states.
-- **No re-entrant `RefCell` panics.** Because effects don't execute synchronously inside `.update()`, your event handler finishes cleanly before effects run.
-- **Idle-free.** Writing to a signal with no active subscribers doesn't even wake the platform scheduler.
-
-**Cons:**
-- **Effects are asynchronous to the current call stack.** Immediately after `count.update(5)`, `count.read()` returns `5`, but downstream effects (and native view updates) will run on the upcoming tick — not on the very next line of your click handler. (In tests, [`TestHarness::tick()`](../05-app/testing.md) advances the tick explicitly.)
+Because updates are batched into a tick:
+- Updating multiple signals in one event handler triggers a single tick rather than intermediate inconsistent states.
+- Writing to a signal with no active subscribers does not wake the platform scheduler.
+- Immediately after `count.update(5)`, `count.read()` returns `5`, while downstream effects run on the upcoming tick (in unit tests, [`TestHarness::tick()`](../05-app/testing.md) advances the tick explicitly).
 
 ---
 

@@ -99,7 +99,7 @@ In Reactive, widget props accept any type implementing [`Signal`](../02-reactivi
 2. **Stored signals** — `Toggle::new(enabled.clone(), ...)`
 3. **Computed closures** — `Label::new(move || format!("Total: {}", total.read()))`
 4. **Mapped signals** — `enabled.clone().map_value(|on| if on { "On" } else { "Off" }.into())`
-5. **Constant structs/enums via `.into_signal()`** — `Flex::new(FlexProps::column().into_signal())`
+5. **Constant structs/enums via `.into_signal()`** — `Flex::new(FlexProps::default().into_signal())`
 
 This unified `Signal` trait is what lets static and reactive UI share one clean syntax without macros or code generation.
 

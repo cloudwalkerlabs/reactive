@@ -7,7 +7,7 @@ Whenever you display a dynamic or scrollable collection of items, Reactive provi
 
 ---
 
-## Concept & Trade-Offs
+## How Row Recycling Works
 
 ```mermaid
 flowchart LR
@@ -16,19 +16,14 @@ flowchart LR
     Native -->|"reuses offscreen row"| Row["ListRow\nupdates ReadStoredSignal<Task>\n(no view rebuild!)"]
 ```
 
-### How Row Recycling Works
 1. Native lists only allocate enough rows to fill the visible viewport (plus a small prefetch buffer).
 2. Each row owns a `ListRow` component whose factory receives a **`ReadStoredSignal<I>`** — not a static `I`.
-3. When a row is recycled for a different item (or an item's content changes), Reactive simply updates that row's `ReadStoredSignal<I>` and runs a tick — **reusing the existing native views** instead of tearing down and rebuilding them.
+3. When a row is recycled for a different item (or an item's content changes), Reactive updates that row's `ReadStoredSignal<I>` and runs a tick, reusing the existing native views.
 
-### Pros
-- **Smooth scrolling for thousands of items** with O(visible rows) memory.
-- **Native animations & scroll physics** via diffed batch updates.
-
-### Cons & Gotchas
-- **Use `Rc<[T]>` for list data, not `Vec<T>`.** `List` reads the data signal to diff old vs. new snapshots. With `Vec<T>`, every `.read()` clones the entire vector; with `Rc<[T]>`, `.read()` is an O(1) pointer clone!
-- **Row components must react to `ReadStoredSignal<I>`.** Because rows are recycled, reading `item.read()` eagerly inside the row factory will show stale data when the row is reused for another item. Always read `item.read()` inside reactive closures.
-- **Avoid local unmanaged state inside recycled rows.** If a row has an "expanded" boolean, store it in your model (or a map keyed by item ID), not as a local `ctx.create_signal(false)` inside the row, or it will appear on whatever item reuses that row.
+**Important rules for recycled rows:**
+- **Use `Rc<[T]>` for list data, not `Vec<T>`.** `List` reads the data signal to diff old vs. new snapshots; with `Rc<[T]>`, `.read()` is an O(1) pointer clone.
+- **Read `item.read()` inside reactive closures.** Reading `item.read()` eagerly inside the row factory freezes the initial item when the row is later recycled.
+- **Keep item state in your model, not local row signals.** A local `ctx.create_signal(false)` inside a row will travel with the recycled row view to other items.
 
 ---
 

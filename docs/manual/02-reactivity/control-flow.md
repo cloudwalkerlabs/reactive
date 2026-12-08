@@ -6,7 +6,7 @@ To conditionally mount and unmount subtrees reactively, Reactive provides three 
 
 ---
 
-## Concept & Trade-Offs
+## How Control-Flow Components Work
 
 ```mermaid
 flowchart TD
@@ -15,13 +15,9 @@ flowchart TD
     CF -->|"Different branch"| Swap["Dispose old ComponentScope\n& mount new branch"]
 ```
 
-### Pros
-- **Automatic teardown.** Switching away from a branch disposes its `ComponentScope`, stopping its effects, cancelling its async resources, and removing its native views.
-- **No unnecessary rebuilds.** If a condition stays `true` (or `Match` stays on the same enum variant), the mounted subtree is **not** torn down or recreated.
+When a branch stays active, its subtree is kept intact. When the active branch changes, Reactive disposes the old `ComponentScope` (stopping effects, cancelling async resources, and removing native views) and mounts the new branch.
 
-### Cons & Gotchas
-- **Local state inside a branch resets on unmount.** If a hidden panel contains `ctx.create_signal(...)`, toggling it off and back on creates a fresh signal with its initial value. Lift state to a parent component if it must survive hide/show cycles.
-- **Branch factories run lazily.** `Show` and `Switch` take `FnMut() -> BoxedComponent`, so wrap returned components in `Box::new(...)` (use `|| Box::new(())` for an empty branch). `Match` is generic over `C: Component`, so no `Box::new` is required.
+> **Tip:** Local signals created inside a branch reset when that branch unmounts. Lift state to a parent component if it should survive hide/show cycles.
 
 ---
 

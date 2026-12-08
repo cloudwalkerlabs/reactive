@@ -4,7 +4,7 @@ You don't need an iOS Simulator, Android Emulator, or display server to test you
 
 ---
 
-## Concept & Trade-Offs
+## How Headless Testing Works
 
 ```mermaid
 flowchart LR
@@ -12,14 +12,9 @@ flowchart LR
     Comp -->|"cargo test"| Mock["MockPlatform + TestHarness\n(in-memory MockView tree)"]
 ```
 
-### Pros
-- **Millisecond test feedback.** Runs in pure Rust on any CI machine (macOS, Linux, Windows) with zero GUI dependencies.
-- **Tests real reactive behavior.** Signals, memos, effects, `Show`/`Match`, `TextEditor` filters, `NavStack`, `TabView`, `Sheet`, `Alert`, `ContextMenu`, and `Accessibility` all execute identically to production.
-- **Simulate OS changes easily.** Flip `ColorScheme::Dark`, `LayoutDirection::Rtl`, `LOCALE`, or `AppLifecycle::Background` in one line.
+Because `MockPlatform` implements `Platform` and all navigation/overlay traits, your real reactive graph — signals, memos, effects, `Show`/`Match`, `TextEditor` filters, `NavStack`, `TabView`, `Sheet`, `Alert`, `ContextMenu`, and `Accessibility` — executes in-memory inside standard `cargo test` with no GUI dependencies.
 
-### Cons & Trade-Offs
-- **Requires platform-generic components (`<P: Platform>`).** Components hard-coded to `reactive::prelude::Label` (which aliases `DefaultPlatform`) can't be mounted on `MockPlatform`. Make testable screens/components generic over `P: Platform` (see [Components & Composition](../02-reactivity/components-and-composition.md#concrete-vs-platform-generic-components)).
-- **Does not test native pixel rendering.** Visual regressions or platform-specific view quirks still deserve smoke tests on real targets.
+To mount a component on `MockPlatform`, write it generically over `P: Platform` (see [Components & Composition](../02-reactivity/components-and-composition.md#concrete-vs-platform-generic-components)).
 
 ---
 

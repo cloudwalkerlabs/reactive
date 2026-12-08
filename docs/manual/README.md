@@ -4,7 +4,7 @@ Welcome to the **Reactive** manual — a guide to building cross-platform native
 
 Reactive combines a **SolidJS-style reactive runtime** with **direct native views** across macOS (AppKit), iOS (UIKit), Android (View system), Linux (GTK 4), and Windows (WinUI 3). There is no Virtual DOM, no shadow layout tree, and no custom pixel renderer: your components run once to wire signals straight into real platform widgets.
 
-If you are new to Reactive, read [Part 1](./01-welcome/README.md) and [Part 2](./02-reactivity/signals.md) in order. Every topic explains the mental model and its trade-offs before diving into APIs.
+If you are new to Reactive, read [Part 1](./01-welcome/README.md) and [Part 2](./02-reactivity/signals.md) in order. Part 1 introduces the mental model and core trade-offs; later chapters focus directly on building with each primitive and widget.
 
 ---
 

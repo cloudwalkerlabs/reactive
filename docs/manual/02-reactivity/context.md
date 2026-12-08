@@ -6,7 +6,7 @@ When deeply nested components need shared state — like a theme, the current us
 
 ---
 
-## Concept & Trade-Offs
+## How Context Lookup Works
 
 ```mermaid
 flowchart TD
@@ -15,16 +15,9 @@ flowchart TD
     Screen --> Header["AvatarHeader\nuse_context(&AUTH) → walks up to Root"]
 ```
 
-Context lookup walks up the component ownership tree from the current `SetupContext` to the root and returns the nearest matching provider.
+Context lookup walks up the component ownership tree from the current `SetupContext` to the root and returns the nearest matching provider as `Option<Rc<dyn Signal<Value = T>>>`. A subtree can override a `ContextKey` locally without affecting siblings or parents.
 
-### Pros
-- **Eliminates prop drilling** for cross-cutting concerns (auth, theme, localization, app services, navigation).
-- **Scoped overrides.** A subtree can provide a different value for the same `ContextKey` without affecting siblings or parents.
-- **Reactive by default.** `use_context` returns `Option<Rc<dyn Signal<Value = T>>>`, so descendants automatically react when the provided value updates.
-
-### Cons & Trade-Offs
-- **Implicit dependency.** A component that calls `use_context(&MY_KEY)` doesn't advertise that requirement in its function signature. If someone mounts it outside a provider, `use_context` returns `None`.
-- **Overusing context hurts reusability.** For local parent-to-child communication (like a form field and its error message), passing a signal as a function parameter is clearer and checked by the compiler.
+> **Tip:** Use context for cross-cutting state (auth, theme, app services, navigation). For local parent-to-child data, passing signals explicitly as function parameters keeps dependencies visible in the function signature.
 
 ---
 
