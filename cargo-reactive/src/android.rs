@@ -1,4 +1,4 @@
-//! Android: a Gradle project that applies `com.reactive.android`, which builds
+//! Android: a Gradle project that applies `com.reactive.android.application`, which builds
 //! the crate with cargo-ndk.
 
 use crate::project::Project;
@@ -10,8 +10,6 @@ use std::process::Command;
 
 const AGP_VERSION: &str = "9.3.3";
 const REACTIVE_VERSION: &str = env!("CARGO_PKG_VERSION");
-const DEFAULT_MIN_SDK: u32 = 26;
-const DEFAULT_SDK: u32 = 36;
 const DEFAULT_RELEASE_ABIS: &[&str] = &["arm64-v8a", "x86_64"];
 const ACTIVITY: &str = "com.reactive.ReactiveActivity";
 
@@ -59,18 +57,18 @@ pub fn generate(project: &Project, dir: &Path, use_maven: bool) -> Result<()> {
             .unwrap_or_else(|| version_code(&project.version))
             .to_string(),
     );
-    vars.insert(
-        "min_sdk",
-        android.min_sdk.unwrap_or(DEFAULT_MIN_SDK).to_string(),
-    );
-    vars.insert(
-        "target_sdk",
-        android.target_sdk.unwrap_or(DEFAULT_SDK).to_string(),
-    );
-    vars.insert(
-        "compile_sdk",
-        android.compile_sdk.unwrap_or(DEFAULT_SDK).to_string(),
-    );
+    for (key, setting, value) in [
+        ("min_sdk", "        minSdk", android.min_sdk),
+        ("target_sdk", "        targetSdk", android.target_sdk),
+        ("compile_sdk", "    compileSdk", android.compile_sdk),
+    ] {
+        vars.insert(
+            key,
+            value
+                .map(|v| format!("{setting} = {v}\n"))
+                .unwrap_or_default(),
+        );
+    }
     vars.insert("agp_version", AGP_VERSION.into());
     vars.insert("reactive_version", REACTIVE_VERSION.into());
     vars.insert(

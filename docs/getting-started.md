@@ -93,12 +93,9 @@ cargo reactive eject ios        # moves it to ./ios
 
 `cargo reactive generate <platform>` regenerates a project without building it. `cargo reactive open <platform>` opens it in Android Studio or Xcode.
 
-**Android.** The generated Gradle project applies the `com.reactive.android` plugin (`reactive-gradle-plugin/`). The plugin:
-- builds the crate with `cargo ndk` for each variant
-- packages the `.so` files
-- adds the `com.reactive:android-lib` dependency
+**Android.** Generated apps use `com.reactive.android.application`. It applies the base integration, builds the Rust library with cargo-ndk for each variant, and adds the matching runtime and standalone-host AARs. The host AAR contributes the standard launcher through Android's manifest merger.
 
-Existing Android apps can apply the plugin directly:
+An existing Android app or library with its own host can keep using the base plugin alongside its Android plugin:
 
 ```kotlin
 plugins { id("com.reactive.android") version "0.1.0" }
@@ -121,3 +118,35 @@ cargo-reactive/templates/android/gradlew -p reactive-gradle-plugin publishToMave
 - The Info.plist declares the scene manifest that the UIKit backend's `ReactiveSceneDelegate` needs.
 
 **macOS.** `cargo reactive run` wraps the binary in `target/reactive/macos/<Name>.app`, so the app gets a proper bundle identity, name and icon.
+
+### Android standalone host migration
+
+Keep your Android application plugin and replace the Reactive plugin ID in the app module. Point the extension at your Cargo crate or workspace. Use the Cargo package name for `packageName` and the compiled library stem for `libraryName` (for example, `my_ui` for `libmy_ui.so`).
+
+```kotlin
+plugins {
+    id("com.android.application") version "9.3.3"
+    id("com.reactive.android.application") version "0.1.0"
+}
+
+reactive {
+    crateDir.set(file(".."))
+    packageName.set("my-app")
+    libraryName.set("my_ui")
+}
+```
+
+Remove the stock `ReactiveActivity` declaration from the app manifest, including its lifecycle flags, `com.reactive.lib_name` metadata and `MAIN`/`LAUNCHER` filter. Keep the application label, icon, theme, permissions and other app components. If the activity has custom filters, keep an entry with the same fully qualified name under `<application>`. The manifest merger adds those filters to the standard activity.
+
+```xml
+<activity android:name="com.reactive.ReactiveActivity">
+    <intent-filter>
+        <action android:name="android.intent.action.VIEW" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <category android:name="android.intent.category.BROWSABLE" />
+        <data android:scheme="myapp" android:host="open" />
+    </intent-filter>
+</activity>
+```
+
+The convention defaults to compile and target SDK 36, minimum SDK 26 and Java 17 source and target compatibility. Keep explicit overrides in the app's `android` block, or remove copied defaults to follow the plugin. Generated projects translate explicit Cargo SDK settings into the same block. For a Maven-based ejected project, update the Reactive plugin version to upgrade both AARs. For a composite build, update the included framework checkout.

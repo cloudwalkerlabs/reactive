@@ -33,6 +33,12 @@ kotlin {
 
 gradlePlugin {
     plugins {
+        create("reactiveAndroidApplication") {
+            id = "com.reactive.android.application"
+            displayName = "Reactive Android application"
+            description = "Configures the standard Reactive Android application host."
+            implementationClass = "com.reactive.gradle.ReactiveApplicationPlugin"
+        }
         create("reactiveAndroid") {
             id = "com.reactive.android"
             displayName = "Reactive Android"

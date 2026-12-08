@@ -4,21 +4,5 @@
 {{permissions}}
     <application
         android:label="{{app_name}}"{{icon_attr}}
-        android:theme="@android:style/Theme.Material.Light.DarkActionBar">
-
-        <activity
-            android:name="com.reactive.ReactiveActivity"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
-            android:enableOnBackInvokedCallback="true"
-            android:exported="true">
-            <meta-data
-                android:name="com.reactive.lib_name"
-                android:value="{{lib_name}}" />
-
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity>
-    </application>
+        android:theme="@android:style/Theme.Material.Light.DarkActionBar" />
 </manifest>
