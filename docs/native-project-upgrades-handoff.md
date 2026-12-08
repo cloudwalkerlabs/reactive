@@ -1,22 +1,23 @@
 # Native project upgrades implementation handoff
 
-Start with Android. The first deliverable is an ejected app that picks up a change to the standard host by upgrading its Gradle plugin. The [design note](./native-project-upgrades.md) records the ownership and compatibility model.
+**Next step: extract the iOS build helper (step 2).** The Android host extraction and its upgrade acceptance test are complete. The [design note](./native-project-upgrades.md) records the ownership and compatibility model.
 
-## 1. Extract the Android standalone host
+## 1. Android standalone host — complete
 
-1. Register the application convention alongside the existing plugin in [the plugin build](../reactive-gradle-plugin/build.gradle.kts). Compose the base plugin once. Keep the current app and library embedding entry points working.
-2. Package the standard activity, lifecycle flags, launcher intent filter and Rust library metadata together. One implementation is a small standalone-host Android library with manifest placeholders, added only by the convention at its own version. Keep the [shared runtime manifest](../android-lib/src/main/AndroidManifest.xml) suitable for embedded hosts. If adding an artifact, wire it into both composite builds and Maven resolution.
-3. Update the [Android generator](../cargo-reactive/src/android.rs) and [Gradle template](../cargo-reactive/templates/android/build.gradle.kts) to apply the convention. Emit the app's settings and resources and remove the duplicate host declaration. Supply SDK and Java defaults as overridable conventions. Preserve explicit Cargo metadata settings in generated builds and native DSL settings after ejection.
-4. Document adoption for previously ejected projects. Show the plugin change, how to pass the crate and library names, and which stock manifest entries can be removed. Show how to keep custom intent filters on the same activity through manifest merging. Keep existing projects on the base plugin working throughout migration.
+Generated apps apply `com.reactive.android.application`. The convention composes the existing embedding plugin, sets overridable SDK and Java defaults, and pulls in the [standalone host manifest](../android-lib/standalone-host/src/main/AndroidManifest.xml) at the plugin version. The app owns its identity, resources, permissions and flavors. Previously ejected apps can [adopt the convention](./getting-started.md#android-standalone-host-migration).
 
-## Android acceptance test
+### Android upgrade acceptance results
 
-Use Gradle TestKit or a disposable consumer project and a local artifact repository. The existing [plugin test](../reactive-gradle-plugin/src/test/kotlin/com/reactive/gradle/ReactivePluginTest.kt) checks extension creation. The upgrade case needs a built consumer.
+Validated with AGP 9.3.3, the Gradle 9.8.0 wrapper and an arm64 emulator.
 
-- Publish two distinguishable test releases of the integration. Give the second a benign, observable manifest metadata change in the framework-owned host declaration.
-- Eject a fixture once against the first release. Add a product flavor with an application ID suffix, a custom deep-link intent filter and an explicit SDK override. Build its debug variant with the ejected Gradle wrapper. Record the merged manifest and packaged Rust library.
-- Change only the Reactive plugin version. Build the same variant directly with Gradle. Verify the new framework metadata, custom deep link, SDK override, exactly one launcher and the expected library name and ABI. Launch the flavored app on an emulator and check that Rust setup runs. Compare tracked files with the fixture baseline to catch any project rewrite.
-- Also build a generated app through the CLI using checkout-based plugin resolution. Build an embedding fixture with the base plugin and verify that its original launcher is the only one. Run the plugin tests and the CLI's Cargo tests.
+| Check | Observed result |
+| --- | --- |
+| Maven upgrade | Published two disposable test releases to an isolated Maven local repository. Only the second host AAR declared the activity metadata `com.reactive.upgrade_probe=second`. The entry appeared in the merged manifest after the upgrade. |
+| Ejected project ownership | Ejected once with `--use-maven`, added a `qa` flavor, a deep link and explicit SDK settings, then built `assembleQaDebug` with the wrapper before and after the bump. Comparing the ejected sources and wrapper against the fixture baseline showed only the plugin version line changed. |
+| Manifest and packaging | Both APK builds kept application ID `com.reactive.upgradefixture.qa`, min SDK 28, target SDK 35, one launcher and the `hostfixture://open` filter. Both packaged `lib/arm64-v8a/libcounter_native.so` for Cargo package `host-fixture`. |
+| Runtime | Cold-launched the upgraded flavor through its deep link. Tapping the Rust counter changed its label to one. |
+| Other consumers | Built and launched a generated app with checkout-based resolution using `cargo reactive run`. Built a separate base-plugin app whose merged manifest contained only its own launcher and whose APK contained the Rust library. |
+| Test suites | The Gradle plugin tests and `cargo test -p cargo-reactive` passed. |
 
 ## 2. Extract the iOS build helper
 

@@ -14,3 +14,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "android-lib"
+include(":standalone-host")

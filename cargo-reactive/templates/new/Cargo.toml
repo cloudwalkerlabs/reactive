@@ -17,7 +17,7 @@ identifier = "{{identifier}}"
 # icon = "assets/icon.png"
 
 [package.metadata.reactive.android]
-min_sdk = 26
+# min_sdk = 26
 # permissions = ["android.permission.INTERNET"]
 
 [package.metadata.reactive.ios]

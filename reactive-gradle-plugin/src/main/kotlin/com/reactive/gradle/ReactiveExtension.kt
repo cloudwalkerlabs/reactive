@@ -23,6 +23,9 @@ abstract class ReactiveExtension {
     /** Cargo package that produces the cdylib, passed as `-p`. Required. */
     abstract val packageName: Property<String>
 
+    /** Cargo library target name loaded by the standalone activity (without lib or .so). */
+    abstract val libraryName: Property<String>
+
     /**
      * Android ABIs to build. Defaults to the comma-separated Gradle property
      * `reactive.abis`, or `arm64-v8a` when that is unset.

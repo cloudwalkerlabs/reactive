@@ -16,9 +16,7 @@ Gradle wrappers, Android Gradle Plugin (AGP) versions and Xcode project formats 
 
 ## Android
 
-The existing [Gradle plugin](../reactive-gradle-plugin/src/main/kotlin/com/reactive/gradle/ReactivePlugin.kt) already compiles each variant, registers its JNI libraries and adds the matching Android runtime. Preserve that plugin for app and library modules embedding Reactive. The [app manifest template](../cargo-reactive/templates/android/AndroidManifest.xml) still copies the standard activity declaration into each ejected project.
-
-Add an opt-in standalone application convention, with the proposed ID `com.reactive.android.application`. It composes the existing integration and supplies the standard host declaration from a versioned input to Android's manifest merger. The standalone convention supplies the Rust library name explicitly so a flavor's application ID suffix cannot change the library it loads. Keep app identity, labels, icon, permissions and additional components in the app. Expose ordinary manifest merging and Gradle DSL overrides for customization. Keep the embedding plugin usable in a host that already declares its own launcher.
+Generated and ejected apps use `com.reactive.android.application`. The convention composes the base Gradle plugin and adds a matching standalone-host AAR. Android merges the AAR's activity declaration into the app manifest. The Rust library name comes from the Cargo library target, so a flavor can change the application ID independently. Applications and libraries with a custom host can continue to apply `com.reactive.android`. See the [migration and manifest example](./getting-started.md#android-standalone-host-migration).
 
 ## iOS
 
