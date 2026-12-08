@@ -20,9 +20,9 @@ Generated and ejected apps use `com.reactive.android.application`. The conventio
 
 ## iOS
 
-The [XcodeGen spec](../cargo-reactive/templates/ios/project.yml) installs a build phase that runs a [copied shell script](../cargo-reactive/templates/ios/build-rust.sh). The script contains target selection and archive assembly, and the generator substitutes absolute paths from the machine that ejected the app.
+Generated and ejected apps invoke the versioned `cargo-reactive reactive ios-build` helper from a thin `Build Rust` Xcode phase rather than copying a shell script with absolute paths. The target sets `REACTIVE_IOS_HELPER_VERSION`, a project-relative `REACTIVE_CRATE_DIR` (`$(PROJECT_DIR)/..` when ejected), and an explicit `REACTIVE_PACKAGE`. In Xcode and CI builds started without the Reactive CLI, the phase resolves `cargo-reactive` from `${CARGO_HOME:-$HOME/.cargo}/bin` on `PATH` (or `REACTIVE_IOS_HELPER` when set) and fails with a clear diagnostic if the helper is missing or mismatched. The helper reads the Xcode build environment, discovers the Cargo workspace target directory, unsets `SDKROOT` for host build scripts, and writes the merged archive to `$(DERIVED_FILE_DIR)/rust/lib<lib_name>.a`.
 
-Give the build phase a small, stable invocation of a versioned helper. Pass a project-relative crate location and an explicit Cargo package. The helper reads the Xcode build environment, discovers Cargo outputs, and delivers the archive at an agreed location for linking. The app owns its targets, signing, capabilities and additional phases. The version and installation method must work from Xcode and CI, including builds started without the Reactive CLI. Resolve helper distribution before settling the invocation.
+The app owns its targets, signing, entitlements, capabilities and additional phases. Projects that keep `ios/project.yml` edit the spec; projects that delete `ios/project.yml` maintain `<Name>.xcodeproj` directly and `cargo reactive` leaves it untouched. See [iOS build helper migration](./getting-started.md#ios-build-helper-migration).
 
 ## GTK and Windows
 

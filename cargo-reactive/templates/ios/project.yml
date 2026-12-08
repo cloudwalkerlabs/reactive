@@ -22,7 +22,10 @@ targets:
         DEVELOPMENT_TEAM: "{{development_team}}"
         CODE_SIGN_STYLE: Automatic
         TARGETED_DEVICE_FAMILY: "1,2"
-        LIBRARY_SEARCH_PATHS: "$(DERIVED_FILE_DIR)/rust"
+        REACTIVE_IOS_HELPER_VERSION: "{{helper_version}}"
+        REACTIVE_CRATE_DIR: "$(PROJECT_DIR)/{{crate_dir}}"
+        REACTIVE_PACKAGE: "{{package}}"
+        LIBRARY_SEARCH_PATHS: '"$(DERIVED_FILE_DIR)/rust"'
         OTHER_LDFLAGS: "-l{{lib_name}} -liconv"
         ENABLE_USER_SCRIPT_SANDBOXING: NO
 {{icon_setting}}    dependencies:
@@ -32,7 +35,18 @@ targets:
       - sdk: QuartzCore.framework
     preBuildScripts:
       - name: Build Rust
-        script: '"${PROJECT_DIR}/build-rust.sh"'
+        script: |
+          set -eu
+          export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
+          helper="${REACTIVE_IOS_HELPER:-cargo-reactive}"
+          if ! command -v "$helper" >/dev/null || ! "$helper" reactive ios-build --help >/dev/null 2>&1; then
+            echo "error: Install cargo-reactive $REACTIVE_IOS_HELPER_VERSION with the iOS build helper, or set REACTIVE_IOS_HELPER to its executable." >&2
+            exit 1
+          fi
+          cd "$REACTIVE_CRATE_DIR"
+          exec "$helper" reactive ios-build --helper-version "$REACTIVE_IOS_HELPER_VERSION" --package "$REACTIVE_PACKAGE"
+        outputFiles:
+          - "$(DERIVED_FILE_DIR)/rust/lib{{lib_name}}.a"
         basedOnDependencyAnalysis: false
     info:
       path: Info.plist

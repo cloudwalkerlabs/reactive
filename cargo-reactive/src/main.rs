@@ -80,6 +80,13 @@ enum Cmd {
         #[arg(long)]
         use_maven: bool,
     },
+    /// Build the Rust archive for an Xcode build phase (run from the app crate).
+    IosBuild {
+        #[arg(long)]
+        helper_version: String,
+        #[arg(short, long)]
+        package: String,
+    },
     /// Check the toolchains every target needs.
     Doctor,
 }
@@ -259,6 +266,10 @@ fn run(cmd: Cmd) -> Result<()> {
             );
             Ok(())
         }
+        Cmd::IosBuild {
+            helper_version,
+            package,
+        } => apple::build_archive(&helper_version, &package),
         Cmd::Doctor => {
             if !doctor::doctor() {
                 std::process::exit(1);

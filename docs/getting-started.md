@@ -113,9 +113,11 @@ cargo-reactive/templates/android/gradlew -p reactive-gradle-plugin publishToMave
 ```
 
 **iOS.** The generated project is an [XcodeGen](https://github.com/yonaskolb/XcodeGen) spec (`brew install xcodegen`):
-- A pre-build phase runs `cargo build --lib` for each architecture Xcode asks for and merges the results with `lipo`.
+- A thin pre-build phase invokes `cargo-reactive reactive ios-build` using the target build settings `REACTIVE_IOS_HELPER_VERSION`, `REACTIVE_CRATE_DIR` (relative to `$(PROJECT_DIR)`), and `REACTIVE_PACKAGE`. The helper maps Xcode's platform, architectures and configuration to Cargo targets, unsets `SDKROOT` for host build scripts, and merges the static libraries into `$(DERIVED_FILE_DIR)/rust/lib<lib_name>.a` with `lipo`.
+- In a clean checkout or CI job, the build phase adds `${CARGO_HOME:-$HOME/.cargo}/bin` to `PATH` and resolves `cargo-reactive` (or `REACTIVE_IOS_HELPER` when set, which `cargo reactive run`/`build` sets to the running CLI if unset). If the helper is missing or does not match `REACTIVE_IOS_HELPER_VERSION`, Xcode stops with an error naming the required version and `REACTIVE_IOS_HELPER`.
 - `main.m` calls `reactive_main`.
 - The Info.plist declares the scene manifest that the UIKit backend's `ReactiveSceneDelegate` needs.
+- **XcodeGen ownership after ejection.** While `ios/project.yml` exists, `cargo reactive` runs XcodeGen before building or opening the project, overwriting direct edits to `<Name>.xcodeproj`. Edit `ios/project.yml` if you keep the spec. If you prefer to maintain `<Name>.xcodeproj` directly in Xcode, generate it once (`cargo reactive generate ios` or `xcodegen generate`), commit `<Name>.xcodeproj`, and delete `ios/project.yml`; `cargo reactive` then skips XcodeGen and uses the `.xcodeproj` directly.
 
 **macOS.** `cargo reactive run` wraps the binary in `target/reactive/macos/<Name>.app`, so the app gets a proper bundle identity, name and icon.
 
@@ -150,3 +152,36 @@ Remove the stock `ReactiveActivity` declaration from the app manifest, including
 ```
 
 The convention defaults to compile and target SDK 36, minimum SDK 26 and Java 17 source and target compatibility. Keep explicit overrides in the app's `android` block, or remove copied defaults to follow the plugin. Generated projects translate explicit Cargo SDK settings into the same block. For a Maven-based ejected project, update the Reactive plugin version to upgrade both AARs. For a composite build, update the included framework checkout.
+
+### iOS build helper migration
+
+Previously ejected iOS projects copied a `build-rust.sh` script with absolute machine paths. To migrate to the versioned helper:
+
+1. Add the helper build settings to your app target (in `ios/project.yml` if you keep XcodeGen, or in your target's Build Settings in Xcode) and quote `LIBRARY_SEARCH_PATHS` so paths with spaces work:
+
+```yaml
+REACTIVE_IOS_HELPER_VERSION: "0.1.0"
+REACTIVE_CRATE_DIR: "$(PROJECT_DIR)/.."
+REACTIVE_PACKAGE: "my-app"
+LIBRARY_SEARCH_PATHS: '"$(DERIVED_FILE_DIR)/rust"'
+```
+
+2. Replace the `Build Rust` run script phase with the thin helper invocation and declare its archive output:
+
+```sh
+set -eu
+export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
+helper="${REACTIVE_IOS_HELPER:-cargo-reactive}"
+if ! command -v "$helper" >/dev/null || ! "$helper" reactive ios-build --help >/dev/null 2>&1; then
+  echo "error: Install cargo-reactive $REACTIVE_IOS_HELPER_VERSION with the iOS build helper, or set REACTIVE_IOS_HELPER to its executable." >&2
+  exit 1
+fi
+cd "$REACTIVE_CRATE_DIR"
+exec "$helper" reactive ios-build --helper-version "$REACTIVE_IOS_HELPER_VERSION" --package "$REACTIVE_PACKAGE"
+```
+
+Set the phase's Output Files to `$(DERIVED_FILE_DIR)/rust/lib<lib_name>.a` (matching `-l<lib_name>` in `OTHER_LDFLAGS`).
+
+3. Delete `ios/build-rust.sh`. If you retain `ios/project.yml`, regenerate `<Name>.xcodeproj` with `xcodegen generate`.
+
+To upgrade the iOS build integration later, install the new `cargo-reactive` version (or point `REACTIVE_IOS_HELPER` at it) and bump `REACTIVE_IOS_HELPER_VERSION` in your project. Your targets, signing, entitlements and extra build phases stay untouched.
