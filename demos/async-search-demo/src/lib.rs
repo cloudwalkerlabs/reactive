@@ -51,7 +51,7 @@ async fn search_hn(query: String) -> SearchOutcome {
     // this in-flight future before the network request is even sent.
     tokio::time::sleep(Duration::from_millis(300)).await;
 
-    match tokio_util::task::AbortOnDropHandle::new(tokio::spawn(fetch_hits(trimmed))).await {
+    match reactive::run_in_background(fetch_hits(trimmed)).await {
         Ok(Ok((query, data))) => SearchOutcome::Results {
             query,
             total_hits: data.total_hits,

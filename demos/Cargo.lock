@@ -17,7 +17,6 @@ dependencies = [
  "reqwest",
  "serde",
  "tokio",
- "tokio-util",
 ]
 
 [[package]]
@@ -206,8 +205,6 @@ dependencies = [
  "reactive",
  "reqwest",
  "serde",
- "tokio",
- "tokio-util",
 ]
 
 [[package]]
@@ -1373,6 +1370,7 @@ version = "0.1.0"
 dependencies = [
  "core",
  "tokio",
+ "tokio-util",
  "tracing",
  "tracing-oslog",
  "tracing-subscriber",

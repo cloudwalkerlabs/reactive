@@ -22,7 +22,7 @@ flowchart LR
   ```toml
   reactive = { version = "...", features = ["tokio"] }
   ```
-- Futures are polled on the UI thread; offload blocking or CPU-heavy work with `tokio::task::spawn_blocking`.
+- Resource futures are polled on the UI thread. Use `reactive::run_in_background(fetch(query)).await` to poll a sendable request and decode its response on a Tokio worker. Replacing the resource input or disposing the component cancels the worker task at its next yield. Use `tokio::task::spawn_blocking` for long synchronous operations.
 
 ---
 

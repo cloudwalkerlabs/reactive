@@ -32,6 +32,18 @@ mod diagnostics;
 /// The reactive runtime: signals, effects, components and control flow.
 pub use reactive_core as core;
 
+/// Polls a sendable future on a Tokio worker. A resource can await this for
+/// networking and decoding, then publish the result to signals on the UI thread.
+/// Dropping the awaiting future asks Tokio to cancel the task at its next yield.
+#[cfg(feature = "tokio")]
+pub async fn run_in_background<F>(work: F) -> Result<F::Output, tokio::task::JoinError>
+where
+    F: Future + Send + 'static,
+    F::Output: Send + 'static,
+{
+    tokio_util::task::AbortOnDropHandle::new(tokio::spawn(work)).await
+}
+
 /// Shared widget traits, modifiers and layout types. Use these to write
 /// components that are generic over [`widgets::Platform`].
 pub use ui_core::widgets;

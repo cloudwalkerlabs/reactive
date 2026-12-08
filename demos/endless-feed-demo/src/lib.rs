@@ -167,7 +167,7 @@ fn setup_state(ctx: &mut SetupContext) {
 
     // Async page fetcher driven by `state.request`.
     let page_resource = ctx.create_resource(state.request.clone(), |request| async move {
-        tokio_util::task::AbortOnDropHandle::new(tokio::spawn(fetch_page(request.clone())))
+        reactive::run_in_background(fetch_page(request.clone()))
             .await
             .unwrap_or_else(|err| PageResult {
                 request,

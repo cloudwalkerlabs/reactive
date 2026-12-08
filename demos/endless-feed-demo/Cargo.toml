@@ -14,8 +14,6 @@ gtk = ["reactive/gtk"]
 reactive = { workspace = true, features = ["tokio"] }
 reqwest.workspace = true
 serde.workspace = true
-tokio.workspace = true
-tokio-util.workspace = true
 
 [package.metadata.reactive]
 name = "Endless Feed Demo"
