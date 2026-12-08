@@ -1,10 +1,11 @@
 plugins {
     `kotlin-dsl`
     `maven-publish`
+    id("com.gradle.plugin-publish") version "2.2.1"
 }
 
 group = "io.cloudwalkerlabs.reactive"
-version = "0.1.0"
+version = providers.gradleProperty("reactiveVersion").orElse("0.1.0").get()
 
 repositories {
     google()
@@ -32,17 +33,22 @@ kotlin {
 }
 
 gradlePlugin {
+    website.set("https://github.com/cloudwalkerlabs/reactive")
+    vcsUrl.set("https://github.com/cloudwalkerlabs/reactive.git")
+
     plugins {
         create("reactiveAndroidApplication") {
             id = "io.cloudwalkerlabs.reactive.android.application"
             displayName = "Reactive Android application"
             description = "Configures the standard Reactive Android application host."
+            tags.set(listOf("rust", "android", "cargo-ndk", "reactive"))
             implementationClass = "io.cloudwalkerlabs.reactive.gradle.ReactiveApplicationPlugin"
         }
         create("reactiveAndroid") {
             id = "io.cloudwalkerlabs.reactive.android"
             displayName = "Reactive Android"
             description = "Builds a Rust crate with cargo-ndk and packages it with the io.cloudwalkerlabs.reactive Android support library."
+            tags.set(listOf("rust", "android", "cargo-ndk", "reactive"))
             implementationClass = "io.cloudwalkerlabs.reactive.gradle.ReactivePlugin"
         }
     }
