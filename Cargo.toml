@@ -13,3 +13,4 @@ members = [
     "examples/widgets-demo",
     "examples/navigation-demo",
 ]
+exclude = ["demos"]

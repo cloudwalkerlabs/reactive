@@ -1,0 +1,23 @@
+[workspace]
+resolver = "2"
+members = [
+    "counter-demo",
+    "form-demo",
+    "async-search-demo",
+    "endless-feed-demo",
+    "notes-demo",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+# Points at the parent repository until `reactive` is published to crates.io.
+# Once published, replace this line with `reactive = "0.1"`.
+reactive = { path = "../reactive" }
+futures = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["time"] }
