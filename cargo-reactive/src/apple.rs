@@ -11,7 +11,7 @@ use std::process::Command;
 
 const PROJECT_YML: &str = include_str!("../templates/ios/project.yml");
 const MAIN_M: &str = include_str!("../templates/ios/main.m");
-const BUILD_RUST: &str = include_str!("../templates/ios/build-rust.sh");
+const HELPER_VERSION: &str = env!("CARGO_PKG_VERSION");
 const DEFAULT_IOS_TARGET: &str = "16.0";
 
 // ---- macOS ----------------------------------------------------------------
@@ -157,8 +157,11 @@ pub fn generate_ios(project: &Project, dir: &Path) -> Result<()> {
         "development_team",
         ios.development_team.clone().unwrap_or_default(),
     );
-    vars.insert("crate_dir_abs", slash_path(&project.crate_dir));
-    vars.insert("target_dir", slash_path(&project.target_dir));
+    vars.insert(
+        "crate_dir",
+        yaml_escape(&slash_path(&util::relative_path(dir, &project.crate_dir))),
+    );
+    vars.insert("helper_version", HELPER_VERSION.into());
 
     let appicon = dir.join("Assets.xcassets/AppIcon.appiconset");
     match project.icon()? {
@@ -193,15 +196,81 @@ pub fn generate_ios(project: &Project, dir: &Path) -> Result<()> {
 
     write_if_changed(&dir.join("project.yml"), render(PROJECT_YML, &vars)?)?;
     write_if_changed(&dir.join("main.m"), MAIN_M)?;
-    write_if_changed(&dir.join("build-rust.sh"), render(BUILD_RUST, &vars)?)?;
-    util::make_executable(&dir.join("build-rust.sh"))?;
     Ok(())
 }
 
+/// Called from the app crate so Cargo discovers its workspace and .cargo/config.toml.
+pub fn build_archive(version: &str, package: &str) -> Result<()> {
+    check_helper_version(version)?;
+    let setting =
+        |name| std::env::var(name).with_context(|| format!("missing Xcode setting {name}"));
+    let platform = setting("PLATFORM_NAME")?;
+    let release = setting("CONFIGURATION")? == "Release";
+    let profile = if release { "release" } else { "debug" };
+    let destination = PathBuf::from(setting("DERIVED_FILE_DIR")?).join("rust");
+    let project = Project::load(Some(Path::new("Cargo.toml")), Some(package))?;
+    let library = format!("lib{}.a", project.lib_name);
+    let mut archives = Vec::new();
+    for arch in setting("ARCHS")?.split_whitespace() {
+        let target = rust_target(&platform, arch)?;
+        let mut build = Command::new(crate::project::cargo());
+        build.args(["build", "--lib", "-p", package, "--target", target]);
+        // Build scripts and proc macros execute on macOS. Let rustc and cc
+        // select the SDK for each target independently.
+        build
+            .env_remove("SDKROOT")
+            .env("REACTIVE_APP_ID", setting("PRODUCT_BUNDLE_IDENTIFIER")?);
+        if release {
+            build.arg("--release");
+        }
+        run(&mut build)?;
+        archives.push(project.target_dir.join(target).join(profile).join(&library));
+    }
+    if archives.is_empty() {
+        bail!("Xcode ARCHS contains no architectures");
+    }
+    std::fs::create_dir_all(&destination)?;
+    run(Command::new("lipo")
+        .arg("-create")
+        .args(archives)
+        .arg("-output")
+        .arg(destination.join(library)))
+}
+
+fn check_helper_version(required: &str) -> Result<()> {
+    if required != HELPER_VERSION {
+        bail!(
+            "Xcode requires iOS helper {required}, but this cargo-reactive provides {HELPER_VERSION}. Install the pinned CLI or set REACTIVE_IOS_HELPER to its executable."
+        );
+    }
+    Ok(())
+}
+
+fn rust_target(platform: &str, arch: &str) -> Result<&'static str> {
+    match (platform, arch) {
+        ("iphoneos", "arm64") => Ok("aarch64-apple-ios"),
+        ("iphonesimulator", "arm64") => Ok("aarch64-apple-ios-sim"),
+        ("iphonesimulator", "x86_64") => Ok("x86_64-apple-ios"),
+        _ => bail!("unsupported Xcode platform/architecture {platform}/{arch}"),
+    }
+}
+
+fn xcodebuild(dir: &Path) -> Command {
+    let mut cmd = Command::new("xcodebuild");
+    cmd.current_dir(dir);
+    if std::env::var_os("REACTIVE_IOS_HELPER").is_none()
+        && let Ok(exe) = std::env::current_exe()
+    {
+        cmd.env("REACTIVE_IOS_HELPER", exe);
+    }
+    cmd
+}
+
 pub fn build_ios(project: &Project, opts: &IosOptions) -> Result<()> {
+    let (_, ejected) = project.platform_dir("ios");
     let dir = prepare_ios(project)?;
     let name = xcode_name(project);
-    if project.metadata.ios.development_team.is_none() {
+    if !ejected && project.metadata.ios.development_team.is_none() {
         bail!(
             "building for a device needs a signing team: set `development_team` in \
              [package.metadata.reactive.ios]. Use `cargo reactive run --target ios` for the simulator."
@@ -209,8 +278,7 @@ pub fn build_ios(project: &Project, opts: &IosOptions) -> Result<()> {
     }
     let config = if opts.release { "Release" } else { "Debug" };
     let derived = derived_data(project);
-    run(Command::new("xcodebuild")
-        .current_dir(&dir)
+    run(xcodebuild(&dir)
         .args(["-project", &format!("{name}.xcodeproj"), "-scheme", &name])
         .args([
             "-configuration",
@@ -236,8 +304,7 @@ pub fn run_ios(project: &Project, opts: &IosOptions) -> Result<()> {
     let udid = boot_simulator(opts.device.as_deref())?;
     let config = if opts.release { "Release" } else { "Debug" };
     let derived = derived_data(project);
-    run(Command::new("xcodebuild")
-        .current_dir(&dir)
+    run(xcodebuild(&dir)
         .args(["-project", &format!("{name}.xcodeproj"), "-scheme", &name])
         .args(["-configuration", config])
         .args(["-destination", &format!("id={udid}")])
@@ -350,4 +417,106 @@ pub fn which(program: &str) -> Option<PathBuf> {
     std::env::split_paths(&path)
         .map(|dir| dir.join(program))
         .find(|p| p.is_file())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::project::Metadata;
+
+    fn sample_project(crate_dir: PathBuf, target_dir: PathBuf) -> Project {
+        Project {
+            package: "sample-app".into(),
+            lib_name: "sample_app".into(),
+            bin_name: None,
+            version: "0.1.0".into(),
+            crate_dir,
+            target_dir,
+            name: "Sample App".into(),
+            identifier: "com.example.sample_app".into(),
+            icon: None,
+            metadata: Metadata::default(),
+            framework_root: None,
+        }
+    }
+
+    #[test]
+    fn ios_target_mapping() {
+        assert_eq!(
+            rust_target("iphoneos", "arm64").unwrap(),
+            "aarch64-apple-ios"
+        );
+        assert_eq!(
+            rust_target("iphonesimulator", "arm64").unwrap(),
+            "aarch64-apple-ios-sim"
+        );
+        assert_eq!(
+            rust_target("iphonesimulator", "x86_64").unwrap(),
+            "x86_64-apple-ios"
+        );
+        assert!(rust_target("iphoneos", "x86_64").is_err());
+        assert!(rust_target("macosx", "arm64").is_err());
+    }
+
+    #[test]
+    fn helper_version_check() {
+        assert!(check_helper_version(HELPER_VERSION).is_ok());
+        let err = check_helper_version("9.9.9").unwrap_err().to_string();
+        assert!(err.contains("9.9.9"));
+        assert!(err.contains(HELPER_VERSION));
+        assert!(err.contains("REACTIVE_IOS_HELPER"));
+    }
+
+    #[test]
+    fn generate_ios_uses_relative_crate_dir_and_helper() {
+        let root =
+            std::env::temp_dir().join(format!("reactive-ios-gen-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let crate_dir = root.join("workspace dir").join("crates").join("sample-app");
+        let target_dir = root.join("workspace dir").join("custom-target");
+        let ios_dir = crate_dir.join("ios");
+        std::fs::create_dir_all(&crate_dir).unwrap();
+
+        let project = sample_project(crate_dir.clone(), target_dir);
+        generate_ios(&project, &ios_dir).unwrap();
+
+        let spec = std::fs::read_to_string(ios_dir.join("project.yml")).unwrap();
+        assert!(spec.contains(&format!(
+            "REACTIVE_IOS_HELPER_VERSION: \"{HELPER_VERSION}\""
+        )));
+        assert!(spec.contains("REACTIVE_CRATE_DIR: \"$(PROJECT_DIR)/..\""));
+        assert!(spec.contains("REACTIVE_PACKAGE: \"sample-app\""));
+        assert!(!spec.contains(&crate_dir.to_string_lossy().to_string()));
+        assert!(!ios_dir.join("build-rust.sh").exists());
+        assert!(ios_dir.join("main.m").is_file());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn prepare_ios_respects_direct_xcodeproj_without_spec() {
+        let root = std::env::temp_dir().join(format!(
+            "reactive-ios-direct-xcodeproj-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let crate_dir = root.join("sample-app");
+        let ios_dir = crate_dir.join("ios");
+        let xcodeproj = ios_dir.join("SampleApp.xcodeproj");
+        std::fs::create_dir_all(&xcodeproj).unwrap();
+        let pbxproj = xcodeproj.join("project.pbxproj");
+        std::fs::write(&pbxproj, "// hand-maintained\n").unwrap();
+
+        let project = sample_project(crate_dir, root.join("target"));
+        let prepared = prepare_ios(&project).unwrap();
+
+        assert_eq!(prepared, ios_dir);
+        assert!(!ios_dir.join("project.yml").exists());
+        assert_eq!(
+            std::fs::read_to_string(&pbxproj).unwrap(),
+            "// hand-maintained\n"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
