@@ -1,10 +1,12 @@
 //! The smaller widgets: a slider driving a progress bar, a spinner, and a
-//! stack whose badge moves through every alignment. The labels show the
-//! values the app holds, so they can be compared with what the views show.
+//! stack whose badge moves through every alignment, plus a themed settings
+//! reference screen demonstrating `ThemeProvider`, palette switching, and
+//! nested theme overrides.
 
+use reactive::core::ContextKey;
 use reactive::prelude::*;
 
-reactive::app!(app);
+reactive::app!(state = setup_state, view = app);
 
 const ALIGNMENTS: [Alignment; 9] = [
     Alignment::TopLeading,
@@ -18,8 +20,129 @@ const ALIGNMENTS: [Alignment; 9] = [
     Alignment::BottomTrailing,
 ];
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum ThemePreference {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl ThemePreference {
+    const ALL: [Self; 3] = [Self::System, Self::Light, Self::Dark];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::System => "System",
+            Self::Light => "Light",
+            Self::Dark => "Dark",
+        }
+    }
+}
+
+static THEME_PREFERENCE: ContextKey<StoredSignal<ThemePreference>> = ContextKey::new();
+
+fn initial_preference() -> ThemePreference {
+    match std::env::var("REACTIVE_DEMO_PALETTE").as_deref() {
+        Ok("light") => ThemePreference::Light,
+        Ok("dark") => ThemePreference::Dark,
+        _ => ThemePreference::System,
+    }
+}
+
+fn initial_tab() -> usize {
+    match std::env::var("REACTIVE_DEMO_TAB").as_deref() {
+        Ok("settings") => 1,
+        _ => 0,
+    }
+}
+
+fn setup_state(ctx: &mut SetupContext) {
+    let pref = ctx.create_signal(initial_preference());
+    ctx.set_static_context(&THEME_PREFERENCE, pref);
+}
+
+fn brand_light_theme() -> Theme {
+    Theme {
+        colors: ThemeColors {
+            background: Color::rgba(0.95, 0.96, 0.98, 1.0),
+            surface: Color::rgba(1.0, 1.0, 1.0, 1.0),
+            text_primary: Color::rgba(0.09, 0.12, 0.18, 1.0),
+            text_secondary: Color::rgba(0.36, 0.42, 0.51, 1.0),
+            accent: Color::rgba(0.11, 0.42, 0.88, 1.0),
+            outline: Color::rgba(0.82, 0.86, 0.91, 1.0),
+        },
+        typography: ThemeTypography {
+            body: TextStyle {
+                font_size: 14.0,
+                font_weight: FontWeight::Regular,
+            },
+            heading: TextStyle {
+                font_size: 22.0,
+                font_weight: FontWeight::Bold,
+            },
+        },
+        spacing: ThemeSpacing {
+            xs: 4,
+            sm: 10,
+            md: 16,
+            lg: 24,
+        },
+        corner_radius: 12.0,
+    }
+}
+
+fn brand_dark_theme() -> Theme {
+    Theme {
+        colors: ThemeColors {
+            background: Color::rgba(0.08, 0.10, 0.14, 1.0),
+            surface: Color::rgba(0.13, 0.16, 0.22, 1.0),
+            text_primary: Color::rgba(0.94, 0.96, 0.99, 1.0),
+            text_secondary: Color::rgba(0.65, 0.71, 0.80, 1.0),
+            accent: Color::rgba(0.35, 0.65, 1.0, 1.0),
+            outline: Color::rgba(0.24, 0.29, 0.38, 1.0),
+        },
+        typography: ThemeTypography {
+            body: TextStyle {
+                font_size: 14.0,
+                font_weight: FontWeight::Regular,
+            },
+            heading: TextStyle {
+                font_size: 22.0,
+                font_weight: FontWeight::Bold,
+            },
+        },
+        spacing: ThemeSpacing {
+            xs: 4,
+            sm: 10,
+            md: 16,
+            lg: 24,
+        },
+        corner_radius: 12.0,
+    }
+}
+
 fn app(ctx: &mut SetupContext) {
-    ctx.child(Window::new("Widgets demo", widgets_demo, 420.0, 480.0).edge_to_edge(true));
+    let selected_tab = ctx.create_signal(initial_tab());
+    ctx.child(
+        Window::new(
+            "Widgets demo",
+            move |ctx: &mut SetupContext| {
+                ctx.child(
+                    TabView::new(selected_tab)
+                        .tab("Widgets", |ctx| {
+                            widgets_demo(ctx);
+                        })
+                        .tab("Settings", |ctx| {
+                            themed_settings_screen(ctx);
+                        }),
+                );
+            },
+            460.0,
+            560.0,
+        )
+        .edge_to_edge(false),
+    );
 }
 
 fn widgets_demo(ctx: &mut SetupContext) {
@@ -28,9 +151,6 @@ fn widgets_demo(ctx: &mut SetupContext) {
     let checked = ctx.create_signal(false);
     let toggle_events = ctx.create_signal(0usize);
     let color_scheme = ctx.use_context(&COLOR_SCHEME);
-    let insets = ctx
-        .use_context(&CONTENT_INSETS)
-        .expect("widgets demo window");
 
     let column = FlexProps {
         direction: FlexDirection::Column,
@@ -47,15 +167,7 @@ fn widgets_demo(ctx: &mut SetupContext) {
 
     ctx.child(Flex::new(column.into_signal()).with_child(move |_| {
         Flex::new(column.into_signal())
-            .modifier(Modifier::new().paddings(move || {
-                let safe = insets.read().safe_area;
-                EdgeInsets {
-                    left: safe.left + 16,
-                    top: safe.top + 16,
-                    right: safe.right + 16,
-                    bottom: safe.bottom + 16,
-                }
-            }))
+            .modifier(Modifier::new().paddings(EdgeInsets::all(16)))
             .with_child({
                 let value = value.clone();
                 move |_| {
@@ -216,4 +328,401 @@ fn widgets_demo(ctx: &mut SetupContext) {
                 .modifier(Modifier::new().height(120usize))
             })
     }));
+}
+
+fn themed_settings_screen(ctx: &mut SetupContext) {
+    let preference = ctx
+        .use_context(&THEME_PREFERENCE)
+        .map(|s| s.read())
+        .unwrap_or_else(|| ctx.create_signal(ThemePreference::System));
+    let color_scheme = ctx.use_context(&COLOR_SCHEME);
+
+    let effective_scheme = {
+        let preference = preference.clone();
+        let color_scheme = color_scheme.clone();
+        move || match preference.read() {
+            ThemePreference::Light => ColorScheme::Light,
+            ThemePreference::Dark => ColorScheme::Dark,
+            ThemePreference::System => color_scheme
+                .as_ref()
+                .map(Signal::read)
+                .unwrap_or(ColorScheme::Light),
+        }
+    };
+
+    let theme_signal = {
+        let effective_scheme = effective_scheme.clone();
+        move || match effective_scheme() {
+            ColorScheme::Light => brand_light_theme(),
+            ColorScheme::Dark => brand_dark_theme(),
+        }
+    };
+
+    ctx.child(ThemeProvider::new(theme_signal, move |ctx| {
+        let theme = use_theme(ctx).expect("settings theme");
+        let name_editor = TextEditor::new(ctx, "Alex Rivera");
+        let saved_name = ctx.create_signal("Alex Rivera".to_string());
+        let nested_count = ctx.create_signal(0usize);
+
+        let bg_theme = theme.clone();
+        let pad_theme = theme.clone();
+        let gap_theme = theme.clone();
+
+        ScrollView::new(ScrollDirection::Vertical, move |_| {
+            Flex::new(move || FlexProps {
+                direction: FlexDirection::Column,
+                align_items: AlignItems::Stretch,
+                gap: FlexUnit::Absolute(gap_theme.read().spacing.md),
+                ..Default::default()
+            })
+            .modifier(Modifier::new().paddings(move || EdgeInsets::all(pad_theme.read().spacing.md)))
+            .surface_style(move || SurfaceStyle {
+                background: Some(bg_theme.read().colors.background),
+                ..Default::default()
+            })
+            .with_child({
+                let preference = preference.clone();
+                let effective_scheme = effective_scheme.clone();
+                move |_| {
+                    move |ctx: &mut SetupContext| {
+                        let theme = use_theme(ctx).expect("header theme");
+                        let gap_t = theme.clone();
+                        ctx.child(
+                            Flex::new(move || FlexProps {
+                                direction: FlexDirection::Column,
+                                align_items: AlignItems::Stretch,
+                                gap: FlexUnit::Absolute(gap_t.read().spacing.xs),
+                                ..Default::default()
+                            })
+                            .with_child(|_| themed_heading("Settings"))
+                            .with_child(move |_| {
+                                let preference = preference.clone();
+                                let effective_scheme = effective_scheme.clone();
+                                themed_body(move || {
+                                    let scheme_name = match effective_scheme() {
+                                        ColorScheme::Light => "Light",
+                                        ColorScheme::Dark => "Dark",
+                                    };
+                                    format!(
+                                        "Palette: {} (effective: {scheme_name})",
+                                        preference.read().label()
+                                    )
+                                })
+                            }),
+                        );
+                    }
+                }
+            })
+            .with_child({
+                let preference = preference.clone();
+                move |_| {
+                    themed_card(move |ctx| {
+                        let theme = use_theme(ctx).expect("appearance card theme");
+                        let row_gap = theme.clone();
+                        Flex::new(move || FlexProps {
+                            direction: FlexDirection::Column,
+                            align_items: AlignItems::Stretch,
+                            gap: FlexUnit::Absolute(row_gap.read().spacing.sm),
+                            ..Default::default()
+                        })
+                        .with_child(|_| themed_card_title("Appearance"))
+                        .with_child(|_| {
+                            themed_body(
+                                "Switch palettes in place without losing text input focus.",
+                            )
+                        })
+                        .with_child(move |_| {
+                            move |ctx: &mut SetupContext| {
+                                let theme = use_theme(ctx).expect("selector row theme");
+                                let gap_t = theme.clone();
+                                let mut row = Flex::new(move || FlexProps {
+                                    direction: FlexDirection::Row,
+                                    align_items: AlignItems::Center,
+                                    gap: FlexUnit::Absolute(gap_t.read().spacing.sm),
+                                    ..Default::default()
+                                });
+                                for option in ThemePreference::ALL {
+                                    let preference = preference.clone();
+                                    row = row.with_child(move |_| palette_choice(option, preference));
+                                }
+                                ctx.child(row);
+                            }
+                        })
+                    })
+                }
+            })
+            .with_child({
+                let name_editor = name_editor.clone();
+                let saved_name = saved_name.clone();
+                move |_| {
+                    themed_card(move |ctx| {
+                        let theme = use_theme(ctx).expect("profile card theme");
+                        let gap_t = theme.clone();
+                        let save_editor = name_editor.clone();
+                        let save_target = saved_name.clone();
+                        Flex::new(move || FlexProps {
+                            direction: FlexDirection::Column,
+                            align_items: AlignItems::Stretch,
+                            gap: FlexUnit::Absolute(gap_t.read().spacing.sm),
+                            ..Default::default()
+                        })
+                        .with_child(|_| themed_card_title("Profile"))
+                        .with_child(|_| {
+                            themed_body(
+                                "Display name (native TextInput keeps focus across palette changes):",
+                            )
+                        })
+                        .with_child(move |_| {
+                            TextInput::new(name_editor)
+                                .placeholder("Enter display name")
+                                .modifier(Modifier::new().height(36usize))
+                        })
+                        .with_child(move |_| {
+                            primary_action("Save profile", move || {
+                                let text = save_editor.text();
+                                let trimmed = text.trim();
+                                save_target.update(if trimmed.is_empty() {
+                                    "(empty)".to_string()
+                                } else {
+                                    trimmed.to_string()
+                                });
+                            })
+                        })
+                        .with_child(move |_| {
+                            themed_body(move || format!("Saved: {}", saved_name.read()))
+                        })
+                    })
+                }
+            })
+            .with_child(move |_| {
+                // Nested ThemeProvider deriving from the outer theme: overrides
+                // only `colors.accent`, while background, surface, text, and
+                // spacing stay reactive to the outer Light/Dark palette.
+                move |ctx: &mut SetupContext| {
+                    let outer = use_theme(ctx).expect("outer theme for nested override");
+                    ctx.child(ThemeProvider::new(
+                        move || {
+                            let mut t = outer.read();
+                            t.colors.accent = Color::rgba(0.85, 0.36, 0.18, 1.0);
+                            t
+                        },
+                        move |_| {
+                            themed_card(move |ctx| {
+                                let theme = use_theme(ctx).expect("nested card theme");
+                                let gap_t = theme.clone();
+                                let count_action = nested_count.clone();
+                                Flex::new(move || FlexProps {
+                                    direction: FlexDirection::Column,
+                                    align_items: AlignItems::Stretch,
+                                    gap: FlexUnit::Absolute(gap_t.read().spacing.sm),
+                                    ..Default::default()
+                                })
+                                .with_child(|_| themed_card_title("Nested Accent Override"))
+                                .with_child(|_| {
+                                    themed_body(
+                                        "Overrides only accent; surface and text still follow the outer palette.",
+                                    )
+                                })
+                                .with_child(move |_| {
+                                    primary_action("Trigger nested action", move || {
+                                        count_action.update(count_action.read() + 1);
+                                    })
+                                })
+                                .with_child(move |_| {
+                                    themed_body(move || {
+                                        format!("Nested action taps: {}", nested_count.read())
+                                    })
+                                })
+                            })
+                        },
+                    ));
+                }
+            })
+        })
+    }));
+}
+
+fn themed_heading(text: impl Signal<Value = String> + 'static) -> impl Component + 'static {
+    move |ctx: &mut SetupContext| {
+        let theme = use_theme(ctx).expect("themed_heading requires ThemeProvider");
+        let size_t = theme.clone();
+        let weight_t = theme.clone();
+        let color_t = theme;
+        ctx.child(
+            Label::new(text)
+                .font_size(move || size_t.read().typography.heading.font_size)
+                .font_weight(move || weight_t.read().typography.heading.font_weight)
+                .color(move || color_t.read().colors.text_primary),
+        );
+    }
+}
+
+fn themed_card_title(text: impl Signal<Value = String> + 'static) -> impl Component + 'static {
+    move |ctx: &mut SetupContext| {
+        let theme = use_theme(ctx).expect("themed_card_title requires ThemeProvider");
+        let size_t = theme.clone();
+        let color_t = theme;
+        ctx.child(
+            Label::new(text)
+                .font_size(move || size_t.read().typography.body.font_size + 2.0)
+                .font_weight(FontWeight::Semibold.into_signal())
+                .color(move || color_t.read().colors.text_primary),
+        );
+    }
+}
+
+fn themed_body(text: impl Signal<Value = String> + 'static) -> impl Component + 'static {
+    move |ctx: &mut SetupContext| {
+        let theme = use_theme(ctx).expect("themed_body requires ThemeProvider");
+        let size_t = theme.clone();
+        let weight_t = theme.clone();
+        let color_t = theme;
+        ctx.child(
+            Label::new(text)
+                .font_size(move || size_t.read().typography.body.font_size)
+                .font_weight(move || weight_t.read().typography.body.font_weight)
+                .color(move || color_t.read().colors.text_secondary),
+        );
+    }
+}
+
+fn themed_card<C: Component + 'static>(
+    content: impl FnOnce(&mut SetupContext) -> C + 'static,
+) -> impl Component + 'static {
+    move |ctx: &mut SetupContext| {
+        let theme = use_theme(ctx).expect("themed_card requires ThemeProvider");
+        let pad_t = theme.clone();
+        let surface_t = theme;
+        ctx.child(
+            Flex::new(
+                FlexProps {
+                    direction: FlexDirection::Column,
+                    align_items: AlignItems::Stretch,
+                    ..Default::default()
+                }
+                .into_signal(),
+            )
+            .modifier(Modifier::new().paddings(move || EdgeInsets::all(pad_t.read().spacing.md)))
+            .surface_style(move || surface_t.read().surface_style())
+            .with_child(move |_| {
+                move |ctx: &mut SetupContext| {
+                    let child = content(ctx);
+                    ctx.child(child);
+                }
+            }),
+        );
+    }
+}
+
+fn primary_action(
+    title: impl Signal<Value = String> + 'static,
+    on_press: impl Fn() + 'static,
+) -> impl Component + 'static {
+    move |ctx: &mut SetupContext| {
+        let theme = use_theme(ctx).expect("primary_action requires ThemeProvider");
+        let surface_t = theme.clone();
+        let pad_t = theme.clone();
+        let text_t = theme;
+        ctx.child(Pressable::new(
+            move |_| {
+                Flex::new(
+                    FlexProps {
+                        direction: FlexDirection::Row,
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        ..Default::default()
+                    }
+                    .into_signal(),
+                )
+                .modifier(Modifier::new().paddings(move || {
+                    let s = pad_t.read().spacing;
+                    EdgeInsets::symmetric(s.sm, s.md)
+                }))
+                .surface_style(move || {
+                    let t = surface_t.read();
+                    SurfaceStyle {
+                        background: Some(t.colors.accent),
+                        corner_radius: t.corner_radius * 0.75,
+                        border: None,
+                        opacity: 1.0,
+                    }
+                })
+                .with_child(move |_| {
+                    Label::new(title)
+                        .font_size(move || text_t.read().typography.body.font_size)
+                        .font_weight(FontWeight::Semibold.into_signal())
+                        .color(Color::rgba(1.0, 1.0, 1.0, 1.0).into_signal())
+                })
+            },
+            on_press,
+        ));
+    }
+}
+
+fn palette_choice(
+    option: ThemePreference,
+    preference: StoredSignal<ThemePreference>,
+) -> impl Component + 'static {
+    move |ctx: &mut SetupContext| {
+        let theme = use_theme(ctx).expect("palette_choice requires ThemeProvider");
+        let surface_t = theme.clone();
+        let pad_t = theme.clone();
+        let size_t = theme.clone();
+        let color_t = theme;
+        let pref_surface = preference.clone();
+        let pref_text = preference.clone();
+        let pref_click = preference;
+
+        ctx.child(Pressable::new(
+            move |_| {
+                Flex::new(
+                    FlexProps {
+                        direction: FlexDirection::Row,
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        ..Default::default()
+                    }
+                    .into_signal(),
+                )
+                .modifier(Modifier::new().paddings(move || {
+                    let s = pad_t.read().spacing;
+                    EdgeInsets::symmetric(s.xs + 4, s.md)
+                }))
+                .surface_style(move || {
+                    let t = surface_t.read();
+                    let selected = pref_surface.read() == option;
+                    SurfaceStyle {
+                        background: Some(if selected {
+                            t.colors.accent
+                        } else {
+                            t.colors.background
+                        }),
+                        corner_radius: t.corner_radius * 0.65,
+                        border: Some((
+                            1.0,
+                            if selected {
+                                t.colors.accent
+                            } else {
+                                t.colors.outline
+                            },
+                        )),
+                        opacity: 1.0,
+                    }
+                })
+                .with_child(move |_| {
+                    Label::new(option.label())
+                        .font_size(move || size_t.read().typography.body.font_size)
+                        .font_weight(FontWeight::Medium.into_signal())
+                        .color(move || {
+                            if pref_text.read() == option {
+                                Color::rgba(1.0, 1.0, 1.0, 1.0)
+                            } else {
+                                color_t.read().colors.text_primary
+                            }
+                        })
+                })
+            },
+            move || pref_click.update(option),
+        ));
+    }
 }

@@ -117,6 +117,95 @@ let badge_color = move || match scheme.as_ref().map(|s| s.read()) {
 
 ---
 
+## Reactive Theme Provider (`Theme` & `ThemeProvider`)
+
+To share a brand palette, typography scale, spacing scale, and card radius across screens, wrap window content in [`ThemeProvider`](../../../ui-core/src/widgets/theme.rs). `ThemeProvider` is a logical component (it adds no native view) that installs a reactive `Signal<Value = Theme>` into context so descendants can read it via `use_theme(ctx)` (or `ctx.use_context(&THEME)`).
+
+### 1. Window-Content Provider
+
+Mount `ThemeProvider` inside each window's content so it can read that window's `COLOR_SCHEME` while keeping the user's palette preference (`System`, `Light`, `Dark`) in app state:
+
+```rust
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ThemePreference { System, Light, Dark }
+
+fn settings_window(ctx: &mut SetupContext, pref: StoredSignal<ThemePreference>) {
+    let scheme = ctx.use_context(&COLOR_SCHEME);
+    let theme = move || {
+        let dark = match pref.read() {
+            ThemePreference::Light => false,
+            ThemePreference::Dark => true,
+            ThemePreference::System => matches!(scheme.as_ref().map(Signal::read), Some(ColorScheme::Dark)),
+        };
+        if dark { brand_dark_theme() } else { brand_light_theme() }
+    };
+
+    ctx.child(ThemeProvider::new(theme, |_| settings_screen));
+}
+```
+
+### 2. Reusable Components Projecting Theme Tokens
+
+Reusable components read `use_theme(ctx)` once during setup and project tokens into existing widget props so palette changes update live views in place without rebuilding the component tree:
+
+```rust
+fn themed_card<C: Component + 'static>(
+    content: impl FnOnce(&mut SetupContext) -> C + 'static,
+) -> impl Component + 'static {
+    move |ctx: &mut SetupContext| {
+        let theme = use_theme(ctx).expect("themed_card requires ThemeProvider");
+        let pad = theme.clone();
+        ctx.child(
+            Flex::new(FlexProps { direction: FlexDirection::Column, ..Default::default() }.into_signal())
+                .modifier(Modifier::new().paddings(move || EdgeInsets::all(pad.read().spacing.md)))
+                .surface_style(move || theme.read().surface_style())
+                .with_child(move |_| move |ctx: &mut SetupContext| {
+                    let child = content(ctx);
+                    ctx.child(child);
+                }),
+        );
+    }
+}
+```
+
+### 3. Nested Overrides
+
+Each `ThemeProvider` supplies a complete `Theme`, and the closest provider wins. To override specific roles while staying reactive to outer theme changes, derive a signal from `use_theme(ctx)`:
+
+```rust
+fn promo_section(ctx: &mut SetupContext) {
+    let outer = use_theme(ctx).expect("outer ThemeProvider");
+    ctx.child(ThemeProvider::new(
+        move || {
+            let mut t = outer.read();
+            t.colors.accent = Color::rgba(0.85, 0.36, 0.18, 1.0);
+            t
+        },
+        |_| promo_card,
+    ));
+}
+```
+
+### 4. App-Specific Roles via Your Own Context
+
+Keep `Theme` focused on shared cross-platform tokens. For domain-specific roles (such as a status badge color or chart palette), define your own `ContextKey<T>` and install it alongside `ThemeProvider`:
+
+```rust
+use reactive::core::ContextKey;
+
+#[derive(Clone, Copy)]
+struct StatusColors {
+    success: Color,
+    warning: Color,
+}
+
+static STATUS_COLORS: ContextKey<StatusColors> = ContextKey::new();
+```
+
+Install a reactive `Signal<Value = StatusColors>` with `ctx.set_context(&STATUS_COLORS, ...)` in the same scope as `ThemeProvider`, and read it with `ctx.use_context(&STATUS_COLORS)`. See [`examples/widgets-demo`](../../../examples/widgets-demo/src/lib.rs) for a complete runnable Settings screen with palette switching and nested overrides.
+
+---
+
 ## Safe Areas & Keyboard Insets
 
 Windows, navigation screens, and tab pages fit their content inside the safe area by default. Give a screen its usual spacing, such as 16 points of padding, and the native host accounts for system bars and cutouts.
