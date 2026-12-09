@@ -210,15 +210,17 @@ pub fn build_archive(version: &str, package: &str) -> Result<()> {
     let destination = PathBuf::from(setting("DERIVED_FILE_DIR")?).join("rust");
     let project = Project::load(Some(Path::new("Cargo.toml")), Some(package))?;
     let library = format!("lib{}.a", project.lib_name);
+    // Xcode gives the build phase the iOS SDK, but Cargo also compiles native
+    // host dependencies for proc macros and build scripts. Give those tools
+    // the macOS SDK. Rust and cc resolve the iOS SDK for their target builds.
+    let host_sdk = output(Command::new("xcrun").args(["--sdk", "macosx", "--show-sdk-path"]))?;
     let mut archives = Vec::new();
     for arch in setting("ARCHS")?.split_whitespace() {
         let target = rust_target(&platform, arch)?;
         let mut build = Command::new(crate::project::cargo());
         build.args(["build", "--lib", "-p", package, "--target", target]);
-        // Build scripts and proc macros execute on macOS. Let rustc and cc
-        // select the SDK for each target independently.
         build
-            .env_remove("SDKROOT")
+            .env("SDKROOT", &host_sdk)
             .env("REACTIVE_APP_ID", setting("PRODUCT_BUNDLE_IDENTIFIER")?);
         if release {
             build.arg("--release");
