@@ -1,6 +1,8 @@
 use crate::widgets::taffy_modifier::ModifierAndFlexProps;
 use crate::widgets::{CommonModifiers, FlexProps, LayoutDirection, Modifier};
 use reactive_core::{ComponentId, ReactiveScope, Signal};
+#[cfg(any(test, feature = "android"))]
+use std::cell::Cell;
 use taffy::{
     AvailableSpace, Cache, CacheTree, CoreStyle, Layout, LayoutFlexboxContainer, LayoutInput,
     LayoutOutput, LayoutPartialTree, Line, NodeId, RequestedAxis, RunMode, Size, SizingMode,
@@ -412,6 +414,87 @@ impl<N: 'static> LayoutFlexboxContainer for FlexTaffyContainer<N> {
     }
 }
 
+/// Guards a nested measure/layout pass on the UI thread so Taffy's cache can
+/// be reused across probes within a single measure pass and its matching
+/// layout pass, while still invalidating whenever a new top-level measure pass
+/// begins (even if the platform suppressed `requestLayout()` propagation
+/// because a layout request was already pending).
+#[cfg(any(test, feature = "android"))]
+pub(crate) struct LayoutPassScope;
+
+#[cfg(any(test, feature = "android"))]
+thread_local! {
+    static PASS_DEPTH: Cell<u32> = const { Cell::new(0) };
+    static PASS_GENERATION: Cell<u64> = const { Cell::new(0) };
+}
+
+#[cfg(any(test, feature = "android"))]
+impl LayoutPassScope {
+    /// Enters a measure pass. When no enclosing pass is active, advances the
+    /// pass generation so stale caches are cleared even if an ancestor already
+    /// had a pending layout request.
+    pub fn enter_measure() -> Self {
+        PASS_DEPTH.with(|depth| {
+            let current = depth.get();
+            if current == 0 {
+                PASS_GENERATION.with(|generation| generation.set(generation.get().wrapping_add(1)));
+            }
+            depth.set(current + 1);
+        });
+        Self
+    }
+
+    /// Enters a layout pass, keeping the current pass generation so layout can
+    /// reuse measurements computed during the preceding measure pass.
+    pub fn enter_layout() -> Self {
+        PASS_DEPTH.with(|depth| depth.set(depth.get() + 1));
+        Self
+    }
+
+    fn current_generation() -> u64 {
+        PASS_GENERATION.with(Cell::get)
+    }
+}
+
+#[cfg(any(test, feature = "android"))]
+impl Drop for LayoutPassScope {
+    fn drop(&mut self) {
+        PASS_DEPTH.with(|depth| depth.set(depth.get().saturating_sub(1)));
+    }
+}
+
+/// Per-container cache invalidation state paired with [`LayoutPassScope`].
+#[cfg(any(test, feature = "android"))]
+pub(crate) struct LayoutPassCache {
+    dirty: Cell<bool>,
+    last_generation: Cell<u64>,
+}
+
+#[cfg(any(test, feature = "android"))]
+impl LayoutPassCache {
+    pub fn new() -> Self {
+        Self {
+            dirty: Cell::new(true),
+            last_generation: Cell::new(0),
+        }
+    }
+
+    pub fn invalidate(&self) {
+        self.dirty.set(true);
+    }
+
+    /// Clears `tree`'s Taffy cache if this container was invalidated or if a
+    /// new top-level measure pass has started since its last cached query.
+    pub fn prepare<N: 'static>(&self, tree: &mut FlexTaffyContainer<N>) {
+        let generation = LayoutPassScope::current_generation();
+        let was_dirty = self.dirty.replace(false);
+        let prev_generation = self.last_generation.replace(generation);
+        if was_dirty || prev_generation != generation {
+            tree.clear_cache();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -528,5 +611,123 @@ mod tests {
         tree.clear_cache();
         tree.compute_layout_cached(RunMode::ComputeSize, known, available, RequestedAxis::Both);
         assert!(calls.get() > after_first);
+    }
+
+    #[test]
+    fn layout_pass_cache_revalidates_on_second_measure_before_layout() {
+        let scope = ReactiveScope::new();
+        let root = SetupContext::new_root(&scope);
+        let child = root.new_child();
+
+        let child_width = Rc::new(Cell::new(40.0_f32));
+        let calls = Rc::new(Cell::new(0));
+        let mut tree = FlexTaffyContainer::new(scope.clone(), FlexProps::default(), {
+            let child_width = Rc::clone(&child_width);
+            let calls = Rc::clone(&calls);
+            move |_: &u32, _, _| {
+                calls.set(calls.get() + 1);
+                Size {
+                    width: child_width.get(),
+                    height: 24.0,
+                }
+            }
+        });
+        tree.set_root(0, Modifier::new(), root.component_id());
+        tree.insert_child(1, Modifier::new(), child.component_id());
+
+        let cache = LayoutPassCache::new();
+        let at_most = Size {
+            width: AvailableSpace::Definite(200.0),
+            height: AvailableSpace::Definite(200.0),
+        };
+
+        // First measure pass with narrow child.
+        let first = {
+            let _pass = LayoutPassScope::enter_measure();
+            cache.prepare(&mut tree);
+            let a = tree.compute_layout_cached(
+                RunMode::ComputeSize,
+                Size::NONE,
+                at_most,
+                RequestedAxis::Both,
+            );
+            // Nested probe within the same measure pass reuses the cache.
+            let after_a = calls.get();
+            cache.prepare(&mut tree);
+            let b = tree.compute_layout_cached(
+                RunMode::ComputeSize,
+                Size::NONE,
+                at_most,
+                RequestedAxis::Both,
+            );
+            assert_eq!(calls.get(), after_a);
+            assert_eq!(a.size, b.size);
+            a
+        };
+        assert_eq!(first.size.width, 40.0);
+
+        // Child grows before layout(), without `cache.invalidate()` firing
+        // (matching Android stopping `requestLayout()` propagation when the
+        // parent already has `isLayoutRequested() == true`).
+        child_width.set(120.0);
+
+        // Second measure pass before layout() must re-measure and observe 120.
+        let second = {
+            let _pass = LayoutPassScope::enter_measure();
+            cache.prepare(&mut tree);
+            tree.compute_layout_cached(
+                RunMode::ComputeSize,
+                Size::NONE,
+                at_most,
+                RequestedAxis::Both,
+            )
+        };
+        assert_eq!(second.size.width, 120.0);
+
+        // Matching layout pass immediately after keeps the cache valid for
+        // repeated queries within the pass, while `cache.invalidate()` forces
+        // re-measurement.
+        {
+            let _pass = LayoutPassScope::enter_layout();
+            cache.prepare(&mut tree);
+            tree.compute_layout_cached(
+                RunMode::PerformLayout,
+                Size {
+                    width: Some(120.0),
+                    height: Some(24.0),
+                },
+                Size {
+                    width: AvailableSpace::Definite(120.0),
+                    height: AvailableSpace::Definite(24.0),
+                },
+                RequestedAxis::Both,
+            );
+            let after_layout = calls.get();
+            cache.prepare(&mut tree);
+            tree.compute_layout_cached(
+                RunMode::PerformLayout,
+                Size {
+                    width: Some(120.0),
+                    height: Some(24.0),
+                },
+                Size {
+                    width: AvailableSpace::Definite(120.0),
+                    height: AvailableSpace::Definite(24.0),
+                },
+                RequestedAxis::Both,
+            );
+            assert_eq!(calls.get(), after_layout);
+
+            child_width.set(150.0);
+            cache.invalidate();
+            cache.prepare(&mut tree);
+            let updated = tree.compute_layout_cached(
+                RunMode::ComputeSize,
+                Size::NONE,
+                at_most,
+                RequestedAxis::Both,
+            );
+            assert_eq!(updated.size.width, 150.0);
+        }
     }
 }

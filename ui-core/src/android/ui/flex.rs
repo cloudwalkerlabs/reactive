@@ -10,7 +10,7 @@ use super::layout::{
 };
 use super::{FlexLayout, VIEW_REGISTRY_KEY};
 use crate::android::JavaObject;
-use crate::widgets::taffy::FlexTaffyContainer;
+use crate::widgets::taffy::{FlexTaffyContainer, LayoutPassCache, LayoutPassScope};
 use crate::widgets::{
     CommonFlex, CommonModifiers, Modifier, NativeView, NativeViewRegistry, SizeSpec,
 };
@@ -32,9 +32,9 @@ struct FlexState {
     /// Requests a new layout when a signal read while laying out (a child's
     /// modifier, say) changes.
     tracker: FunctionTracker,
-    /// Set by `ReactiveLayout.requestLayout()` when this view or a descendant
-    /// may have changed size; cleared before the next cached Taffy query.
-    dirty: Cell<bool>,
+    /// Tracks cache validity across nested measure/layout passes and
+    /// `ReactiveLayout.requestLayout()` invalidations.
+    cache: LayoutPassCache,
     /// Set by the child measurer whenever a child view is probed via
     /// `measure_child` (a Taffy cache miss).
     measured_child: Rc<Cell<bool>>,
@@ -98,10 +98,11 @@ fn measure_child(
 
 impl ViewGroupLayout for FlexState {
     fn invalidate(&self) {
-        self.dirty.set(true);
+        self.cache.invalidate();
     }
 
     fn measure(&self, width_spec: i32, height_spec: i32) -> (i32, i32) {
+        let _pass = LayoutPassScope::enter_measure();
         if measure_spec::mode(width_spec) == measure_spec::EXACTLY
             && measure_spec::mode(height_spec) == measure_spec::EXACTLY
         {
@@ -115,13 +116,12 @@ impl ViewGroupLayout for FlexState {
     }
 
     fn layout(&self, width: i32, height: i32) {
+        let _pass = LayoutPassScope::enter_layout();
         // Collect placements first so no borrow is held while calling back
         // into the View system.
         let placements: Vec<_> = self.tracker.run_tracking(|| {
             let mut tree = self.tree.borrow_mut();
-            if self.dirty.replace(false) {
-                tree.clear_cache();
-            }
+            self.cache.prepare(&mut tree);
             let size = Size {
                 width: self.to_dp(width),
                 height: self.to_dp(height),
@@ -178,9 +178,7 @@ impl FlexState {
         let prev_measured = self.measured_child.replace(false);
         let size = self.tracker.run_tracking(|| {
             let mut tree = self.tree.borrow_mut();
-            if self.dirty.replace(false) {
-                tree.clear_cache();
-            }
+            self.cache.prepare(&mut tree);
             tree.measure_as_leaf_cached(known, available)
         });
         let did_measure = self.measured_child.replace(prev_measured);
@@ -192,9 +190,7 @@ impl FlexState {
 
     fn measure_tracked(&self, width_spec: i32, height_spec: i32) -> (i32, i32) {
         let mut tree = self.tree.borrow_mut();
-        if self.dirty.replace(false) {
-            tree.clear_cache();
-        }
+        self.cache.prepare(&mut tree);
 
         let (fixed_width, fixed_height) = tree.root_modifier().unwrap().get_size().read();
         let axis = |spec: i32, fixed: SizeSpec| {
@@ -324,7 +320,7 @@ impl Component for Flex {
             tree: RefCell::new(tree),
             density,
             tracker,
-            dirty: Cell::new(true),
+            cache: LayoutPassCache::new(),
             measured_child,
         });
 
