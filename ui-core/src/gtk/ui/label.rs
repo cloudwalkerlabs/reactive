@@ -89,10 +89,12 @@ impl widgets::Label for Label {
             bind_label_color(view, ctx, move || theme.read().colors.text_primary);
         })
         .bind_theme_default("font_size", |view, ctx, theme| {
-            PROP_FONT_SIZE.bind(ctx, view, move || theme.read().typography.body.font_size);
+            PROP_FONT_SIZE
+                .bind_if_changed(ctx, view, move || theme.read().typography.body.font_size);
         })
         .bind_theme_default("font_weight", |view, ctx, theme| {
-            PROP_WEIGHT.bind(ctx, view, move || theme.read().typography.body.font_weight);
+            PROP_WEIGHT
+                .bind_if_changed(ctx, view, move || theme.read().typography.body.font_weight);
         })
     }
 
@@ -108,13 +110,13 @@ impl widgets::Label for Label {
 
     fn font_weight(self, weight: impl Signal<Value = FontWeight> + 'static) -> Self {
         self.bind_keyed("font_weight", move |view, ctx| {
-            PROP_WEIGHT.bind(ctx, view, weight);
+            PROP_WEIGHT.bind_if_changed(ctx, view, weight);
         })
     }
 
     fn font_size(self, size: impl Signal<Value = f64> + 'static) -> Self {
         self.bind_keyed("font_size", move |view, ctx| {
-            PROP_FONT_SIZE.bind(ctx, view, size);
+            PROP_FONT_SIZE.bind_if_changed(ctx, view, size);
         })
     }
 

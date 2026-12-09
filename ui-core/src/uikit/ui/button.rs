@@ -12,6 +12,18 @@ pub struct Button {
     view: NativeView<Retained<UIView>, Retained<UIButton>>,
     role: ButtonRole,
     accent: Option<Box<dyn Signal<Value = Color>>>,
+    enabled: Option<Box<dyn Signal<Value = bool>>>,
+}
+
+impl Button {
+    pub fn bind<FrameworkType: 'static, ValueType: 'static>(
+        mut self,
+        prop: Prop<FrameworkType, Retained<UIButton>, ValueType>,
+        value: impl Signal<Value = ValueType> + 'static,
+    ) -> Self {
+        self.view = self.view.bind(prop, value);
+        self
+    }
 }
 
 pub static PROP_TITLE: Prop<Button, Retained<UIButton>, String> = Prop::new(|view, title| {
@@ -19,10 +31,8 @@ pub static PROP_TITLE: Prop<Button, Retained<UIButton>, String> = Prop::new(|vie
     invalidate_layout(view);
 });
 
-pub static PROP_ENABLED: Prop<Button, Retained<UIButton>, bool> = Prop::new(|view, enabled| {
-    view.setEnabled(enabled);
-    view.setAlpha(if enabled { 1.0 } else { 0.45 });
-});
+pub static PROP_ENABLED: Prop<Button, Retained<UIButton>, bool> =
+    Prop::new(|view, enabled| view.setEnabled(enabled));
 
 fn apply_primary_accent(view: &UIButton, color: Color) {
     let bg = super::label::native_color(color);
@@ -48,16 +58,24 @@ impl WithModifier for Button {
 
 impl Component for Button {
     fn setup(self: Box<Self>, ctx: &mut SetupContext) {
-        let Self { view, role, accent } = *self;
+        let Self {
+            view,
+            role,
+            accent,
+            enabled,
+        } = *self;
         let button = view.setup_in_component(ctx);
+        let mut uses_custom_accent = false;
         match role {
             ButtonRole::Primary => {
                 if let Some(accent) = accent {
+                    uses_custom_accent = true;
                     let button = button.clone();
                     ctx.create_effect(move |_, _| {
                         apply_primary_accent(&button, accent.read());
                     });
                 } else if let Some(theme) = use_theme(ctx) {
+                    uses_custom_accent = true;
                     let button = button.clone();
                     ctx.create_effect(move |_, _| {
                         apply_primary_accent(&button, theme.read().colors.accent);
@@ -80,6 +98,18 @@ impl Component for Button {
             ButtonRole::Default | ButtonRole::Plain => {
                 button.setBackgroundColor(None);
                 button.setTitleColor_forState(None, UIControlState::Normal);
+            }
+        }
+        if let Some(enabled) = enabled {
+            if uses_custom_accent {
+                let button = button.clone();
+                ctx.create_effect(move |_, _| {
+                    let is_enabled = enabled.read();
+                    button.setEnabled(is_enabled);
+                    button.setAlpha(if is_enabled { 1.0 } else { 0.45 });
+                });
+            } else {
+                PROP_ENABLED.bind(ctx, button, enabled);
             }
         }
     }
@@ -112,6 +142,7 @@ impl widgets::Button for Button {
             .bind(PROP_TITLE, title),
             role: ButtonRole::Default,
             accent: None,
+            enabled: None,
         }
     }
 
@@ -126,7 +157,7 @@ impl widgets::Button for Button {
     }
 
     fn enabled(mut self, value: impl Signal<Value = bool> + 'static) -> Self {
-        self.view = self.view.bind(PROP_ENABLED, value);
+        self.enabled = Some(Box::new(value));
         self
     }
 }

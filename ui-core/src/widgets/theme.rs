@@ -126,28 +126,43 @@ pub fn use_theme(ctx: &SetupContext) -> Option<Rc<dyn Signal<Value = Theme>>> {
 }
 
 /// Returns a high-contrast foreground color (dark ink or white) for an accent
-/// background. Semantic colors default to white to match native filled primary
-/// buttons.
+/// background by comparing WCAG contrast ratios against both candidates.
+/// Semantic colors default to white to match native filled primary buttons.
 #[allow(dead_code)]
 pub(crate) fn contrasting_foreground(background: Color) -> Color {
+    const DARK_INK: Color = Color::rgba(0.06, 0.08, 0.12, 1.0);
+    const WHITE: Color = Color::rgba(1.0, 1.0, 1.0, 1.0);
+
+    fn linear(c: f32) -> f32 {
+        let c = c.clamp(0.0, 1.0);
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    }
+
+    fn relative_luminance(r: f32, g: f32, b: f32) -> f32 {
+        0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+    }
+
+    fn contrast_ratio(l1: f32, l2: f32) -> f32 {
+        let (lighter, darker) = if l1 >= l2 { (l1, l2) } else { (l2, l1) };
+        (lighter + 0.05) / (darker + 0.05)
+    }
+
     match background {
         Color::Rgba { r, g, b, .. } => {
-            fn linear(c: f32) -> f32 {
-                let c = c.clamp(0.0, 1.0);
-                if c <= 0.04045 {
-                    c / 12.92
-                } else {
-                    ((c + 0.055) / 1.055).powf(2.4)
-                }
-            }
-            let lum = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
-            if lum > 0.40 {
-                Color::rgba(0.06, 0.08, 0.12, 1.0)
+            let bg_lum = relative_luminance(r, g, b);
+            let dark_lum = relative_luminance(0.06, 0.08, 0.12);
+            let white_lum = 1.0;
+            if contrast_ratio(bg_lum, dark_lum) >= contrast_ratio(bg_lum, white_lum) {
+                DARK_INK
             } else {
-                Color::rgba(1.0, 1.0, 1.0, 1.0)
+                WHITE
             }
         }
-        _ => Color::rgba(1.0, 1.0, 1.0, 1.0),
+        _ => WHITE,
     }
 }
 
@@ -744,12 +759,23 @@ mod tests {
 
         // Color-only theme update preserves widget identity and does not re-invalidate layout.
         let invalidations_before = body.borrow().layout_invalidations;
+        let heading_invalidations_before = heading.borrow().layout_invalidations;
         let dark = dark_brand_theme();
         theme_slot.borrow().as_ref().unwrap().update(dark.clone());
         harness.tick();
 
         let body_after = find_by_kind_and_text(&root, MockKind::Label, "body");
         assert!(body == body_after, "color update must keep widget identity");
+        assert_eq!(
+            body_after.borrow().layout_invalidations,
+            invalidations_before,
+            "palette-only update must not re-invalidate layout when typography is unchanged"
+        );
+        assert_eq!(
+            heading.borrow().layout_invalidations,
+            heading_invalidations_before,
+            "explicit typography projection must not re-invalidate layout on palette-only update"
+        );
         assert_eq!(body_after.borrow().color, Some(dark.colors.text_primary));
         assert_eq!(overridden.borrow().color, Some(custom_color));
         assert_eq!(heading.borrow().color, Some(dark.colors.text_primary));
@@ -974,5 +1000,32 @@ mod tests {
             assert_eq!(state.selection, Selection::caret(10));
             assert_eq!(state.composition, Some(5..10));
         });
+    }
+
+    #[test]
+    fn contrasting_foreground_picks_higher_wcag_contrast() {
+        let dark_ink = Color::rgba(0.06, 0.08, 0.12, 1.0);
+        let white = Color::rgba(1.0, 1.0, 1.0, 1.0);
+
+        // #999999 has 6.42:1 against dark ink vs 2.85:1 against white.
+        assert_eq!(
+            contrasting_foreground(Color::rgba(0.6, 0.6, 0.6, 1.0)),
+            dark_ink
+        );
+        // Pure white picks dark ink; pure black and dark brand blue pick white.
+        assert_eq!(
+            contrasting_foreground(Color::rgba(1.0, 1.0, 1.0, 1.0)),
+            dark_ink
+        );
+        assert_eq!(
+            contrasting_foreground(Color::rgba(0.0, 0.0, 0.0, 1.0)),
+            white
+        );
+        assert_eq!(
+            contrasting_foreground(Color::rgba(0.11, 0.42, 0.88, 1.0)),
+            white
+        );
+        // Semantic colors default to white.
+        assert_eq!(contrasting_foreground(Color::Accent), white);
     }
 }

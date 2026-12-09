@@ -16,6 +16,15 @@ pub struct Button {
 }
 
 impl Button {
+    pub fn bind<FrameworkType: 'static, ValueType: 'static>(
+        mut self,
+        prop: Prop<FrameworkType, gtk4::Button, ValueType>,
+        value: impl Signal<Value = ValueType> + 'static,
+    ) -> Self {
+        self.view = self.view.bind(prop, value);
+        self
+    }
+
     pub(super) fn into_native_view(self) -> NativeView<gtk4::Widget, gtk4::Button> {
         self.view
     }

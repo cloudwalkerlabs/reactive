@@ -3,7 +3,7 @@ use crate::widgets::{
     self, ButtonRole, Color, Modifier, NativeView, WithModifier, contrasting_foreground,
     shade_color, use_theme,
 };
-use naui_winui3::Microsoft::UI::Xaml::Controls::{Button as XamlButton, TextBlock};
+use naui_winui3::Microsoft::UI::Xaml::Controls::{Button as XamlButton, Control, TextBlock};
 use naui_winui3::Microsoft::UI::Xaml::{
     Application, Media::Brush, ResourceDictionary, RoutedEventArgs, RoutedEventHandler, Style,
 };
@@ -19,6 +19,15 @@ pub struct Button {
 }
 
 impl Button {
+    pub fn bind<FrameworkType: 'static, ValueType: 'static>(
+        mut self,
+        prop: Prop<FrameworkType, XamlButton, ValueType>,
+        value: impl Signal<Value = ValueType> + 'static,
+    ) -> Self {
+        self.view = self.view.bind(prop, value);
+        self
+    }
+
     pub(super) fn into_native_view(self) -> NativeView<super::NativeViewHandle, XamlButton> {
         self.view
     }
@@ -93,8 +102,34 @@ fn apply_style(view: &XamlButton, name: &str) {
     }
 }
 
+const ACCENT_RESOURCE_KEYS: [&str; 6] = [
+    "AccentButtonBackground",
+    "AccentButtonBackgroundPointerOver",
+    "AccentButtonBackgroundPressed",
+    "AccentButtonForeground",
+    "AccentButtonForegroundPointerOver",
+    "AccentButtonForegroundPressed",
+];
+
+fn clear_primary_accent(view: &XamlButton) {
+    if let Ok(resources) = view.Resources() {
+        for name in ACCENT_RESOURCE_KEYS {
+            if let Ok(key) = PropertyValue::CreateString(&super::hstring(name)) {
+                let _ = resources.Remove(&key);
+            }
+        }
+    }
+    if let Ok(prop) = Control::BackgroundProperty() {
+        super::ignore_error(view.ClearValue(&prop));
+    }
+    if let Ok(prop) = Control::ForegroundProperty() {
+        super::ignore_error(view.ClearValue(&prop));
+    }
+}
+
 fn apply_primary_accent(view: &XamlButton, color: Color) {
     if color == Color::Accent {
+        clear_primary_accent(view);
         return;
     }
     let Ok(bg) = super::label::color_brush(color) else {

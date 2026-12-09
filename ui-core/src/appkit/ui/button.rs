@@ -14,6 +14,17 @@ pub struct Button {
     accent: Option<Box<dyn Signal<Value = Color>>>,
 }
 
+impl Button {
+    pub fn bind<FrameworkType: 'static, ValueType: 'static>(
+        mut self,
+        prop: Prop<FrameworkType, Retained<NSButton>, ValueType>,
+        value: impl Signal<Value = ValueType> + 'static,
+    ) -> Self {
+        self.view = self.view.bind(prop, value);
+        self
+    }
+}
+
 apple_view_props! {
     Button on NSButton {
         pub enabled: bool;

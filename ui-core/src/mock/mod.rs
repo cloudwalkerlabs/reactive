@@ -306,17 +306,25 @@ impl Label for MockLabel {
                 });
             })
             .bind_theme_default("font_size", |view, ctx, theme| {
-                ctx.create_effect(move |_, _| {
-                    let mut node = view.borrow_mut();
-                    node.font_size = Some(theme.read().typography.body.font_size);
-                    node.layout_invalidations += 1;
+                ctx.create_effect(move |_, prev: Option<f64>| {
+                    let size = theme.read().typography.body.font_size;
+                    if prev != Some(size) {
+                        let mut node = view.borrow_mut();
+                        node.font_size = Some(size);
+                        node.layout_invalidations += 1;
+                    }
+                    size
                 });
             })
             .bind_theme_default("font_weight", |view, ctx, theme| {
-                ctx.create_effect(move |_, _| {
-                    let mut node = view.borrow_mut();
-                    node.font_weight = Some(theme.read().typography.body.font_weight);
-                    node.layout_invalidations += 1;
+                ctx.create_effect(move |_, prev: Option<FontWeight>| {
+                    let weight = theme.read().typography.body.font_weight;
+                    if prev != Some(weight) {
+                        let mut node = view.borrow_mut();
+                        node.font_weight = Some(weight);
+                        node.layout_invalidations += 1;
+                    }
+                    weight
                 });
             }),
         )
@@ -340,20 +348,28 @@ impl Label for MockLabel {
 
     fn font_size(self, size: impl Signal<Value = f64> + 'static) -> Self {
         Self(self.0.bind_keyed("font_size", move |view, ctx| {
-            ctx.create_effect(move |_, _| {
-                let mut node = view.borrow_mut();
-                node.font_size = Some(size.read());
-                node.layout_invalidations += 1;
+            ctx.create_effect(move |_, prev: Option<f64>| {
+                let next = size.read();
+                if prev != Some(next) {
+                    let mut node = view.borrow_mut();
+                    node.font_size = Some(next);
+                    node.layout_invalidations += 1;
+                }
+                next
             });
         }))
     }
 
     fn font_weight(self, weight: impl Signal<Value = FontWeight> + 'static) -> Self {
         Self(self.0.bind_keyed("font_weight", move |view, ctx| {
-            ctx.create_effect(move |_, _| {
-                let mut node = view.borrow_mut();
-                node.font_weight = Some(weight.read());
-                node.layout_invalidations += 1;
+            ctx.create_effect(move |_, prev: Option<FontWeight>| {
+                let next = weight.read();
+                if prev != Some(next) {
+                    let mut node = view.borrow_mut();
+                    node.font_weight = Some(next);
+                    node.layout_invalidations += 1;
+                }
+                next
             });
         }))
     }
