@@ -127,13 +127,15 @@ fn clear_primary_accent(view: &XamlButton) {
     }
 }
 
-fn apply_primary_accent(view: &XamlButton, color: Color) {
+fn apply_primary_accent(view: &XamlButton, color: Color, had_override: bool) -> bool {
     if color == Color::Accent {
-        clear_primary_accent(view);
-        return;
+        if had_override {
+            clear_primary_accent(view);
+        }
+        return false;
     }
     let Ok(bg) = super::label::color_brush(color) else {
-        return;
+        return had_override;
     };
     let hover = super::label::color_brush(shade_color(color, 0.10).unwrap_or(color))
         .unwrap_or_else(|_| bg.clone());
@@ -155,6 +157,7 @@ fn apply_primary_accent(view: &XamlButton, color: Color) {
     if let Ok(fg) = fg {
         super::ignore_error(view.SetForeground(&fg));
     }
+    true
 }
 
 impl WithModifier for Button {
@@ -173,13 +176,17 @@ impl Component for Button {
                 apply_style(&button, "AccentButtonStyle");
                 if let Some(accent) = accent {
                     let button = button.clone();
-                    ctx.create_effect(move |_, _| {
-                        apply_primary_accent(&button, accent.read());
+                    ctx.create_effect(move |_, had_override: Option<bool>| {
+                        apply_primary_accent(&button, accent.read(), had_override.unwrap_or(false))
                     });
                 } else if let Some(theme) = use_theme(ctx) {
                     let button = button.clone();
-                    ctx.create_effect(move |_, _| {
-                        apply_primary_accent(&button, theme.read().colors.accent);
+                    ctx.create_effect(move |_, had_override: Option<bool>| {
+                        apply_primary_accent(
+                            &button,
+                            theme.read().colors.accent,
+                            had_override.unwrap_or(false),
+                        )
                     });
                 }
             }
