@@ -248,17 +248,22 @@ impl ViewportModel {
     }
 
     fn first_at(&self, offset: f64) -> usize {
-        let mut low = 0;
-        let mut high = self.len();
-        while low < high {
-            let mid = low + (high - low) / 2;
-            if self.offset(mid + 1) <= offset {
-                low = mid + 1;
-            } else {
-                high = mid;
+        // Walk the prefix tree from its largest block to its smallest.
+        let mut end = 0;
+        let mut position = 0.0;
+        let mut step = self.len().checked_ilog2().map_or(0, |bit| 1usize << bit);
+        while step > 0 {
+            let next = end + step;
+            if let Some(&(sum, measured)) = self.prefix.get(next - 1) {
+                let size = sum + (step - measured) as f64 * f64::from(self.estimated.max(1.0));
+                if position + size <= offset {
+                    end = next;
+                    position += size;
+                }
             }
+            step >>= 1;
         }
-        low
+        end
     }
 
     fn total_extent(&self) -> f32 {
@@ -300,14 +305,13 @@ impl ViewportModel {
             return 0..0;
         }
         let leading = viewport_start.max(0.0);
-        let trailing = leading
-            + if viewport_size > 0.0 {
-                viewport_size
-            } else {
-                FALLBACK_VIEWPORT
-            };
+        let viewport = if viewport_size > 0.0 {
+            viewport_size
+        } else {
+            FALLBACK_VIEWPORT
+        };
 
-        let (visible, _) = self.visible_rows(f64::from(leading), f64::from(trailing - leading));
+        let (visible, _) = self.visible_rows(f64::from(leading), f64::from(viewport));
         if visible.is_empty() {
             return count.saturating_sub(OVERSCAN_ITEMS + 1)..count;
         }
@@ -1498,6 +1502,20 @@ mod tests {
             middle.primary,
             (1000 - OVERSCAN_ITEMS)..(1010 + OVERSCAN_ITEMS)
         );
+    }
+
+    #[test]
+    fn prefix_offsets_follow_measurements_and_remaps() {
+        let mut model = model_with(vec![None, Some(10.0), Some(0.0), None], 20.0);
+        model.record_measurements(&[(0, 8.0), (1, 4.0)]);
+        assert_eq!(model.total_extent(), 18.0);
+        assert_eq!(model.visible_rows(12.0, 3.0), (3..4, 0.0));
+        model.remap(
+            &[Some(3), Some(0), Some(2), Some(1)],
+            &[false, true, false, false],
+        );
+        assert_eq!(model.total_extent(), 16.0);
+        assert_eq!(model.visible_rows(7.0, 6.0), (1..4, 1.0));
     }
 
     #[test]
