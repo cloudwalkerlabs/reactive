@@ -17,7 +17,7 @@ use crate::widgets::{
 use jni::objects::JValue;
 use reactive_core::{Component, ComponentId, FunctionTracker, SetupContext, Signal};
 use std::any::Any;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use taffy::{AvailableSpace, RequestedAxis, RunMode, Size};
 
@@ -32,6 +32,12 @@ struct FlexState {
     /// Requests a new layout when a signal read while laying out (a child's
     /// modifier, say) changes.
     tracker: FunctionTracker,
+    /// Set by `ReactiveLayout.requestLayout()` when this view or a descendant
+    /// may have changed size; cleared before the next cached Taffy query.
+    dirty: Cell<bool>,
+    /// Set by the child measurer whenever a child view is probed via
+    /// `measure_child` (a Taffy cache miss).
+    measured_child: Rc<Cell<bool>>,
 }
 
 impl FlexState {
@@ -70,7 +76,7 @@ fn measure_child(
     let spec = |known: Option<f32>, available: AvailableSpace| match (known, available) {
         (Some(size), _) => measure_spec::make((size * density).round() as i32, EXACTLY),
         (None, AvailableSpace::Definite(size)) => {
-            measure_spec::make((size * density).floor() as i32, AT_MOST)
+            measure_spec::make((size * density).round() as i32, AT_MOST)
         }
         (None, AvailableSpace::MinContent) => measure_spec::make(0, AT_MOST),
         (None, AvailableSpace::MaxContent) => measure_spec::make(0, UNSPECIFIED),
@@ -91,7 +97,19 @@ fn measure_child(
 // --- Measure and layout passes -------------------------------------------------
 
 impl ViewGroupLayout for FlexState {
+    fn invalidate(&self) {
+        self.dirty.set(true);
+    }
+
     fn measure(&self, width_spec: i32, height_spec: i32) -> (i32, i32) {
+        if measure_spec::mode(width_spec) == measure_spec::EXACTLY
+            && measure_spec::mode(height_spec) == measure_spec::EXACTLY
+        {
+            return (
+                measure_spec::size(width_spec),
+                measure_spec::size(height_spec),
+            );
+        }
         self.tracker
             .run_tracking(|| self.measure_tracked(width_spec, height_spec))
     }
@@ -101,11 +119,14 @@ impl ViewGroupLayout for FlexState {
         // into the View system.
         let placements: Vec<_> = self.tracker.run_tracking(|| {
             let mut tree = self.tree.borrow_mut();
+            if self.dirty.replace(false) {
+                tree.clear_cache();
+            }
             let size = Size {
                 width: self.to_dp(width),
                 height: self.to_dp(height),
             };
-            tree.compute_layout(
+            tree.compute_layout_cached(
                 RunMode::PerformLayout,
                 size.map(Some),
                 size.map(AvailableSpace::Definite),
@@ -149,14 +170,21 @@ impl FlexState {
         // Probing children through `View.measure` (e.g. `AT_MOST 0` for
         // `MinContent`) mutates their internal measure state (such as
         // `TextView.mLayout`) while bypassing `View.measure` on this
-        // `ReactiveLayout` itself. Force layout on this view so the parent's
+        // `ReactiveLayout` itself. If this query misses Taffy's cache and
+        // probes any child, force layout on this view so the parent's
         // subsequent `measure(EXACTLY)` + `layout()` cannot cache-skip our
         // `onLayout`, which must re-measure children at their final sizes.
         let root_view = self.tree.borrow().root_view().cloned();
-        let size = self
-            .tracker
-            .run_tracking(|| self.tree.borrow_mut().measure_as_leaf(known, available));
-        if let Some(view) = root_view {
+        let prev_measured = self.measured_child.replace(false);
+        let size = self.tracker.run_tracking(|| {
+            let mut tree = self.tree.borrow_mut();
+            if self.dirty.replace(false) {
+                tree.clear_cache();
+            }
+            tree.measure_as_leaf_cached(known, available)
+        });
+        let did_measure = self.measured_child.replace(prev_measured);
+        if did_measure && let Some(view) = root_view {
             force_layout_view(&view);
         }
         size
@@ -164,6 +192,9 @@ impl FlexState {
 
     fn measure_tracked(&self, width_spec: i32, height_spec: i32) -> (i32, i32) {
         let mut tree = self.tree.borrow_mut();
+        if self.dirty.replace(false) {
+            tree.clear_cache();
+        }
 
         let (fixed_width, fixed_height) = tree.root_modifier().unwrap().get_size().read();
         let axis = |spec: i32, fixed: SizeSpec| {
@@ -182,7 +213,7 @@ impl FlexState {
         let (known_width, available_width) = axis(width_spec, fixed_width);
         let (known_height, available_height) = axis(height_spec, fixed_height);
 
-        let output = tree.compute_layout(
+        let output = tree.compute_layout_cached(
             RunMode::ComputeSize,
             Size {
                 width: known_width,
@@ -196,11 +227,8 @@ impl FlexState {
         );
 
         (
-            resolve_size((output.size.width * self.density).ceil() as i32, width_spec),
-            resolve_size(
-                (output.size.height * self.density).ceil() as i32,
-                height_spec,
-            ),
+            resolve_size(self.to_px(output.size.width), width_spec),
+            resolve_size(self.to_px(output.size.height), height_spec),
         )
     }
 }
@@ -278,8 +306,13 @@ impl Component for Flex {
 
         let layout = FlexLayout(new_layout_view(ctx));
         let density = display_density(ctx);
-        let mut tree = ViewTree::new(ctx.scope(), props.read(), move |view, known, available| {
-            measure_child(view, density, known, available)
+        let measured_child = Rc::new(Cell::new(false));
+        let mut tree = ViewTree::new(ctx.scope(), props.read(), {
+            let measured_child = measured_child.clone();
+            move |view, known, available| {
+                measured_child.set(true);
+                measure_child(view, density, known, available)
+            }
         });
         tree.set_root(layout.0.clone(), modifier.clone(), ctx.component_id());
 
@@ -291,6 +324,8 @@ impl Component for Flex {
             tree: RefCell::new(tree),
             density,
             tracker,
+            dirty: Cell::new(true),
+            measured_child,
         });
 
         attach(ctx, &layout, state.clone());
