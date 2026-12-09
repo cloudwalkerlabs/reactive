@@ -8,7 +8,7 @@
 //! - `NavigationStack` detail drill-down and `ContextMenu` bookmarking
 //! - `app!(state = ..., view = ...)` so feed state and scroll position survive
 //!   Android activity recreation and iOS scene reconnection
-//! - `WINDOW_INSETS` safe-area padding
+//! - `WINDOW_INSETS` safe-area padding for edge-to-edge content outside iOS
 
 use reactive::core::ContextKey;
 use reactive::prelude::*;
@@ -313,6 +313,11 @@ fn feed_screen(ctx: &mut SetupContext, state: FeedState) {
     let root_padding = {
         let insets = insets.clone();
         move || {
+            // UIKit's navigation controller already places the screen inside
+            // the safe area and below the navigation bar.
+            if cfg!(target_os = "ios") {
+                return EdgeInsets::all(12);
+            }
             let safe = insets
                 .as_ref()
                 .map(|s| s.read().safe_area)
