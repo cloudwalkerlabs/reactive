@@ -1,12 +1,13 @@
 use super::{ContentFrame, VIEW_REGISTRY_KEY};
 use crate::android::JavaObject;
 use crate::widgets::{
-    CommonWindow, EdgeInsets, Modifier, NativeViewRegistry, WINDOW_INSETS, WindowInsets,
+    CONTENT_INSETS, CommonWindow, EdgeInsets, Modifier, NativeView, NativeViewRegistry,
+    WINDOW_INSETS, WindowInsets,
 };
 use jni::JNIEnv;
 use jni::objects::{JClass, JValue};
 use jni::sys::{jint, jlong};
-use reactive_core::{Component, ComponentId, SetupContext, Signal, StoredSignal};
+use reactive_core::{BoxedComponent, Component, ComponentId, SetupContext, Signal, StoredSignal};
 use std::ffi::c_void;
 use std::rc::Rc;
 
@@ -16,7 +17,9 @@ pub type Window = CommonWindow<JavaObject>;
 const CLASS: &str = "io/cloudwalkerlabs/reactive/ReactiveWindowLayout";
 
 struct InsetsBinding {
-    insets: StoredSignal<WindowInsets>,
+    window_insets: Option<StoredSignal<WindowInsets>>,
+    content_insets: StoredSignal<WindowInsets>,
+    edge_to_edge: bool,
     pixels_per_dp: f32,
 }
 
@@ -42,10 +45,21 @@ extern "system" fn native_insets(
         right: dp(right),
         bottom: dp(bottom),
     };
-    binding.insets.update_if_changes(WindowInsets {
+    let insets = WindowInsets {
         safe_area: edges(safe_left, safe_top, safe_right, safe_bottom),
         ime: edges(ime_left, ime_top, ime_right, ime_bottom),
-    });
+    };
+    if let Some(signal) = &binding.window_insets {
+        signal.update_if_changes(insets);
+    }
+    let padding = if binding.edge_to_edge {
+        EdgeInsets::default()
+    } else {
+        insets.safe_area
+    };
+    binding
+        .content_insets
+        .update_if_changes(insets.after_padding(padding));
 }
 
 pub(crate) fn register_natives(env: &mut JNIEnv) {
@@ -97,23 +111,7 @@ impl Component for Window {
         let activity = super::activity(ctx);
 
         let frame = ContentFrame(super::new_view(ctx, CLASS));
-        let binding = Box::new(InsetsBinding {
-            insets: ctx.provide_context(&WINDOW_INSETS, WindowInsets::default()),
-            pixels_per_dp: super::flex::display_density(ctx),
-        });
-        let handle = &*binding as *const InsetsBinding as jlong;
-        frame.call_void(
-            "connect",
-            "(JZ)V",
-            &[JValue::Long(handle), JValue::Bool(edge_to_edge.into())],
-        );
-        ctx.on_cleanup({
-            let frame = frame.clone();
-            move || {
-                frame.call_void("disconnect", "()V", &[]);
-                drop(binding);
-            }
-        });
+        connect_insets(ctx, &frame, edge_to_edge, true);
         activity.call_void(
             "setContentView",
             "(Landroid/view/View;)V",
@@ -125,4 +123,40 @@ impl Component for Window {
         install_registry(ctx, frame);
         ctx.boxed_child(child);
     }
+}
+
+pub(super) fn mount_page(ctx: &mut SetupContext, edge_to_edge: bool, content: BoxedComponent) {
+    NativeView::from_parts(
+        |ctx| ContentFrame(super::new_view(ctx, CLASS)),
+        |frame| frame.0,
+        |_, _| {},
+        Modifier::default(),
+        &VIEW_REGISTRY_KEY,
+    )
+    .bind_setup(move |frame, ctx| {
+        connect_insets(ctx, &frame, edge_to_edge, false);
+        install_registry(ctx, frame);
+        ctx.boxed_child(content);
+    })
+    .setup_in_component(ctx);
+}
+
+fn connect_insets(ctx: &SetupContext, frame: &ContentFrame, edge_to_edge: bool, window: bool) {
+    let binding = Box::new(InsetsBinding {
+        window_insets: window.then(|| ctx.provide_context(&WINDOW_INSETS, WindowInsets::default())),
+        content_insets: ctx.provide_context(&CONTENT_INSETS, WindowInsets::default()),
+        edge_to_edge,
+        pixels_per_dp: super::flex::display_density(ctx),
+    });
+    let handle = &*binding as *const InsetsBinding as jlong;
+    frame.call_void(
+        if window { "connect" } else { "connectPage" },
+        "(JZ)V",
+        &[JValue::Long(handle), JValue::Bool(edge_to_edge.into())],
+    );
+    let frame = frame.clone();
+    ctx.on_cleanup(move || {
+        frame.call_void("disconnect", "()V", &[]);
+        drop(binding);
+    });
 }

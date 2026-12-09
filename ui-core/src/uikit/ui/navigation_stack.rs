@@ -33,6 +33,7 @@ define_class!(
 impl NavigationPlatform for super::platform::UIKit {
     fn mount_navigation<R: 'static>(ctx: &mut SetupContext, navigation: NavigationStack<Self, R>) {
         let modifier = navigation.view_modifier();
+        let edge_to_edge = navigation.edge_to_edge;
         NativeView::from_parts(
             move |ctx| {
                 let mtm = MainThreadMarker::new().expect("must run on the main thread");
@@ -70,10 +71,15 @@ impl NavigationPlatform for super::platform::UIKit {
                 bind_routes(
                     ctx,
                     navigation,
+                    move |ctx, content| super::window::mount_page(ctx, edge_to_edge, content),
                     move |route, view| {
                         let controller = UIViewController::new(mtm);
                         controller.setTitle(Some(&NSString::from_str(&title(route))));
-                        controller.setEdgesForExtendedLayout(UIRectEdge::empty());
+                        controller.setEdgesForExtendedLayout(if edge_to_edge {
+                            UIRectEdge::all()
+                        } else {
+                            UIRectEdge::empty()
+                        });
                         controller.setView(Some(&view));
                         controller
                     },

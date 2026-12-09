@@ -12,7 +12,7 @@ The top-level container for your UI:
 
 ```rust
 Window::new("My App", root_view, 480.0, 360.0)
-    .edge_to_edge(true) // mobile: extend behind system bars (pair with WINDOW_INSETS)
+    .edge_to_edge(true) // mobile: extend behind system bars (pair with CONTENT_INSETS)
     .on_close_request(|| {
         // desktop: return `true` to allow closing, `false` to veto (e.g. unsaved changes)
         true

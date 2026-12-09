@@ -14,6 +14,7 @@ pub(crate) fn register_class(env: &mut JNIEnv) {
 impl TabPlatform for super::platform::Android {
     fn mount_tabs(ctx: &mut SetupContext, tabs: TabView<Self>) {
         let modifier = tabs.view_modifier();
+        let edge_to_edge = tabs.edge_to_edge;
         NativeView::from_parts(
             move |ctx| {
                 let native = super::new_view(ctx, CLASS);
@@ -22,6 +23,7 @@ impl TabPlatform for super::platform::Android {
                 bind_tabs(
                     ctx,
                     tabs,
+                    move |ctx, content| super::window::mount_page(ctx, edge_to_edge, content),
                     |title, page| {
                         let tab_index = index;
                         index += 1;

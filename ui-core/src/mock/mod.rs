@@ -3,11 +3,11 @@
 
 use crate::widgets::{
     APP_LIFECYCLE, Accessibility, Alert, AlertAction, AlertPlatform, Alignment, AppLifecycle,
-    Button, ButtonRole, COLOR_SCHEME, Color, ColorScheme, CommonFlex, CommonWindow, ContentFit,
-    ContextMenu, ContextMenuPlatform, Divider, DividerOrientation, Edit, FocusHandle, FontWeight,
-    HostedView, Image, ImageCodec, LAYOUT_DIRECTION, LOCALE, Label, LayoutDirection, List,
-    ListComparator, ListData, ListItems, ListOrientation, ListRow, ListState, MenuItem, Modifier,
-    NativeAccessibility, NativeDivider, NativePressable, NativeView, NativeViewRegistry,
+    Button, ButtonRole, COLOR_SCHEME, CONTENT_INSETS, Color, ColorScheme, CommonFlex, CommonWindow,
+    ContentFit, ContextMenu, ContextMenuPlatform, Divider, DividerOrientation, Edit, FocusHandle,
+    FontWeight, HostedView, Image, ImageCodec, LAYOUT_DIRECTION, LOCALE, Label, LayoutDirection,
+    List, ListComparator, ListData, ListItems, ListOrientation, ListRow, ListState, MenuItem,
+    Modifier, NativeAccessibility, NativeDivider, NativePressable, NativeView, NativeViewRegistry,
     NavigationPlatform, NavigationStack, Picker, Platform, Pressable, ProgressIndicator, ReturnKey,
     ScrollDirection, ScrollView, SecureInput, Sheet, SheetPlatform, Slider, Stack, SurfaceStyle,
     TabPlatform, TabView, TextAlignment, TextEditor, TextInput, Toggle, WINDOW_INSETS,
@@ -913,6 +913,9 @@ impl NavigationPlatform for MockPlatform {
                 bind_routes(
                     ctx,
                     navigation,
+                    |ctx, content| {
+                        ctx.boxed_child(content);
+                    },
                     {
                         let container = container.clone();
                         move |_, view| {
@@ -960,6 +963,9 @@ impl TabPlatform for MockPlatform {
                 bind_tabs(
                     ctx,
                     tabs,
+                    |ctx, content| {
+                        ctx.boxed_child(content);
+                    },
                     {
                         let container = container.clone();
                         let pages = pages.clone();
@@ -1111,6 +1117,7 @@ impl TestHarness {
         let layout_direction = root_ctx.provide_context(&LAYOUT_DIRECTION, LayoutDirection::Ltr);
         let lifecycle = root_ctx.provide_context(&APP_LIFECYCLE, AppLifecycle::Active);
         root_ctx.provide_context(&WINDOW_INSETS, WindowInsets::default());
+        root_ctx.set_static_context(&CONTENT_INSETS, WindowInsets::default());
         root_ctx.set_static_context(&OVERLAY_ROOT_KEY, root_view.clone());
         root_ctx.set_static_context(
             &VIEW_REGISTRY_KEY,

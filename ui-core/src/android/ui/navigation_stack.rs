@@ -5,6 +5,7 @@ use reactive_core::SetupContext;
 impl NavigationPlatform for super::platform::Android {
     fn mount_navigation<R: 'static>(ctx: &mut SetupContext, navigation: NavigationStack<Self, R>) {
         let modifier = navigation.view_modifier();
+        let edge_to_edge = navigation.edge_to_edge;
         NativeView::from_parts(
             move |ctx| {
                 let frame = super::new_view(ctx, "android/widget/FrameLayout");
@@ -22,6 +23,7 @@ impl NavigationPlatform for super::platform::Android {
                 bind_routes(
                     ctx,
                     navigation,
+                    move |ctx, content| super::window::mount_page(ctx, edge_to_edge, content),
                     {
                         let frame = frame.clone();
                         move |_, view| {

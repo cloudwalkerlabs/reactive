@@ -8,7 +8,6 @@
 //! - `NavigationStack` detail drill-down and `ContextMenu` bookmarking
 //! - `app!(state = ..., view = ...)` so feed state and scroll position survive
 //!   Android activity recreation and iOS scene reconnection
-//! - `WINDOW_INSETS` safe-area padding for edge-to-edge content outside iOS
 
 use reactive::core::ContextKey;
 use reactive::prelude::*;
@@ -260,36 +259,33 @@ fn setup_view(ctx: &mut SetupContext) {
         .expect("FEED_STATE provided in setup_state")
         .read();
 
-    ctx.child(
-        Window::new(
-            "Endless Feed Demo — Hacker News",
-            move |ctx: &mut SetupContext| {
-                let nav = state.nav.clone();
-                let state_for_routes = state.clone();
+    ctx.child(Window::new(
+        "Endless Feed Demo — Hacker News",
+        move |ctx: &mut SetupContext| {
+            let nav = state.nav.clone();
+            let state_for_routes = state.clone();
 
-                ctx.child(
-                    NavigationStack::new(nav, move |route| match &*route {
-                        Route::Feed => {
-                            let state = state_for_routes.clone();
-                            Box::new(move |ctx: &mut SetupContext| feed_screen(ctx, state))
-                        }
-                        Route::Detail(story) => {
-                            let state = state_for_routes.clone();
-                            let story = story.clone();
-                            Box::new(move |ctx: &mut SetupContext| detail_screen(ctx, state, story))
-                        }
-                    })
-                    .title(|route| match route {
-                        Route::Feed => "Hacker News Feed".into(),
-                        Route::Detail(_) => "Story Details".into(),
-                    }),
-                );
-            },
-            640.0,
-            680.0,
-        )
-        .edge_to_edge(true),
-    );
+            ctx.child(
+                NavigationStack::new(nav, move |route| match &*route {
+                    Route::Feed => {
+                        let state = state_for_routes.clone();
+                        Box::new(move |ctx: &mut SetupContext| feed_screen(ctx, state))
+                    }
+                    Route::Detail(story) => {
+                        let state = state_for_routes.clone();
+                        let story = story.clone();
+                        Box::new(move |ctx: &mut SetupContext| detail_screen(ctx, state, story))
+                    }
+                })
+                .title(|route| match route {
+                    Route::Feed => "Hacker News Feed".into(),
+                    Route::Detail(_) => "Story Details".into(),
+                }),
+            );
+        },
+        640.0,
+        680.0,
+    ));
 }
 
 fn reset_feed(state: &FeedState, category: Category) {
@@ -309,28 +305,6 @@ fn reset_feed(state: &FeedState, category: Category) {
 }
 
 fn feed_screen(ctx: &mut SetupContext, state: FeedState) {
-    let insets = ctx.use_context(&WINDOW_INSETS);
-    let root_padding = {
-        let insets = insets.clone();
-        move || {
-            // UIKit's navigation controller already places the screen inside
-            // the safe area and below the navigation bar.
-            if cfg!(target_os = "ios") {
-                return EdgeInsets::all(12);
-            }
-            let safe = insets
-                .as_ref()
-                .map(|s| s.read().safe_area)
-                .unwrap_or_default();
-            EdgeInsets {
-                top: safe.top + 12,
-                right: safe.right + 12,
-                bottom: safe.bottom + 12,
-                left: safe.left + 12,
-            }
-        }
-    };
-
     ctx.child(
         Flex::new(
             FlexProps {
@@ -341,7 +315,7 @@ fn feed_screen(ctx: &mut SetupContext, state: FeedState) {
             }
             .into_signal(),
         )
-        .modifier(Modifier::new().paddings(root_padding))
+        .modifier(Modifier::new().paddings(EdgeInsets::all(12)))
         .with_child({
             let state = state.clone();
             move |_| category_bar(state)

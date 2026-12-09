@@ -1,6 +1,6 @@
 # Context
 
-When deeply nested components need shared state — like a theme, the current user, a navigation controller, or platform environment values (`COLOR_SCHEME`, `WINDOW_INSETS`, `APP_LIFECYCLE`, `LOCALE`) — passing signals through every intermediate function becomes noisy.
+When deeply nested components need shared state — like a theme, the current user, a navigation controller, or platform environment values (`COLOR_SCHEME`, `CONTENT_INSETS`, `APP_LIFECYCLE`, `LOCALE`) — passing signals through every intermediate function becomes noisy.
 
 **Context** lets a parent component provide a signal that any descendant component can look up by key.
 
@@ -86,7 +86,8 @@ Reactive automatically provides several system contexts at the app/window root (
 | Context Key | Type | What it provides |
 |---|---|---|
 | `COLOR_SCHEME` | `ColorScheme` (`Light` \| `Dark`) | Current OS appearance ([Theming](../03-ui/modifiers-and-styling.md)) |
-| `WINDOW_INSETS` | `WindowInsets` (`safe_area`, `ime`) | Safe area & keyboard insets ([Theming](../03-ui/modifiers-and-styling.md)) |
+| `CONTENT_INSETS` | `WindowInsets` (`safe_area`, `ime`) | Remaining overlap in the nearest content viewport ([Safe Areas](../03-ui/modifiers-and-styling.md#safe-areas--keyboard-insets)) |
+| `WINDOW_INSETS` | `WindowInsets` (`safe_area`, `ime`) | Insets measured from the window edges |
 | `APP_LIFECYCLE` | `AppLifecycle` (`Active` \| `Inactive` \| `Background`) | Foreground/background state ([App Lifecycle](../05-app/app-lifecycle.md)) |
 | `LOCALE` | `String` | Active BCP-47 locale tag, e.g. `"en-US"` ([i18n](../05-app/accessibility-and-i18n.md)) |
 | `LAYOUT_DIRECTION` | `LayoutDirection` (`Ltr` \| `Rtl`) | Text/layout direction ([i18n](../05-app/accessibility-and-i18n.md)) |

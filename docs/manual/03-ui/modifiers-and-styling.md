@@ -1,6 +1,6 @@
 # Modifiers, Styling & Theming
 
-Reactive separates **layout metadata** (`Modifier`), **container surface chrome** (`SurfaceStyle`), and **semantic theming** (`Color`, `COLOR_SCHEME`, `WINDOW_INSETS`).
+Reactive separates **layout metadata** (`Modifier`), **container surface chrome** (`SurfaceStyle`), and **semantic theming** (`Color`, `COLOR_SCHEME`, `CONTENT_INSETS`).
 
 ---
 
@@ -117,15 +117,15 @@ let badge_color = move || match scheme.as_ref().map(|s| s.read()) {
 
 ---
 
-## Safe Areas & Keyboard Insets (`WINDOW_INSETS`)
+## Safe Areas & Keyboard Insets
 
-On mobile devices (and edge-to-edge windows), system status bars, notches, home indicators, and on-screen keyboards overlap the edges of the window.
+Windows, navigation screens, and tab pages fit their content inside the safe area by default. Give a screen its usual spacing, such as 16 points of padding, and the native host accounts for system bars and cutouts.
 
-Read `WINDOW_INSETS` from context to pad your root layout reactively:
+Use `.edge_to_edge(true)` on [`Window`](./widgets-overview.md#window), `NavigationStack`, or `TabView` to let that host's content extend under system bars where its parent offers that space. Read `CONTENT_INSETS` to keep particular controls clear of the remaining overlap:
 
 ```rust
 fn root_view(ctx: &mut SetupContext) {
-    let insets = ctx.use_context(&WINDOW_INSETS);
+    let insets = ctx.use_context(&CONTENT_INSETS);
 
     ctx.child(
         Flex::new(
@@ -139,7 +139,12 @@ fn root_view(ctx: &mut SetupContext) {
         .modifier(Modifier::new().paddings(move || {
             let base = EdgeInsets::all(16);
             match insets.as_ref().map(|s| s.read()) {
-                Some(w) => base.plus(&w.safe_area).plus(&w.ime),
+                Some(insets) => base.plus(&EdgeInsets {
+                    top: insets.safe_area.top.max(insets.ime.top),
+                    right: insets.safe_area.right.max(insets.ime.right),
+                    bottom: insets.safe_area.bottom.max(insets.ime.bottom),
+                    left: insets.safe_area.left.max(insets.ime.left),
+                }),
                 None => base,
             }
         }))
@@ -148,11 +153,7 @@ fn root_view(ctx: &mut SetupContext) {
 }
 ```
 
-`WindowInsets` exposes two separate `EdgeInsets` fields:
-- `safe_area` — status bar, notch/Dynamic Island, navigation bar.
-- `ime` — on-screen soft keyboard height (updates smoothly when the keyboard opens/closes).
-
-To opt into full edge-to-edge drawing behind system bars on mobile, enable `.edge_to_edge(true)` on [`Window`](./widgets-overview.md#window).
+`CONTENT_INSETS` is relative to the nearest host's content viewport in logical pixels. Edges already handled by the native hosts are zero. The `safe_area` field reports overlap from system bars, cutouts, or native navigation chrome. The `ime` field reports keyboard overlap, which can change independently. `WINDOW_INSETS` still reports the window-relative values.
 
 ---
 

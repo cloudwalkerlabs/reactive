@@ -1,5 +1,6 @@
 use objc2::rc::Retained;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2_core_foundation::CGSize;
 use objc2_ui_kit::{UIView, UIViewAutoresizing, UIViewController};
 
 define_class!(
@@ -10,6 +11,14 @@ define_class!(
     pub(super) struct ControllerHost;
 
     impl ControllerHost {
+        #[unsafe(method(sizeThatFits:))]
+        fn size_that_fits(&self, _: CGSize) -> CGSize {
+            // A navigation or tab viewport gets its size from its parent.
+            // UIView's default fitting size can return the previous bounds,
+            // which would make Flex resist shrinking the host on rotation.
+            CGSize::ZERO
+        }
+
         #[unsafe(method(didMoveToWindow))]
         fn did_move_to_window(&self) {
             unsafe { let _: () = msg_send![super(self), didMoveToWindow]; }

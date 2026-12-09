@@ -28,6 +28,7 @@ define_class!(
 impl TabPlatform for super::platform::UIKit {
     fn mount_tabs(ctx: &mut SetupContext, tabs: TabView<Self>) {
         let modifier = tabs.view_modifier();
+        let edge_to_edge = tabs.edge_to_edge;
         NativeView::from_parts(
             move |ctx| {
                 let mtm = MainThreadMarker::new().expect("must run on the main thread");
@@ -40,12 +41,17 @@ impl TabPlatform for super::platform::UIKit {
                 bind_tabs(
                     ctx,
                     tabs,
+                    move |ctx, content| super::window::mount_page(ctx, edge_to_edge, content),
                     {
                         let controllers = controllers.clone();
                         move |title, view| {
                             let controller = UIViewController::new(mtm);
                             controller.setTitle(Some(&NSString::from_str(&title)));
-                            controller.setEdgesForExtendedLayout(UIRectEdge::empty());
+                            controller.setEdgesForExtendedLayout(if edge_to_edge {
+                                UIRectEdge::all()
+                            } else {
+                                UIRectEdge::empty()
+                            });
                             controller.setView(Some(&view));
                             controllers.borrow_mut().push(controller);
                         }

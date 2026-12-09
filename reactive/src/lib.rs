@@ -128,13 +128,13 @@ pub mod prelude {
     };
     pub use ui_core::widgets::{
         APP_LIFECYCLE, Accessibility, AccessibilityRole, AlertActionRole, AlignContent, AlignItems,
-        Alignment, AppLifecycle, ButtonRole, COLOR_SCHEME, Color, ColorScheme, CommonModifiers,
-        ContentFit, DividerOrientation, EdgeInsets, Edit, EditDecision, EditorState, FlexDirection,
-        FlexProps, FlexUnit, FlexWrap, FocusHandle, FontWeight, JustifyContent, KeyboardType,
-        LAYOUT_DIRECTION, LOCALE, LayoutDirection, LazyListBuilder, ListComparator, ListData,
-        ListOrientation, ListState, MenuItemRole, Modifier, NavStack, Platform, ReturnKey,
-        ScrollAlign, ScrollDirection, Selection, SurfaceStyle, TextAlignment, TextEditor,
-        WINDOW_INSETS, WindowInsets, WithModifier,
+        Alignment, AppLifecycle, ButtonRole, COLOR_SCHEME, CONTENT_INSETS, Color, ColorScheme,
+        CommonModifiers, ContentFit, DividerOrientation, EdgeInsets, Edit, EditDecision,
+        EditorState, FlexDirection, FlexProps, FlexUnit, FlexWrap, FocusHandle, FontWeight,
+        JustifyContent, KeyboardType, LAYOUT_DIRECTION, LOCALE, LayoutDirection, LazyListBuilder,
+        ListComparator, ListData, ListOrientation, ListState, MenuItemRole, Modifier, NavStack,
+        Platform, ReturnKey, ScrollAlign, ScrollDirection, Selection, SurfaceStyle, TextAlignment,
+        TextEditor, WINDOW_INSETS, WindowInsets, WithModifier,
     };
     pub use ui_core::widgets::{
         Button as _, Divider as _, Flex as _, Image as _, ImageCodec as _, Label as _, List as _,

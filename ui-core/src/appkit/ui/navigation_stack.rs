@@ -13,6 +13,9 @@ impl NavigationPlatform for super::platform::AppKit {
                 bind_routes(
                     ctx,
                     navigation,
+                    |ctx, content| {
+                        ctx.boxed_child(content);
+                    },
                     {
                         let container = container.clone();
                         move |_, view| {

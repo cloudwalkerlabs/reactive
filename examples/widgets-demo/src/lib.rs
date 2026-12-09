@@ -29,7 +29,7 @@ fn widgets_demo(ctx: &mut SetupContext) {
     let toggle_events = ctx.create_signal(0usize);
     let color_scheme = ctx.use_context(&COLOR_SCHEME);
     let insets = ctx
-        .use_context(&WINDOW_INSETS)
+        .use_context(&CONTENT_INSETS)
         .expect("widgets demo window");
 
     let column = FlexProps {

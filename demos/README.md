@@ -11,7 +11,7 @@ For now, `[workspace.dependencies]` in `demos/Cargo.toml` points to `../reactive
 | 1 | [`counter-demo`](./counter-demo/src/lib.rs) | Parts 1–2: Quick Start & Core Reactivity | `reactive::app!`, `StoredSignal`, computed closures vs. `create_memo`, `Show`, `Flex`, `SurfaceStyle` |
 | 2 | [`form-demo`](./form-demo/src/lib.rs) | Parts 2–3: Forms, Focus, Context & Styling | `TextInput`, `SecureInput`, `FocusHandle`, `Picker`, `Toggle`, `ScrollView`, `Alert`, `ContextKey`, `COLOR_SCHEME`, `Accessibility` |
 | 3 | [`async-search-demo`](./async-search-demo/src/lib.rs) | Part 2: Async, Streams & Control Flow | `create_resource` + `ResourceState`, `create_stream`, Tokio + live Hacker News Algolia Search API, `Match` + `extract!`, `on_cleanup` |
-| 4 | [`endless-feed-demo`](./endless-feed-demo/src/lib.rs) | Parts 2–5: Lists, Pagination & State Survival | `LazyList` sections (`item`, `items_keyed`, `item_when`), `ListState::visible_range()` infinite scroll, live paginated HN Algolia API, `NavigationStack`, `ContextMenu`, `app!(state = ..., view = ...)`, `WINDOW_INSETS` |
+| 4 | [`endless-feed-demo`](./endless-feed-demo/src/lib.rs) | Parts 2–5: Lists, Pagination & State Survival | `LazyList` sections (`item`, `items_keyed`, `item_when`), `ListState::visible_range()` infinite scroll, live paginated HN Algolia API, `NavigationStack`, `ContextMenu`, `app!(state = ..., view = ...)` |
 | 5 | [`notes-demo`](./notes-demo/src/lib.rs) | Part 5: Generic Components & Testing | Platform-generic `fn<P: Platform>` components, `ContextKey` store, `APP_LIFECYCLE`/`LOCALE`/`LAYOUT_DIRECTION`, headless `MockPlatform` + `TestHarness` tests |
 
 ## Running & Testing

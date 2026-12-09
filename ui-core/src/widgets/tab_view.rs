@@ -8,6 +8,7 @@ pub struct TabView<P> {
     pub(crate) selected: StoredSignal<usize>,
     tabs: Vec<(String, BoxedComponent)>,
     modifier: Modifier,
+    pub(crate) edge_to_edge: bool,
     platform: PhantomData<P>,
 }
 
@@ -17,6 +18,7 @@ impl<P> TabView<P> {
             selected,
             tabs: Vec::new(),
             modifier: Modifier::default(),
+            edge_to_edge: false,
             platform: PhantomData,
         }
     }
@@ -33,6 +35,14 @@ impl<P> TabView<P> {
                 ctx.child(content);
             }),
         ));
+        self
+    }
+
+    /// Allows the hosted pages to extend beneath system bars where the parent
+    /// offers that space. Read [`super::CONTENT_INSETS`] inside a page for
+    /// its remaining overlap with system UI.
+    pub fn edge_to_edge(mut self, enabled: bool) -> Self {
+        self.edge_to_edge = enabled;
         self
     }
 
@@ -72,6 +82,7 @@ impl<P: TabPlatform> Component for TabView<P> {
 pub(crate) fn bind_tabs<P: Platform>(
     ctx: &SetupContext,
     tabs: TabView<P>,
+    host_page: impl Fn(&mut SetupContext, BoxedComponent),
     mut add: impl FnMut(String, P::NativeViewHandle),
     mut select: impl FnMut(usize) + 'static,
 ) {
@@ -85,7 +96,7 @@ pub(crate) fn bind_tabs<P: Platform>(
             ctx.component_id(),
             P::native_view_registry_key(),
             |ctx| {
-                ctx.boxed_child(page_content::<P>(content));
+                host_page(ctx, page_content::<P>(content));
             },
         );
         add(

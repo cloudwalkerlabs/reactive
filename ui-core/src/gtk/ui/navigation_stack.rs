@@ -12,6 +12,9 @@ impl NavigationPlatform for super::platform::Gtk {
                 bind_routes(
                     ctx,
                     navigation,
+                    |ctx, content| {
+                        ctx.boxed_child(content);
+                    },
                     {
                         let stack = stack.clone();
                         move |_, view| {

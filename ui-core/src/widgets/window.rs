@@ -4,7 +4,8 @@ use std::marker::PhantomData;
 use std::rc::Rc;
 
 /// Areas occupied by system UI, in logical pixels (Android dp or UIKit points).
-/// The keyboard overlap and safe area are both measured from the window edges.
+/// The keyboard overlap and safe area are measured from the edges of the
+/// viewport described by the context that supplies them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct WindowInsets {
     pub safe_area: EdgeInsets,
@@ -13,6 +14,60 @@ pub struct WindowInsets {
 
 /// Reactive insets of the nearest window. Desktop windows report zero insets.
 pub static WINDOW_INSETS: ContextKey<WindowInsets> = ContextKey::new();
+
+/// Reactive system UI overlap at the nearest window, navigation screen, or
+/// tab page's content viewport. Edges already reserved by a native host are
+/// excluded. Desktop content has zero insets.
+pub static CONTENT_INSETS: ContextKey<WindowInsets> = ContextKey::new();
+
+impl WindowInsets {
+    #[cfg(any(test, target_os = "android", target_os = "ios"))]
+    pub(crate) fn after_padding(self, padding: EdgeInsets) -> Self {
+        let inset = |edges: EdgeInsets| EdgeInsets {
+            top: edges.top.saturating_sub(padding.top),
+            right: edges.right.saturating_sub(padding.right),
+            bottom: edges.bottom.saturating_sub(padding.bottom),
+            left: edges.left.saturating_sub(padding.left),
+        };
+        Self {
+            safe_area: inset(self.safe_area),
+            ime: inset(self.ime),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fitting_content_to_the_safe_area_leaves_only_keyboard_overlap() {
+        let insets = WindowInsets {
+            safe_area: EdgeInsets {
+                top: 59,
+                right: 12,
+                bottom: 34,
+                left: 12,
+            },
+            ime: EdgeInsets {
+                bottom: 300,
+                ..Default::default()
+            },
+        };
+
+        assert_eq!(insets.after_padding(EdgeInsets::default()), insets);
+        assert_eq!(
+            insets.after_padding(insets.safe_area),
+            WindowInsets {
+                safe_area: EdgeInsets::default(),
+                ime: EdgeInsets {
+                    bottom: 266,
+                    ..Default::default()
+                },
+            },
+        );
+    }
+}
 
 pub struct CommonWindow<N> {
     pub(crate) title: Box<dyn Signal<Value = String>>,
@@ -43,8 +98,8 @@ pub trait Window: Component + Sized + 'static {
         height: f32,
     ) -> Self;
 
-    /// Allows mobile content to extend under the system bars. Read
-    /// [`WINDOW_INSETS`] to inset interactive elements as needed.
+    /// Allows the window's direct content to extend under the system bars.
+    /// Read [`CONTENT_INSETS`] to inset interactive elements as needed.
     fn edge_to_edge(self, enabled: bool) -> Self;
 
     /// Intercepts a user-initiated close on desktop windows. Return `true` to
