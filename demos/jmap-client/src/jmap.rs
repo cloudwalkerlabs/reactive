@@ -16,6 +16,7 @@ use crate::{Folder, MessageId, Summary, config::ConnectionConfig};
 const CORE: &str = "urn:ietf:params:jmap:core";
 const MAIL: &str = "urn:ietf:params:jmap:mail";
 const PAGE_SIZE: usize = 30;
+const MAX_BODY_VALUE_BYTES: usize = 64 * 1024;
 const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -226,6 +227,8 @@ struct Query {
 struct Get<T> {
     account_id: String,
     list: Vec<T>,
+    #[serde(default)]
+    not_found: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -236,6 +239,57 @@ struct Email {
     subject: Option<String>,
     received_at: String,
     preview: String,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Detail {
+    pub subject: String,
+    pub sender: String,
+    pub recipients: String,
+    pub date: String,
+    pub body: Option<MessageBody>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct MessageBody {
+    pub text: String,
+    pub truncated: bool,
+    pub incomplete: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FullEmail {
+    id: String,
+    from: Option<Vec<Address>>,
+    to: Option<Vec<Address>>,
+    cc: Option<Vec<Address>>,
+    subject: Option<String>,
+    received_at: String,
+    #[serde(default)]
+    text_body: Vec<BodyPart>,
+    #[serde(default)]
+    html_body: Vec<BodyPart>,
+    #[serde(default)]
+    body_values: HashMap<String, BodyValue>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BodyPart {
+    part_id: Option<String>,
+    #[serde(rename = "type")]
+    media_type: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BodyValue {
+    value: Option<String>,
+    #[serde(default)]
+    is_encoding_problem: bool,
+    #[serde(default)]
+    is_truncated: bool,
 }
 
 #[derive(Deserialize)]
@@ -339,6 +393,34 @@ impl Reader {
             Ok(())
         } else {
             Err(Error::Response)
+        }
+    }
+
+    pub async fn detail(&self, id: &str) -> Result<Option<Detail>, Error> {
+        let reply: Get<FullEmail> = self
+            .call(
+                "Email/get",
+                json!({
+                    "accountId": self.account,
+                    "ids": [id],
+                    "properties": ["id", "from", "to", "cc", "subject", "receivedAt",
+                                   "textBody", "htmlBody", "bodyValues"],
+                    "bodyProperties": ["partId", "type"],
+                    "fetchTextBodyValues": true,
+                    "fetchHTMLBodyValues": true,
+                    "maxBodyValueBytes": MAX_BODY_VALUE_BYTES,
+                }),
+            )
+            .await?;
+        self.decode_detail(id, reply)
+    }
+
+    fn decode_detail(&self, id: &str, reply: Get<FullEmail>) -> Result<Option<Detail>, Error> {
+        self.check_account(&reply.account_id)?;
+        match (reply.list.len(), reply.not_found.as_slice()) {
+            (0, [missing]) if missing == id => Ok(None),
+            (1, []) if reply.list[0].id == id => Ok(reply.list.into_iter().next().map(full_detail)),
+            _ => Err(Error::Response),
         }
     }
 
@@ -448,39 +530,105 @@ fn readable_folders(mut mailboxes: Vec<Mailbox>) -> Vec<Folder> {
         .collect()
 }
 
-fn summary(email: Email) -> Summary {
-    let sender = email
-        .from
+fn subject(value: Option<String>) -> String {
+    value
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| "(No subject)".into())
+}
+
+fn addresses(values: Option<Vec<Address>>, include_email: bool) -> String {
+    values
         .unwrap_or_default()
         .into_iter()
-        .map(|address| {
-            address
-                .name
-                .filter(|name| !name.trim().is_empty())
-                .unwrap_or(address.email)
-        })
+        .map(
+            |address| match address.name.filter(|name| !name.trim().is_empty()) {
+                Some(name) if include_email => format!("{name} <{}>", address.email),
+                Some(name) => name,
+                None => address.email,
+            },
+        )
         .collect::<Vec<_>>()
-        .join(", ");
-    let date = email
-        .received_at
-        .split('T')
-        .next()
-        .unwrap_or_default()
-        .to_owned();
+        .join(", ")
+}
+
+fn sender(values: Option<Vec<Address>>, include_email: bool) -> String {
+    let sender = addresses(values, include_email);
+    if sender.is_empty() {
+        "Unknown sender".into()
+    } else {
+        sender
+    }
+}
+
+fn summary(email: Email) -> Summary {
     Summary {
         id: MessageId::Online(email.id),
-        sender: if sender.is_empty() {
-            "Unknown sender".into()
-        } else {
-            sender
-        },
-        subject: email
-            .subject
-            .filter(|value| !value.trim().is_empty())
-            .unwrap_or_else(|| "(No subject)".into()),
-        date,
+        sender: sender(email.from, false),
+        subject: subject(email.subject),
+        date: email
+            .received_at
+            .split('T')
+            .next()
+            .unwrap_or_default()
+            .to_owned(),
         preview: email.preview,
     }
+}
+
+fn full_detail(email: FullEmail) -> Detail {
+    let body = message_body(&email.text_body, &email.body_values)
+        .or_else(|| message_body(&email.html_body, &email.body_values));
+    let recipients = [
+        ("To", addresses(email.to, true)),
+        ("Cc", addresses(email.cc, true)),
+    ]
+    .into_iter()
+    .filter(|(_, addresses)| !addresses.is_empty())
+    .map(|(label, addresses)| format!("{label} {addresses}"))
+    .collect::<Vec<_>>()
+    .join("\n");
+    Detail {
+        subject: subject(email.subject),
+        sender: sender(email.from, true),
+        recipients,
+        date: email.received_at,
+        body,
+    }
+}
+
+fn message_body(parts: &[BodyPart], values: &HashMap<String, BodyValue>) -> Option<MessageBody> {
+    let mut text = Vec::new();
+    let mut truncated = false;
+    let mut incomplete = false;
+    for part in parts {
+        let html = part.media_type.eq_ignore_ascii_case("text/html");
+        if !html && !part.media_type.eq_ignore_ascii_case("text/plain") {
+            continue;
+        }
+        let Some(value) = part.part_id.as_ref().and_then(|id| values.get(id)) else {
+            incomplete = true;
+            continue;
+        };
+        truncated |= value.is_truncated;
+        incomplete |= value.is_encoding_problem;
+        let Some(content) = &value.value else {
+            incomplete = true;
+            continue;
+        };
+        let content = if html {
+            crate::body::html_text(content)
+        } else {
+            content.replace("\r\n", "\n").replace('\r', "\n")
+        };
+        if !content.trim().is_empty() {
+            text.push(content);
+        }
+    }
+    (!text.is_empty()).then(|| MessageBody {
+        text: text.join("\n\n"),
+        truncated,
+        incomplete,
+    })
 }
 
 #[cfg(test)]
@@ -597,6 +745,110 @@ mod tests {
                 ])),
                 "Email/get"
             ),
+            Err(Error::Response)
+        );
+    }
+
+    fn email_detail(value: Value) -> Detail {
+        let mut email = json!({
+            "id": "message",
+            "from": [{"name":"Mara Chen", "email":"mara@example.test"}],
+            "to": [{"email":"reader@example.test"}],
+            "cc": [{"name":"Team", "email":"team@example.test"}],
+            "subject": "Field notes",
+            "receivedAt": "2026-12-09T00:00:00Z"
+        });
+        for (key, value) in value.as_object().unwrap() {
+            email[key] = value.clone();
+        }
+        Reader::fixture()
+            .decode_detail(
+                "message",
+                serde_json::from_value(json!({
+                    "accountId":"fixture", "list":[email], "notFound":[]
+                }))
+                .unwrap(),
+            )
+            .unwrap()
+            .unwrap()
+    }
+
+    #[test]
+    fn detail_uses_the_text_preferred_representation_in_server_part_order() {
+        let detail = email_detail(json!({
+            "textBody": [
+                {"partId":"z", "type":"text/plain"},
+                {"partId":"b", "type":"text/html"},
+                {"partId":"image", "type":"image/jpeg"},
+                {"partId":"a", "type":"text/plain"}
+            ],
+            "htmlBody": [{"partId":"alt", "type":"text/html"}],
+            "bodyValues": {
+                "a":{"value":"Third"},
+                "alt":{"value":"<p>Alternative</p>"},
+                "b":{"value":"<p>Second &amp; last HTML part.</p>"},
+                "z":{"value":"First\r\nPlain"}
+            }
+        }));
+        assert_eq!(detail.sender, "Mara Chen <mara@example.test>");
+        assert_eq!(
+            detail.recipients,
+            "To reader@example.test\nCc Team <team@example.test>"
+        );
+        assert_eq!(
+            detail.body.unwrap().text,
+            "First\nPlain\n\nSecond & last HTML part.\n\nThird"
+        );
+    }
+
+    #[test]
+    fn html_only_body_extracts_text_and_reports_truncation_and_missing_parts() {
+        let body = email_detail(json!({
+            "htmlBody": [
+                {"partId":"html", "type":"text/html"},
+                {"partId":"missing", "type":"text/html"},
+                {"partId":"encoding", "type":"text/html"}
+            ],
+            "bodyValues": {
+                "html":{"value": "<head><style>secret</style></head><p>Hello <a href='https://example.test/link'>field team</a>!<br>News &amp; notes <img src='https://example.test/pixel'><script>hidden()</script></p><div hidden>hidden</div><p>Next paragraph", "isTruncated":true},
+                "encoding":{"isEncodingProblem":true}
+            }
+        })).body.unwrap();
+        assert_eq!(
+            body.text,
+            "Hello field team!\nNews & notes\n\nNext paragraph"
+        );
+        assert!(body.truncated);
+        assert!(body.incomplete);
+
+        assert_eq!(
+            email_detail(json!({
+                "textBody":[{"partId":"missing","type":"text/plain"}]
+            }))
+            .body,
+            None
+        );
+    }
+
+    #[test]
+    fn detail_distinguishes_not_found_from_an_invalid_reply() {
+        let reader = Reader::fixture();
+        let reply = |account, missing| {
+            serde_json::from_value(json!({
+                "accountId": account, "list":[], "notFound":missing
+            }))
+            .unwrap()
+        };
+        assert_eq!(
+            reader.decode_detail("message", reply("fixture", ["message"])),
+            Ok(None)
+        );
+        assert_eq!(
+            reader.decode_detail("message", reply("fixture", ["other"])),
+            Err(Error::Response)
+        );
+        assert_eq!(
+            reader.decode_detail("message", reply("other", ["message"])),
             Err(Error::Response)
         );
     }
