@@ -4,6 +4,7 @@
 - [Getting Started](./getting-started.md): `cargo reactive`, the `reactive` crate, app configuration
 - [Upgrading an ejected native project](./native-project-upgrades.md): ownership model for Android, iOS, and CMake desktop hosts
 - [Architecture Principles](./architecture-principles.md)
+- [Read-only JMAP client implementation plan](./jmap-client-plan.md)
 - [Shared Taffy Layout and Grid](./taffy-grid.md) — design and implementation handoff
 - [Reactive Theme Provider](./theme-provider-handoff.md) — reactive `ThemeProvider`, tokens, stock-control defaults, and visual verification handoff
 - [Android Backend (View system)](./android.md)
