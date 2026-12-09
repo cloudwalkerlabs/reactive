@@ -1,8 +1,8 @@
 # Reactive Documentation Demos
 
-This directory is a **standalone Cargo workspace** (not a member of the root repository workspace) containing five progressive demo apps that accompany the [Reactive User Manual](../docs/manual/README.md).
+This directory is a **standalone Cargo workspace** (not a member of the root repository workspace) containing five progressive demo apps that accompany the [Reactive User Manual](../docs/manual/README.md), plus a fixture-driven mail reader.
 
-For now, `[workspace.dependencies]` in `demos/Cargo.toml` points to `../reactive` via a local `path` dependency. Once `reactive` is published to crates.io, switching all five demos over is a one-line change in `demos/Cargo.toml`.
+For now, `[workspace.dependencies]` in `demos/Cargo.toml` points to `../reactive` via a local `path` dependency. Once `reactive` is published to crates.io, switching the demos over is a one-line change in `demos/Cargo.toml`.
 
 ## The Progression
 
@@ -35,3 +35,26 @@ cargo test -p notes-demo
 cargo reactive run --target ios -p endless-feed-demo
 cargo reactive run --target android -p endless-feed-demo
 ```
+
+## JMAP Mail
+
+[JMAP Mail](jmap-client/src/lib.rs) is the fixture-driven first milestone of the
+[read-only JMAP client](../docs/jmap-client-plan.md). Choose **Open sample mailbox**
+to browse the inbox, open individual messages, and try the folder picker. The Inbox
+starts with 12 messages. Scroll to **Load more messages** to reveal the next page.
+Archive has six sample messages and Drafts is empty.
+
+The setup form accepts a sample HTTPS Session URL and masked token as a local UI
+check. Use dummy values. All mail and settings are kept in memory, and the demo makes
+no network requests.
+
+Run from inside the `demos/` directory.
+
+```bash
+cargo run -p jmap-client
+cargo reactive run --target ios -p jmap-client
+cargo reactive run --target android -p jmap-client
+cargo test -p jmap-client
+```
+
+See the [gap log](jmap-client/gaps.md) for backend behavior and native coverage.
