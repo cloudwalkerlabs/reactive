@@ -48,6 +48,14 @@ impl StackState {
 
 impl ViewGroupLayout for StackState {
     fn measure(&self, width_spec: i32, height_spec: i32) -> (i32, i32) {
+        if measure_spec::mode(width_spec) == measure_spec::EXACTLY
+            && measure_spec::mode(height_spec) == measure_spec::EXACTLY
+        {
+            return (
+                measure_spec::size(width_spec),
+                measure_spec::size(height_spec),
+            );
+        }
         let limit = |spec: i32| match measure_spec::mode(spec) {
             measure_spec::UNSPECIFIED => None,
             _ => Some(measure_spec::size(spec) as f32 / self.density),

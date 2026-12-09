@@ -69,6 +69,10 @@ pub trait ViewGroupLayout: Any {
     /// `onLayout`: positions the children within a `width` × `height` box,
     /// e.g. through [`measure_view`] and [`layout_view`].
     fn layout(&self, width: i32, height: i32);
+
+    /// Called from `View.requestLayout()` when this layout or any descendant
+    /// is invalidated. Must not re-entrantly borrow layout state.
+    fn invalidate(&self) {}
 }
 
 /// Creates a `ReactiveLayout` with no layout attached yet. Until one is
@@ -116,6 +120,7 @@ pub(crate) fn register_natives(env: &mut JNIEnv) {
         &[
             ("nativeMeasure", "(JII)J", native_measure as *mut c_void),
             ("nativeLayout", "(JII)V", native_layout as *mut c_void),
+            ("nativeInvalidate", "(J)V", native_invalidate as *mut c_void),
         ],
     );
 }
@@ -145,6 +150,10 @@ extern "system" fn native_layout(
     height: jint,
 ) {
     unsafe { layout_from_handle(handle) }.layout(width, height);
+}
+
+extern "system" fn native_invalidate(_env: JNIEnv, _class: JClass, handle: jlong) {
+    unsafe { layout_from_handle(handle) }.invalidate();
 }
 
 /// `View.MeasureSpec`.

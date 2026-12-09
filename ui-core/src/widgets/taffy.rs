@@ -87,7 +87,6 @@ impl<N: 'static> FlexTaffyContainer<N> {
                 let child = &mut self.children[index];
                 child.view = view;
                 child.modifier = modifier;
-                child.cache.clear();
                 index
             }
 
@@ -107,6 +106,7 @@ impl<N: 'static> FlexTaffyContainer<N> {
                 index
             }
         };
+        self.clear_cache();
 
         self.children.get(index + 1).map(|next| next.view.clone())
     }
@@ -115,11 +115,16 @@ impl<N: 'static> FlexTaffyContainer<N> {
     where
         N: PartialEq,
     {
-        self.children
+        let removed = self
+            .children
             .iter()
             .position(|child| &child.view == view)
             .map(|index| self.children.remove(index))
-            .is_some()
+            .is_some();
+        if removed {
+            self.clear_cache();
+        }
+        removed
     }
 
     pub fn set_root(&mut self, view: N, modifier: Modifier, component_id: ComponentId) {
@@ -184,7 +189,20 @@ impl<N: 'static> FlexTaffyContainer<N> {
         axis: RequestedAxis,
     ) -> LayoutOutput {
         self.clear_cache();
-        compute_flexbox_layout(
+        self.compute_layout_cached(run_mode, known_dimensions, available_space, axis)
+    }
+
+    /// Computes layout while reusing Taffy's per-node measurement cache.
+    /// Callers must call [`Self::clear_cache`] whenever a child's intrinsic
+    /// size or modifier may have changed.
+    pub fn compute_layout_cached(
+        &mut self,
+        run_mode: RunMode,
+        known_dimensions: Size<Option<f32>>,
+        available_space: Size<AvailableSpace>,
+        axis: RequestedAxis,
+    ) -> LayoutOutput {
+        compute_cached_layout(
             self,
             ROOT_ID,
             LayoutInput {
@@ -196,6 +214,7 @@ impl<N: 'static> FlexTaffyContainer<N> {
                 available_space,
                 vertical_margins_are_collapsible: Line::FALSE,
             },
+            |tree, node_id, inputs| compute_flexbox_layout(tree, node_id, inputs),
         )
     }
 
@@ -210,8 +229,18 @@ impl<N: 'static> FlexTaffyContainer<N> {
         known_dimensions: Size<Option<f32>>,
         available_space: Size<AvailableSpace>,
     ) -> Size<f32> {
+        self.clear_cache();
+        self.measure_as_leaf_cached(known_dimensions, available_space)
+    }
+
+    /// Like [`Self::measure_as_leaf`], but reuses Taffy's measurement cache.
+    pub fn measure_as_leaf_cached(
+        &mut self,
+        known_dimensions: Size<Option<f32>>,
+        available_space: Size<AvailableSpace>,
+    ) -> Size<f32> {
         let inset = self.root_padding();
-        let output = self.compute_layout(
+        let output = self.compute_layout_cached(
             RunMode::ComputeSize,
             known_dimensions,
             Size {
@@ -452,5 +481,52 @@ mod tests {
         tick();
         assert_eq!(invalidated.get(), 1);
         assert_eq!(layout(&mut tree), 60.0);
+    }
+
+    #[test]
+    fn compute_layout_cached_reuses_measurements_until_cleared() {
+        let scope = ReactiveScope::new();
+        let root = SetupContext::new_root(&scope);
+        let child = root.new_child();
+
+        let calls = Rc::new(Cell::new(0));
+        let mut tree = FlexTaffyContainer::new(scope.clone(), FlexProps::default(), {
+            let calls = Rc::clone(&calls);
+            move |_: &u32, _, _| {
+                calls.set(calls.get() + 1);
+                Size {
+                    width: 80.0,
+                    height: 24.0,
+                }
+            }
+        });
+        tree.set_root(0, Modifier::new(), root.component_id());
+        tree.insert_child(1, Modifier::new(), child.component_id());
+
+        let known = Size {
+            width: Some(200.0),
+            height: None,
+        };
+        let available = Size {
+            width: AvailableSpace::Definite(200.0),
+            height: AvailableSpace::MaxContent,
+        };
+
+        let first =
+            tree.compute_layout_cached(RunMode::ComputeSize, known, available, RequestedAxis::Both);
+        let after_first = calls.get();
+        assert!(after_first > 0);
+        assert_eq!(first.size.height, 24.0);
+
+        // Repeated query with the same inputs hits Taffy's cache without re-measuring.
+        let second =
+            tree.compute_layout_cached(RunMode::ComputeSize, known, available, RequestedAxis::Both);
+        assert_eq!(second.size, first.size);
+        assert_eq!(calls.get(), after_first);
+
+        // Clearing the cache forces re-measurement on the next query.
+        tree.clear_cache();
+        tree.compute_layout_cached(RunMode::ComputeSize, known, available, RequestedAxis::Both);
+        assert!(calls.get() > after_first);
     }
 }
