@@ -4,7 +4,7 @@ use reactive::prelude::*;
 
 use crate::{
     fixtures::{self, SampleFolder, SampleId},
-    jmap::{Cursor, Error, Page, Reader},
+    jmap::{Cursor, Detail, Error, MessageBody, Page, Reader},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,11 +45,29 @@ struct Request {
 }
 
 #[derive(Clone)]
+struct DetailRequest {
+    sequence: u64,
+    reader: Reader,
+    message: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Reading {
+    Idle,
+    Loading,
+    Ready(Rc<Detail>),
+    Removed,
+    Failed(Error),
+}
+
+#[derive(Clone)]
 pub struct Mail {
     pub folders: StoredSignal<Rc<[Folder]>>,
     pub folder: StoredSignal<Option<Folder>>,
     pub rows: StoredSignal<Rc<[Summary]>>,
-    pub selected: StoredSignal<Option<MessageId>>,
+    selected: StoredSignal<Option<MessageId>>,
+    reading: StoredSignal<Reading>,
+    detail_request: StoredSignal<Option<DetailRequest>>,
     pub scroll: ListState,
     pub has_more: StoredSignal<bool>,
     pub loading: StoredSignal<bool>,
@@ -70,6 +88,8 @@ impl Mail {
             folder: ctx.create_signal(None),
             rows: ctx.create_signal(Rc::from([])),
             selected: ctx.create_signal(None),
+            reading: ctx.create_signal(Reading::Idle),
+            detail_request: ctx.create_signal(None),
             scroll: ListState::new(ctx),
             has_more: ctx.create_signal(false),
             loading: ctx.create_signal(false),
@@ -121,7 +141,117 @@ impl Mail {
                 }
             });
         }
+        let resource = ctx.create_resource(
+            mail.detail_request.clone(),
+            |request: Option<DetailRequest>| async move {
+                let request = request?;
+                let sequence = request.sequence;
+                let result = reactive::run_in_background(async move {
+                    request.reader.detail(&request.message).await
+                })
+                .await
+                .unwrap_or(Err(Error::Network))
+                .map(|detail| detail.map(Rc::new));
+                Some((sequence, result))
+            },
+        );
+        {
+            let mail = mail.clone();
+            ctx.create_effect(move |_, _| {
+                if let ResourceState::Ready(Some((sequence, result))) = resource.read() {
+                    mail.finish_detail(sequence, result);
+                }
+            });
+        }
         mail
+    }
+
+    pub fn selected(&self) -> ReadStoredSignal<Option<MessageId>> {
+        self.selected.clone().read_only()
+    }
+
+    pub fn reading(&self) -> ReadStoredSignal<Reading> {
+        self.reading.clone().read_only()
+    }
+
+    pub fn select(&self, message: MessageId) -> bool {
+        if self.suspended.read() {
+            return false;
+        }
+        if self.selected.read().as_ref() != Some(&message) {
+            self.selected.update(Some(message));
+            self.load_detail();
+        }
+        true
+    }
+
+    pub fn clear_selection(&self) {
+        self.detail_request.update(None);
+        self.selected.update_if_changes(None);
+        self.reading.update_if_changes(Reading::Idle);
+    }
+
+    pub fn retry_detail(&self) {
+        if !self.suspended.read() && matches!(self.reading.read(), Reading::Failed(_)) {
+            self.load_detail();
+        }
+    }
+
+    fn load_detail(&self) {
+        match (self.source.read(), self.selected.read()) {
+            (Some(Source::Online(reader)), Some(MessageId::Online(message))) => {
+                self.reading.update_if_changes(Reading::Loading);
+                self.detail_request.update(Some(DetailRequest {
+                    sequence: self.next_sequence(),
+                    reader,
+                    message,
+                }));
+            }
+            (Some(Source::Sample), Some(MessageId::Sample(id))) => {
+                let body = match fixtures::body(id) {
+                    fixtures::Body::Text(text) => Some(MessageBody {
+                        text: text.into(),
+                        truncated: false,
+                        incomplete: false,
+                    }),
+                    fixtures::Body::Unavailable => None,
+                    fixtures::Body::Removed => {
+                        self.reading.update(Reading::Removed);
+                        return;
+                    }
+                };
+                if let Some(row) = self
+                    .rows
+                    .read()
+                    .iter()
+                    .find(|row| row.id == MessageId::Sample(id))
+                {
+                    self.reading.update(Reading::Ready(Rc::new(Detail {
+                        subject: row.subject.clone(),
+                        sender: row.sender.clone(),
+                        recipients: "To Sample Reader".into(),
+                        date: row.date.clone(),
+                        body,
+                    })));
+                }
+            }
+            _ => self.reading.update_if_changes(Reading::Idle),
+        }
+    }
+
+    fn finish_detail(&self, sequence: u64, result: Result<Option<Rc<Detail>>, Error>) {
+        if self
+            .detail_request
+            .read()
+            .is_some_and(|request| request.sequence == sequence)
+        {
+            self.detail_request.update(None);
+            self.reading.update(match result {
+                Ok(Some(detail)) => Reading::Ready(detail),
+                Ok(None) => Reading::Removed,
+                Err(error) => Reading::Failed(error),
+            });
+        }
     }
 
     pub fn open_sample(&self) {
@@ -161,7 +291,7 @@ impl Mail {
         }
         self.reset_page();
         self.folder.update(Some(folder));
-        self.selected.update_if_changes(None);
+        self.clear_selection();
         self.scroll.scroll_to(0, ScrollAlign::Start, false);
         self.refresh();
     }
@@ -191,7 +321,12 @@ impl Mail {
                 self.replace(replacement.into(), anchor);
                 self.has_more.update_if_changes(more);
             }
-            Some(Source::Online(reader)) => self.fetch(reader, None, anchor),
+            Some(Source::Online(reader)) => {
+                if self.reading.read() == Reading::Loading {
+                    self.load_detail();
+                }
+                self.fetch(reader, None, anchor);
+            }
             None => {}
         }
     }
@@ -227,12 +362,17 @@ impl Mail {
             .find(|sample| sample.id() == folder.id)
     }
 
+    fn next_sequence(&self) -> u64 {
+        let id = self.sequence.get() + 1;
+        self.sequence.set(id);
+        id
+    }
+
     fn fetch(&self, reader: Reader, cursor: Option<Cursor>, anchor: Option<MessageId>) {
         let Some(folder) = self.folder.read() else {
             return;
         };
-        let id = self.sequence.get() + 1;
-        self.sequence.set(id);
+        let id = self.next_sequence();
         self.loading.update_if_changes(true);
         self.error.update_if_changes(None);
         self.request.update(Some(Request {
@@ -312,16 +452,19 @@ impl Mail {
         self.suspended.update_if_changes(suspended);
         if suspended {
             self.request.update(None);
+            self.detail_request.update(None);
             self.loading.update_if_changes(false);
+        } else if self.reading.read() == Reading::Loading && self.detail_request.read().is_none() {
+            self.load_detail();
         }
     }
 
     pub fn reset(&self) {
-        self.suspend(false);
+        self.clear_selection();
+        self.suspended.update_if_changes(false);
         self.source.update(None);
         self.folders.update(Rc::from([]));
         self.folder.update(None);
-        self.selected.update_if_changes(None);
         self.reset_page();
         self.scroll.scroll_to(0, ScrollAlign::Start, false);
     }
@@ -340,7 +483,7 @@ mod tests {
         mail.load_more();
         let rows = mail.rows.read();
         let selected = rows[16].id.clone();
-        mail.selected.update(Some(selected.clone()));
+        assert!(mail.select(selected.clone()));
         mail.refresh();
         assert_eq!(mail.rows.read(), rows);
         assert_eq!(mail.selected.read(), Some(selected));
@@ -350,6 +493,55 @@ mod tests {
         assert_eq!(mail.selected.read(), None);
         mail.reset();
         assert!(mail.folder.read().is_none());
+    }
+
+    #[test]
+    fn detail_requests_are_scoped_to_selection_refresh_and_connection() {
+        let scope = ReactiveScope::new();
+        let mail = Mail::new(&SetupContext::new_root(&scope));
+        let inbox = Folder {
+            id: "inbox".into(),
+            name: "Inbox".into(),
+            inbox: true,
+        };
+        let archive = Folder {
+            id: "archive".into(),
+            name: "Archive".into(),
+            inbox: false,
+        };
+        mail.open_online(Reader::fixture(), vec![inbox, archive.clone()]);
+
+        mail.select(MessageId::Online("first".into()));
+        let first = mail.detail_request.read().unwrap().sequence;
+        mail.select(MessageId::Online("second".into()));
+        let second = mail.detail_request.read().unwrap().sequence;
+        mail.finish_detail(first, Ok(None));
+        assert_eq!(mail.reading.read(), Reading::Loading);
+
+        mail.refresh();
+        let refreshed = mail.detail_request.read().unwrap().sequence;
+        mail.finish_detail(second, Ok(None));
+        assert_eq!(mail.reading.read(), Reading::Loading);
+        mail.finish_detail(refreshed, Err(Error::Network));
+        assert_eq!(mail.reading.read(), Reading::Failed(Error::Network));
+
+        mail.retry_detail();
+        let retry = mail.detail_request.read().unwrap().sequence;
+        mail.suspend(true);
+        mail.finish_detail(retry, Ok(None));
+        assert_eq!(mail.reading.read(), Reading::Loading);
+        mail.suspend(false);
+        let resumed = mail.detail_request.read().unwrap().sequence;
+        assert_ne!(retry, resumed);
+        mail.choose_folder(archive);
+        mail.finish_detail(resumed, Ok(None));
+        assert_eq!(mail.reading.read(), Reading::Idle);
+
+        mail.select(MessageId::Online("third".into()));
+        let disconnected = mail.detail_request.read().unwrap().sequence;
+        mail.reset();
+        mail.finish_detail(disconnected, Ok(None));
+        assert_eq!(mail.reading.read(), Reading::Idle);
     }
 
     #[test]

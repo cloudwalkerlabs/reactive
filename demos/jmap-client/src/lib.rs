@@ -2,6 +2,7 @@ use reactive::core::ContextKey;
 use reactive::prelude::*;
 
 mod account;
+mod body;
 mod config;
 mod fixtures;
 mod jmap;
@@ -110,7 +111,7 @@ fn wide_mail(app: App, width: StoredSignal<usize>) -> Flex {
         let mail = mail.clone();
         move |_| {
             panes::messages(mail.clone(), None, move |id| {
-                mail.selected.update_if_changes(Some(id));
+                mail.select(id);
             })
             .modifier(Modifier::new().width(MESSAGES_WIDTH))
         }
@@ -136,15 +137,15 @@ enum Route {
 
 fn narrow_mail(ctx: &mut SetupContext, app: App, modifier: Modifier) {
     let nav = NavStack::new(ctx, Route::Messages);
-    if app.mail.selected.read().is_some() {
+    if app.mail.selected().read().is_some() {
         nav.push(Route::Reader);
     }
     let routes = nav.routes();
-    let selected = app.mail.selected.clone();
+    let mail = app.mail.clone();
     ctx.create_effect(move |_, previous: Option<bool>| {
         let detail = routes.read().len() > 1;
         if previous == Some(true) && !detail {
-            selected.update_if_changes(None);
+            mail.clear_selection();
         }
         detail
     });
@@ -164,8 +165,7 @@ fn narrow_mail(ctx: &mut SetupContext, app: App, modifier: Modifier) {
                     mail.clone(),
                     Some(drawer.clone()),
                     move |id| {
-                        if !nav.can_pop().read() {
-                            mail.selected.update_if_changes(Some(id));
+                        if !nav.can_pop().read() && mail.select(id) {
                             nav.push(Route::Reader);
                         }
                     },
