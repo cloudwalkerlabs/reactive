@@ -1,14 +1,16 @@
 use std::rc::Rc;
 
+use super::{MessageId, Summary};
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum Folder {
+pub enum SampleFolder {
     #[default]
     Inbox,
     Archive,
     Drafts,
 }
 
-impl Folder {
+impl SampleFolder {
     pub const ALL: [Self; 3] = [Self::Inbox, Self::Archive, Self::Drafts];
 
     pub fn name(self) -> &'static str {
@@ -16,6 +18,14 @@ impl Folder {
             Self::Inbox => "Inbox",
             Self::Archive => "Archive",
             Self::Drafts => "Drafts",
+        }
+    }
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Inbox => "inbox",
+            Self::Archive => "archive",
+            Self::Drafts => "drafts",
         }
     }
 
@@ -29,18 +39,9 @@ impl Folder {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct MessageId {
-    folder: Folder,
+pub struct SampleId {
+    folder: SampleFolder,
     index: usize,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Summary {
-    pub id: MessageId,
-    pub sender: &'static str,
-    pub subject: &'static str,
-    pub date: String,
-    pub preview: &'static str,
 }
 
 pub enum Body {
@@ -90,30 +91,35 @@ const NOTES: [(&str, &str, &str, &str); 6] = [
     ),
 ];
 
-pub fn page(folder: Folder, offset: usize) -> (Rc<[Summary]>, bool) {
+pub fn page(folder: SampleFolder, offset: usize) -> (Rc<[Summary]>, bool) {
     let end = offset.saturating_add(PAGE_SIZE).min(folder.len());
     let rows = (offset..end)
         .map(move |index| {
             let (sender, subject, preview, _) = NOTES[index % NOTES.len()];
-            let index_date = index + if folder == Folder::Archive { 21 } else { 0 };
+            let index_date = index
+                + if folder == SampleFolder::Archive {
+                    21
+                } else {
+                    0
+                };
             let date = if index_date < 18 {
                 format!("Jun {}", 18 - index_date)
             } else {
                 format!("May {}", 49 - index_date)
             };
             Summary {
-                id: MessageId { folder, index },
-                sender,
-                subject,
+                id: MessageId::Sample(SampleId { folder, index }),
+                sender: sender.into(),
+                subject: subject.into(),
                 date,
-                preview,
+                preview: preview.into(),
             }
         })
         .collect();
     (rows, end < folder.len())
 }
 
-pub fn body(id: MessageId) -> Body {
+pub fn body(id: SampleId) -> Body {
     match id.index % NOTES.len() {
         4 => Body::Unavailable,
         5 => Body::Removed,
@@ -127,11 +133,11 @@ mod tests {
 
     #[test]
     fn inbox_pages_have_stable_unique_ids_and_a_short_tail() {
-        let (first, more) = page(Folder::Inbox, 0);
+        let (first, more) = page(SampleFolder::Inbox, 0);
         assert!(more);
-        let (second, more) = page(Folder::Inbox, first.len());
+        let (second, more) = page(SampleFolder::Inbox, first.len());
         assert!(more);
-        let (last, more) = page(Folder::Inbox, first.len() + second.len());
+        let (last, more) = page(SampleFolder::Inbox, first.len() + second.len());
         assert!(!more);
         assert_eq!(last.len(), 8);
         for (index, row) in first
@@ -140,10 +146,16 @@ mod tests {
             .chain(last.iter())
             .enumerate()
         {
-            assert_eq!(row.id.index, index);
+            assert_eq!(
+                row.id,
+                MessageId::Sample(SampleId {
+                    folder: SampleFolder::Inbox,
+                    index
+                })
+            );
         }
-        assert_eq!(page(Folder::Inbox, 0).0[0].id, first[0].id);
-        assert_ne!(page(Folder::Archive, 0).0[0].id, first[0].id);
-        assert!(page(Folder::Drafts, 0).0.is_empty());
+        assert_eq!(page(SampleFolder::Inbox, 0).0[0].id, first[0].id);
+        assert_ne!(page(SampleFolder::Archive, 0).0[0].id, first[0].id);
+        assert!(page(SampleFolder::Drafts, 0).0.is_empty());
     }
 }

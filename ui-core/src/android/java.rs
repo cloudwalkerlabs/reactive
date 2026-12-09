@@ -161,6 +161,20 @@ impl JavaObject {
         Some(result)
     }
 
+    /// Calls a Java method returning a nullable String.
+    pub fn try_call_string(&self, name: &str) -> Result<Option<String>> {
+        let object = self.try_call(name, "()Ljava/lang/String;", &[])?.l()?;
+        if object.is_null() {
+            return Ok(None);
+        }
+        let mut env = env();
+        let string = jni::objects::JString::from(object);
+        let result = env.get_string(&string).map(String::from);
+        let result = clear_exception(&env, result);
+        let _ = env.delete_local_ref(string);
+        result.map(Some)
+    }
+
     pub fn set_long_field(&self, name: &str, value: i64) {
         let mut env = env();
         let result = env.set_field(self.as_obj(), name, "J", JValue::Long(value));
