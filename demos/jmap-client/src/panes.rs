@@ -274,7 +274,11 @@ fn message_row(
     }))
 }
 
-pub fn reader(mail: Mail, nav: Option<NavStack<Route>>) -> Flex {
+pub fn reader(
+    mail: Mail,
+    nav: Option<NavStack<Route>>,
+    viewport: Option<StoredSignal<usize>>,
+) -> Flex {
     let mut pane = column(0);
     if let Some(nav) = nav.filter(|_| !cfg!(target_os = "ios")) {
         pane = pane.with_child(move |_| {
@@ -298,7 +302,7 @@ pub fn reader(mail: Mail, nav: Option<NavStack<Route>>) -> Flex {
                     let selection = selection.clone();
                     move || selection.read().is_some()
                 },
-                move || Box::new(detail(selection.clone())),
+                move || Box::new(detail(selection.clone(), viewport.clone())),
                 || {
                     Box::new(
                         column(8)
@@ -313,9 +317,19 @@ pub fn reader(mail: Mail, nav: Option<NavStack<Route>>) -> Flex {
     })
 }
 
-fn detail(selection: ReadStoredSignal<Option<Summary>>) -> Flex {
+fn detail(
+    selection: ReadStoredSignal<Option<Summary>>,
+    viewport: Option<StoredSignal<usize>>,
+) -> Flex {
+    const PADDING: usize = 24;
+    let modifier = Modifier::new().paddings(EdgeInsets::all(PADDING));
+    let modifier = if let Some(viewport) = viewport.clone() {
+        modifier.width(move || reader_width(viewport.read()))
+    } else {
+        modifier
+    };
     column(13)
-        .modifier(Modifier::new().paddings(EdgeInsets::all(24)))
+        .modifier(modifier)
         .with_child({
             let selection = selection.clone();
             move |_| {
@@ -345,7 +359,7 @@ fn detail(selection: ReadStoredSignal<Option<Summary>>) -> Flex {
         })
         .with_child(|_| Divider::new(DividerOrientation::Horizontal))
         .with_child(move |_| {
-            Label::new(move || {
+            let body = Label::new(move || {
                 selection
                     .read()
                     .map(|row| {
@@ -361,6 +375,15 @@ fn detail(selection: ReadStoredSignal<Option<Summary>>) -> Flex {
                         .to_owned()
                     })
                     .unwrap_or_default()
-            })
+            });
+            let body = body.max_lines(None.into_signal());
+            if let Some(viewport) = viewport {
+                body.modifier(
+                    Modifier::new()
+                        .width(move || reader_width(viewport.read()).saturating_sub(2 * PADDING)),
+                )
+            } else {
+                body
+            }
         })
 }

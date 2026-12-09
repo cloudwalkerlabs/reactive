@@ -10,7 +10,10 @@ mod viewport;
 use fixtures::{Folder, MessageId, Summary};
 
 const TITLE: &str = "JMAP Mail";
-const WIDE_WIDTH: f32 = 960.0;
+const WIDE_WIDTH: usize = 960;
+const FOLDERS_WIDTH: usize = 208;
+const MESSAGES_WIDTH: usize = 330;
+const DIVIDER_WIDTH: usize = 1;
 
 #[derive(Clone)]
 struct Mail {
@@ -134,25 +137,33 @@ fn setup_view(ctx: &mut SetupContext) {
 }
 
 fn mailbox(ctx: &mut SetupContext, app: App) {
-    let wide = ctx.create_signal(false);
+    let width = ctx.create_signal(0_usize);
     ctx.child(
         column(0)
-            .with_child({
-                let wide = wide.clone();
-                move |_| {
-                    viewport::probe(move |width| {
-                        wide.update_if_changes(width >= WIDE_WIDTH);
-                    })
+            .surface_style(
+                SurfaceStyle {
+                    background: Some(Color::Background),
+                    ..Default::default()
                 }
+                .into_signal(),
+            )
+            .with_child({
+                let width = width.clone();
+                move |_| viewport::probe(move |measured| width.update_if_changes(measured as usize))
             })
             .with_child(move |layout| {
                 let fill = fill(&layout);
                 Show::new(
-                    move || wide.read(),
+                    {
+                        let width = width.clone();
+                        move || width.read() >= WIDE_WIDTH
+                    },
                     {
                         let app = app.clone();
                         let fill = fill.clone();
-                        move || Box::new(wide_mail(app.clone()).modifier(fill.clone()))
+                        move || {
+                            Box::new(wide_mail(app.clone(), width.clone()).modifier(fill.clone()))
+                        }
                     },
                     move || {
                         let app = app.clone();
@@ -164,7 +175,7 @@ fn mailbox(ctx: &mut SetupContext, app: App) {
     );
 }
 
-fn wide_mail(app: App) -> Flex {
+fn wide_mail(app: App, width: StoredSignal<usize>) -> Flex {
     let mail = app.mail;
     Flex::new(
         FlexProps {
@@ -181,22 +192,34 @@ fn wide_mail(app: App) -> Flex {
                 mail.clone(),
                 move |folder| mail.choose_folder(folder),
                 app.connected,
-                Modifier::new().width(208_usize),
+                Modifier::new().width(FOLDERS_WIDTH),
             )
         }
     })
-    .with_child(|_| Divider::new(DividerOrientation::Vertical))
+    .with_child(|_| {
+        Divider::new(DividerOrientation::Vertical).modifier(Modifier::new().width(DIVIDER_WIDTH))
+    })
     .with_child({
         let mail = mail.clone();
         move |_| {
             panes::messages(mail.clone(), None, move |id| {
                 mail.selected.update_if_changes(Some(id));
             })
-            .modifier(Modifier::new().width(330_usize))
+            .modifier(Modifier::new().width(MESSAGES_WIDTH))
         }
     })
-    .with_child(|_| Divider::new(DividerOrientation::Vertical))
-    .with_child(move |layout| panes::reader(mail, None).modifier(fill(&layout)))
+    .with_child(|_| {
+        Divider::new(DividerOrientation::Vertical).modifier(Modifier::new().width(DIVIDER_WIDTH))
+    })
+    .with_child(move |_| {
+        let viewport = width.clone();
+        panes::reader(mail, None, Some(width))
+            .modifier(Modifier::new().width(move || reader_width(viewport.read())))
+    })
+}
+
+fn reader_width(viewport: usize) -> usize {
+    viewport.saturating_sub(FOLDERS_WIDTH + MESSAGES_WIDTH + 2 * DIVIDER_WIDTH)
 }
 
 enum Route {
@@ -234,12 +257,14 @@ fn narrow_mail(ctx: &mut SetupContext, app: App, modifier: Modifier) {
                     mail.clone(),
                     Some(drawer.clone()),
                     move |id| {
-                        mail.selected.update_if_changes(Some(id));
-                        nav.push(Route::Reader);
+                        if !nav.can_pop().read() {
+                            mail.selected.update_if_changes(Some(id));
+                            nav.push(Route::Reader);
+                        }
                     },
                 ))
             }
-            Route::Reader => Box::new(panes::reader(app.mail.clone(), Some(nav.clone()))),
+            Route::Reader => Box::new(panes::reader(app.mail.clone(), Some(nav.clone()), None)),
         })
         .title(|route| match route {
             Route::Messages => TITLE.into(),

@@ -6,7 +6,7 @@ use crate::widgets::{self, NativePressable, NativeView};
 use objc2::rc::Retained;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{NSButton, NSView};
-use objc2_foundation::{NSPoint, NSSize};
+use objc2_foundation::{NSPoint, NSSize, NSString};
 use reactive_core::{Component, SetupContext};
 use std::cell::OnceCell;
 use taffy::Size;
@@ -72,6 +72,7 @@ impl widgets::Pressable for Pressable {
                 let button = PressableButton::alloc(mtm).set_ivars(OnceCell::new());
                 let button: Retained<PressableButton> = unsafe { msg_send![super(button), init] };
                 button.setBordered(false);
+                button.setTitle(&NSString::new());
                 let target = ActionTarget::new(move |_| on_press(), mtm);
                 unsafe {
                     button.setTarget(Some(target.as_object()));
