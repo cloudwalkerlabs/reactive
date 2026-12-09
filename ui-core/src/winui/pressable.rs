@@ -10,7 +10,7 @@ impl widgets::Pressable for Pressable {
         content: impl FnOnce(&mut SetupContext) -> C + 'static,
         on_press: impl Fn() + 'static,
     ) -> Self {
-        let view = <super::button::Button as widgets::Button>::new("", on_press);
+        let view = <super::button::Button as widgets::Button>::new("", on_press).into_native_view();
         NativePressable::from_view(view.bind_setup(move |button, ctx| {
             host_content::<super::platform::WinUI, C>(ctx, content, |child| {
                 super::ignore_error(button.SetContent(&child));

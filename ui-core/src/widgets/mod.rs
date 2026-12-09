@@ -48,6 +48,7 @@ mod taffy_modifier;
 mod taffy_tests;
 mod text_editor;
 pub(crate) mod text_input;
+mod theme;
 mod toggle;
 mod window;
 
@@ -110,6 +111,11 @@ pub use stack::*;
 pub use surface::SurfaceStyle;
 pub use text_editor::*;
 pub use text_input::*;
+pub use theme::{
+    THEME, TextStyle, Theme, ThemeColors, ThemeProvider, ThemeSpacing, ThemeTypography, use_theme,
+};
+#[allow(unused_imports)]
+pub(crate) use theme::{contrasting_foreground, shade_color};
 pub use toggle::Toggle;
 pub use window::*;
 

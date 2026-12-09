@@ -5,6 +5,7 @@
 - [Upgrading an ejected native project](./native-project-upgrades.md): ownership model for Android, iOS, and CMake desktop hosts
 - [Architecture Principles](./architecture-principles.md)
 - [Shared Taffy Layout and Grid](./taffy-grid.md) — design and implementation handoff
+- [Reactive Theme Provider](./theme-provider-handoff.md) — reactive `ThemeProvider`, tokens, stock-control defaults, and visual verification handoff
 - [Android Backend (View system)](./android.md)
 - [Text Editing: Owning Text and Selection](./text-editing-research.md)
 - [List Scroll State](./list-scroll-state.md): design for reading and driving a list's scroll position (not built yet)

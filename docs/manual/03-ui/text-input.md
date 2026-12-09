@@ -120,6 +120,8 @@ editor.set_selection(Selection::caret(0));
 TextInput::new(editor)
     .placeholder("Email address")
     .font_size(16.0)
+    .color(Color::Label.into_signal())
+    .placeholder_color(Color::SecondaryLabel.into_signal())
     .keyboard_type(KeyboardType::Email) // Default | Email | Number | Decimal | Phone | Url
     .single_line(true)
     .return_key(ReturnKey::Next, move || password_focus.request_focus())
@@ -127,6 +129,8 @@ TextInput::new(editor)
     .enabled(true)
     .read_only(false)
 ```
+
+Inside a [`ThemeProvider`](./modifiers-and-styling.md#reactive-theme-provider-theme--themeprovider), unset `color` and `placeholder_color` automatically inherit `theme.colors.text_primary` and `theme.colors.text_secondary` (and paint-only theme updates preserve keyboard focus, selection, and active IME composition).
 
 ### `SecureInput` (Passwords)
 For masked password fields, use `SecureInput`:

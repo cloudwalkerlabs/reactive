@@ -84,10 +84,23 @@ impl crate::widgets::Label for Label {
             &super::VIEW_REGISTRY_KEY,
         )
         .bind(PROP_STRINGVALUE, text)
+        .bind_theme_default("color", |view, ctx, theme| {
+            PROP_COLOR.bind(ctx, view, move || theme.read().colors.text_primary);
+        })
+        .bind_theme_default("font_size", |view, ctx, theme| {
+            PROP_FONT_SIZE
+                .bind_if_changed(ctx, view, move || theme.read().typography.body.font_size);
+        })
+        .bind_theme_default("font_weight", |view, ctx, theme| {
+            PROP_WEIGHT
+                .bind_if_changed(ctx, view, move || theme.read().typography.body.font_weight);
+        })
     }
 
     fn color(self, color: impl Signal<Value = Color> + 'static) -> Self {
-        self.bind(PROP_COLOR, color)
+        self.bind_keyed("color", move |view, ctx| {
+            PROP_COLOR.bind(ctx, view, color);
+        })
     }
 
     fn max_lines(self, lines: impl Signal<Value = Option<usize>> + 'static) -> Self {
@@ -95,11 +108,15 @@ impl crate::widgets::Label for Label {
     }
 
     fn font_weight(self, weight: impl Signal<Value = FontWeight> + 'static) -> Self {
-        self.bind(PROP_WEIGHT, weight)
+        self.bind_keyed("font_weight", move |view, ctx| {
+            PROP_WEIGHT.bind_if_changed(ctx, view, weight);
+        })
     }
 
     fn font_size(self, size: impl Signal<Value = f64> + 'static) -> Self {
-        self.bind(PROP_FONT_SIZE, size)
+        self.bind_keyed("font_size", move |view, ctx| {
+            PROP_FONT_SIZE.bind_if_changed(ctx, view, size);
+        })
     }
 
     fn alignment(self, alignment: impl Signal<Value = TextAlignment> + 'static) -> Self {

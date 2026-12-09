@@ -53,6 +53,22 @@ static PROP_WEIGHT: Prop<Label, gtk4::Label, FontWeight> = Prop::new(|view, weig
     view.set_attributes(Some(&attrs));
 });
 
+fn bind_label_color(
+    view: gtk4::Label,
+    ctx: &mut reactive_core::SetupContext,
+    color: impl Signal<Value = Color> + 'static,
+) {
+    let provider = gtk4::CssProvider::new();
+    #[allow(deprecated)]
+    let style = view.style_context();
+    #[allow(deprecated)]
+    style.add_provider(&provider, gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION);
+    ctx.create_effect(move |_, _| {
+        let value = css_color(color.read());
+        provider.load_from_string(&format!("label {{ color: {value}; }}"));
+    });
+}
+
 impl widgets::Label for Label {
     fn new(text: impl Signal<Value = String> + 'static) -> Self {
         NativeView::from_parts(
@@ -69,19 +85,22 @@ impl widgets::Label for Label {
             &super::VIEW_REGISTRY_KEY,
         )
         .bind(PROP_TEXT, text)
+        .bind_theme_default("color", |view, ctx, theme| {
+            bind_label_color(view, ctx, move || theme.read().colors.text_primary);
+        })
+        .bind_theme_default("font_size", |view, ctx, theme| {
+            PROP_FONT_SIZE
+                .bind_if_changed(ctx, view, move || theme.read().typography.body.font_size);
+        })
+        .bind_theme_default("font_weight", |view, ctx, theme| {
+            PROP_WEIGHT
+                .bind_if_changed(ctx, view, move || theme.read().typography.body.font_weight);
+        })
     }
 
     fn color(self, color: impl Signal<Value = Color> + 'static) -> Self {
-        self.bind_setup(move |view, ctx| {
-            let provider = gtk4::CssProvider::new();
-            #[allow(deprecated)]
-            let style = view.style_context();
-            #[allow(deprecated)]
-            style.add_provider(&provider, gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION);
-            ctx.create_effect(move |_, _| {
-                let value = css_color(color.read());
-                provider.load_from_string(&format!("label {{ color: {value}; }}"));
-            });
+        self.bind_keyed("color", move |view, ctx| {
+            bind_label_color(view, ctx, color);
         })
     }
 
@@ -90,11 +109,15 @@ impl widgets::Label for Label {
     }
 
     fn font_weight(self, weight: impl Signal<Value = FontWeight> + 'static) -> Self {
-        self.bind(PROP_WEIGHT, weight)
+        self.bind_keyed("font_weight", move |view, ctx| {
+            PROP_WEIGHT.bind_if_changed(ctx, view, weight);
+        })
     }
 
     fn font_size(self, size: impl Signal<Value = f64> + 'static) -> Self {
-        self.bind(PROP_FONT_SIZE, size)
+        self.bind_keyed("font_size", move |view, ctx| {
+            PROP_FONT_SIZE.bind_if_changed(ctx, view, size);
+        })
     }
 
     fn alignment(self, alignment: impl Signal<Value = TextAlignment> + 'static) -> Self {

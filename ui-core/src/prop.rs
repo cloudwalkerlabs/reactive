@@ -41,4 +41,24 @@ impl<FrameworkType, Target: 'static, ValueType: 'static> Prop<FrameworkType, Tar
             (self.setter)(&target, signal.read());
         })
     }
+
+    /// Binds `signal` to this prop, skipping the setter when the signal
+    /// re-evaluates to the same value (for example, typography tokens projected
+    /// from a `Theme` during a palette-only switch).
+    pub fn bind_if_changed(
+        self,
+        ctx: &mut SetupContext,
+        target: Target,
+        signal: impl Signal<Value = ValueType> + 'static,
+    ) where
+        ValueType: Clone + PartialEq,
+    {
+        ctx.create_effect(move |_, prev: Option<ValueType>| {
+            let next = signal.read();
+            if prev.as_ref() != Some(&next) {
+                (self.setter)(&target, next.clone());
+            }
+            next
+        });
+    }
 }

@@ -3,6 +3,7 @@ use crate::widgets::WithModifier;
 use crate::widgets::accessibility::NativeAccessibility;
 use crate::widgets::common_modifiers::CommonModifiers;
 use crate::widgets::modifier::Modifier;
+use crate::widgets::theme::{Theme, use_theme};
 use reactive_core::{Component, ComponentId, ContextKey, ReactiveScope, SetupContext, Signal};
 use std::rc::Rc;
 
@@ -13,6 +14,7 @@ pub struct NativeView<BN: 'static, N: 'static> {
     pub(crate) registry_key: &'static ContextKey<Rc<dyn NativeViewRegistry<BN>>>,
     pub(crate) to_base: fn(N) -> BN,
     pub(crate) prop_binders: Vec<Box<dyn FnOnce(N, &mut SetupContext)>>,
+    pub(crate) keyed_binders: Vec<(&'static str, Box<dyn FnOnce(N, &mut SetupContext)>)>,
 }
 
 pub trait NativeViewRegistry<V> {
@@ -33,6 +35,7 @@ where
             registry_key,
             to_base,
             prop_binders,
+            keyed_binders,
         } = self;
 
         let native_view = create(ctx);
@@ -51,6 +54,10 @@ where
         }
 
         for binder in prop_binders {
+            binder(native_view.clone(), ctx);
+        }
+
+        for (_, binder) in keyed_binders {
             binder(native_view.clone(), ctx);
         }
 
@@ -80,6 +87,7 @@ where
             modifier,
             registry_key,
             prop_binders: Vec::new(),
+            keyed_binders: Vec::new(),
         }
     }
 
@@ -96,6 +104,37 @@ where
     pub(crate) fn bind_setup(mut self, setup: impl FnOnce(N, &mut SetupContext) + 'static) -> Self {
         self.prop_binders.push(Box::new(setup));
         self
+    }
+
+    /// Registers a named setup binder, replacing any previous binder registered
+    /// under the same key (such as a theme default).
+    pub(crate) fn bind_keyed(
+        mut self,
+        key: &'static str,
+        setup: impl FnOnce(N, &mut SetupContext) + 'static,
+    ) -> Self {
+        let boxed: Box<dyn FnOnce(N, &mut SetupContext)> = Box::new(setup);
+        if let Some((_, existing)) = self.keyed_binders.iter_mut().find(|(k, _)| *k == key) {
+            *existing = boxed;
+        } else {
+            self.keyed_binders.push((key, boxed));
+        }
+        self
+    }
+
+    /// Registers a named binder that only runs when an enclosing
+    /// [`ThemeProvider`](crate::widgets::ThemeProvider) is present and no
+    /// explicit prop has replaced `key`.
+    pub(crate) fn bind_theme_default(
+        self,
+        key: &'static str,
+        setup: impl FnOnce(N, &mut SetupContext, Rc<dyn Signal<Value = Theme>>) + 'static,
+    ) -> Self {
+        self.bind_keyed(key, move |view, ctx| {
+            if let Some(theme) = use_theme(ctx) {
+                setup(view, ctx, theme);
+            }
+        })
     }
 }
 

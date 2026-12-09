@@ -65,6 +65,13 @@ pub struct MockNode {
     pub progress: Option<usize>,
     pub accessibility: Option<Accessibility>,
     pub editor: Option<TextEditor>,
+    pub color: Option<Color>,
+    pub placeholder_color: Option<Color>,
+    pub font_size: Option<f64>,
+    pub font_weight: Option<FontWeight>,
+    pub button_role: ButtonRole,
+    pub button_accent: Option<Color>,
+    pub layout_invalidations: usize,
     pub children: Vec<(ComponentId, MockView)>,
     on_press: Option<Rc<dyn Fn()>>,
     on_toggle: Option<Rc<dyn Fn(bool)>>,
@@ -94,6 +101,13 @@ impl MockNode {
             progress: None,
             accessibility: None,
             editor: None,
+            color: None,
+            placeholder_color: None,
+            font_size: None,
+            font_weight: None,
+            button_role: ButtonRole::Default,
+            button_accent: None,
+            layout_invalidations: 0,
             children: Vec::new(),
             on_press: None,
             on_toggle: None,
@@ -278,19 +292,48 @@ mock_view_type!(MockLabel);
 
 impl Label for MockLabel {
     fn new(text: impl Signal<Value = String> + 'static) -> Self {
-        Self(NativeView::from_parts(
-            |_| MockView::new(MockKind::Label),
-            |v| v,
-            move |v, _| v.borrow_mut().text = text.read(),
-            Modifier::default(),
-            &VIEW_REGISTRY_KEY,
-        ))
+        Self(
+            NativeView::from_parts(
+                |_| MockView::new(MockKind::Label),
+                |v| v,
+                move |v, _| v.borrow_mut().text = text.read(),
+                Modifier::default(),
+                &VIEW_REGISTRY_KEY,
+            )
+            .bind_theme_default("color", |view, ctx, theme| {
+                ctx.create_effect(move |_, _| {
+                    view.borrow_mut().color = Some(theme.read().colors.text_primary);
+                });
+            })
+            .bind_theme_default("font_size", |view, ctx, theme| {
+                ctx.create_effect(move |_, prev: Option<f64>| {
+                    let size = theme.read().typography.body.font_size;
+                    if prev != Some(size) {
+                        let mut node = view.borrow_mut();
+                        node.font_size = Some(size);
+                        node.layout_invalidations += 1;
+                    }
+                    size
+                });
+            })
+            .bind_theme_default("font_weight", |view, ctx, theme| {
+                ctx.create_effect(move |_, prev: Option<FontWeight>| {
+                    let weight = theme.read().typography.body.font_weight;
+                    if prev != Some(weight) {
+                        let mut node = view.borrow_mut();
+                        node.font_weight = Some(weight);
+                        node.layout_invalidations += 1;
+                    }
+                    weight
+                });
+            }),
+        )
     }
 
     fn color(self, color: impl Signal<Value = Color> + 'static) -> Self {
-        Self(self.0.bind_setup(move |_, ctx| {
+        Self(self.0.bind_keyed("color", move |view, ctx| {
             ctx.create_effect(move |_, _| {
-                let _ = color.read();
+                view.borrow_mut().color = Some(color.read());
             });
         }))
     }
@@ -304,17 +347,29 @@ impl Label for MockLabel {
     }
 
     fn font_size(self, size: impl Signal<Value = f64> + 'static) -> Self {
-        Self(self.0.bind_setup(move |_, ctx| {
-            ctx.create_effect(move |_, _| {
-                let _ = size.read();
+        Self(self.0.bind_keyed("font_size", move |view, ctx| {
+            ctx.create_effect(move |_, prev: Option<f64>| {
+                let next = size.read();
+                if prev != Some(next) {
+                    let mut node = view.borrow_mut();
+                    node.font_size = Some(next);
+                    node.layout_invalidations += 1;
+                }
+                next
             });
         }))
     }
 
     fn font_weight(self, weight: impl Signal<Value = FontWeight> + 'static) -> Self {
-        Self(self.0.bind_setup(move |_, ctx| {
-            ctx.create_effect(move |_, _| {
-                let _ = weight.read();
+        Self(self.0.bind_keyed("font_weight", move |view, ctx| {
+            ctx.create_effect(move |_, prev: Option<FontWeight>| {
+                let next = weight.read();
+                if prev != Some(next) {
+                    let mut node = view.borrow_mut();
+                    node.font_weight = Some(next);
+                    node.layout_invalidations += 1;
+                }
+                next
             });
         }))
     }
@@ -328,33 +383,76 @@ impl Label for MockLabel {
     }
 }
 
-mock_view_type!(MockButton);
+pub struct MockButton {
+    view: NativeView<MockView, MockView>,
+    role: ButtonRole,
+    accent: Option<Box<dyn Signal<Value = Color>>>,
+}
+
+impl WithModifier for MockButton {
+    fn modifier(mut self, modifier: Modifier) -> Self {
+        self.view = self.view.modifier(modifier);
+        self
+    }
+}
+
+impl Component for MockButton {
+    fn setup(self: Box<Self>, ctx: &mut SetupContext) {
+        let Self { view, role, accent } = *self;
+        let view = view.setup_in_component(ctx);
+        view.borrow_mut().button_role = role;
+        if role == ButtonRole::Primary {
+            if let Some(accent) = accent {
+                let view = view.clone();
+                ctx.create_effect(move |_, _| {
+                    view.borrow_mut().button_accent = Some(accent.read());
+                });
+            } else if let Some(theme) = crate::widgets::use_theme(ctx) {
+                let view = view.clone();
+                ctx.create_effect(move |_, _| {
+                    view.borrow_mut().button_accent = Some(theme.read().colors.accent);
+                });
+            }
+        }
+    }
+}
 
 impl Button for MockButton {
     fn new(title: impl Signal<Value = String> + 'static, on_click: impl Fn() + 'static) -> Self {
         let on_click: Rc<dyn Fn()> = Rc::new(on_click);
-        Self(NativeView::from_parts(
-            move |_| {
-                let view = MockView::new(MockKind::Button);
-                view.borrow_mut().on_press = Some(on_click);
-                view
-            },
-            |v| v,
-            move |v, _| v.borrow_mut().text = title.read(),
-            Modifier::default(),
-            &VIEW_REGISTRY_KEY,
-        ))
+        Self {
+            view: NativeView::from_parts(
+                move |_| {
+                    let view = MockView::new(MockKind::Button);
+                    view.borrow_mut().on_press = Some(on_click);
+                    view
+                },
+                |v| v,
+                move |v, _| v.borrow_mut().text = title.read(),
+                Modifier::default(),
+                &VIEW_REGISTRY_KEY,
+            ),
+            role: ButtonRole::Default,
+            accent: None,
+        }
     }
 
-    fn enabled(self, value: impl Signal<Value = bool> + 'static) -> Self {
-        Self(self.0.bind_setup(move |view, ctx| {
+    fn enabled(mut self, value: impl Signal<Value = bool> + 'static) -> Self {
+        self.view = self.view.bind_setup(move |view, ctx| {
             ctx.create_effect(move |_, _| {
                 view.borrow_mut().enabled = value.read();
             });
-        }))
+        });
+        self
     }
 
-    fn role(self, _role: ButtonRole) -> Self {
+    fn role(mut self, role: ButtonRole) -> Self {
+        self.role = role;
+        self
+    }
+
+    fn accent(mut self, color: impl Signal<Value = Color> + 'static) -> Self {
+        self.accent = Some(Box::new(color));
         self
     }
 }
@@ -477,23 +575,51 @@ mock_view_type!(MockTextInput);
 
 impl TextInput for MockTextInput {
     fn new(editor: TextEditor) -> Self {
-        Self(NativeView::from_parts(
-            move |_| {
-                let view = MockView::new(MockKind::TextInput);
-                view.borrow_mut().editor = Some(editor);
-                view
-            },
-            |v| v,
-            |_, _| {},
-            Modifier::default(),
-            &VIEW_REGISTRY_KEY,
-        ))
+        Self(
+            NativeView::from_parts(
+                move |_| {
+                    let view = MockView::new(MockKind::TextInput);
+                    view.borrow_mut().editor = Some(editor);
+                    view
+                },
+                |v| v,
+                |_, _| {},
+                Modifier::default(),
+                &VIEW_REGISTRY_KEY,
+            )
+            .bind_theme_default("color", |view, ctx, theme| {
+                ctx.create_effect(move |_, _| {
+                    view.borrow_mut().color = Some(theme.read().colors.text_primary);
+                });
+            })
+            .bind_theme_default("placeholder_color", |view, ctx, theme| {
+                ctx.create_effect(move |_, _| {
+                    view.borrow_mut().placeholder_color = Some(theme.read().colors.text_secondary);
+                });
+            }),
+        )
     }
 
     fn font_size(self, size: impl Signal<Value = f64> + 'static) -> Self {
-        Self(self.0.bind_setup(move |_, ctx| {
+        Self(self.0.bind_setup(move |view, ctx| {
             ctx.create_effect(move |_, _| {
-                let _ = size.read();
+                view.borrow_mut().font_size = Some(size.read());
+            });
+        }))
+    }
+
+    fn color(self, color: impl Signal<Value = Color> + 'static) -> Self {
+        Self(self.0.bind_keyed("color", move |view, ctx| {
+            ctx.create_effect(move |_, _| {
+                view.borrow_mut().color = Some(color.read());
+            });
+        }))
+    }
+
+    fn placeholder_color(self, color: impl Signal<Value = Color> + 'static) -> Self {
+        Self(self.0.bind_keyed("placeholder_color", move |view, ctx| {
+            ctx.create_effect(move |_, _| {
+                view.borrow_mut().placeholder_color = Some(color.read());
             });
         }))
     }
