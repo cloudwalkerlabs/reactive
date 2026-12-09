@@ -57,9 +57,10 @@ impl Mail {
     fn refresh(&self) {
         let current = self.rows.read();
         let visible = self.scroll.visible_range().read();
-        let anchor = (!visible.is_empty())
-            .then(|| current.get(visible.start).map(|row| row.id))
-            .flatten();
+        let anchor = current
+            .get(visible.start)
+            .filter(|_| !visible.is_empty())
+            .map(|row| row.id);
         let folder = self.folder.read();
         let (first, mut has_more) = fixtures::page(folder, 0);
         let mut rows = first.to_vec();
@@ -180,8 +181,8 @@ fn wide_mail(app: App) -> Flex {
                 mail.clone(),
                 move |folder| mail.choose_folder(folder),
                 app.connected,
+                Modifier::new().width(208_usize),
             )
-            .modifier(Modifier::new().width(208_usize))
         }
     })
     .with_child(|_| Divider::new(DividerOrientation::Vertical))
@@ -222,34 +223,7 @@ fn narrow_mail(ctx: &mut SetupContext, app: App, modifier: Modifier) {
     ctx.child(Sheet::new(drawer.clone(), {
         let drawer = drawer.clone();
         let app = app.clone();
-        move |_| {
-            let mail = app.mail.clone();
-            let close = drawer.clone();
-            let choose = close.clone();
-            let connected = app.connected.clone();
-            column(0)
-                .with_child(|_| {
-                    title("Folder picker", 20.0)
-                        .modifier(Modifier::new().paddings(EdgeInsets::all(14)))
-                })
-                .with_child(move |layout| {
-                    panes::folders(
-                        mail.clone(),
-                        move |folder| {
-                            mail.choose_folder(folder);
-                            choose.update_if_changes(false);
-                        },
-                        connected,
-                    )
-                    .modifier(fill(&layout))
-                })
-                .with_child(move |_| {
-                    Button::new("Close", move || {
-                        close.update_if_changes(false);
-                    })
-                    .modifier(Modifier::new().paddings(EdgeInsets::all(12)))
-                })
-        }
+        move |_| panes::folder_picker(app.mail.clone(), drawer.clone(), app.connected.clone())
     }));
     ctx.child(
         NavigationStack::new(nav.clone(), move |route| match *route {
@@ -305,3 +279,32 @@ fn muted(text: impl Signal<Value = String> + 'static) -> Label {
 }
 
 reactive::app!(state = setup_state, view = setup_view);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use reactive::core::ReactiveScope;
+
+    #[test]
+    fn refresh_keeps_the_loaded_pages_and_selection_until_the_folder_changes() {
+        let scope = ReactiveScope::new();
+        let mail = Mail::new(&SetupContext::new_root(&scope));
+        mail.load_more();
+        let rows = mail.rows.read();
+        let selected = rows[16].id;
+        mail.selected.update(Some(selected));
+
+        mail.refresh();
+        assert_eq!(mail.rows.read(), rows);
+        assert_eq!(mail.selected.read(), Some(selected));
+
+        mail.choose_folder(Folder::Drafts);
+        assert!(mail.rows.read().is_empty());
+        assert!(!mail.has_more.read());
+        assert_eq!(mail.selected.read(), None);
+
+        mail.forget();
+        assert_eq!(mail.folder.read(), Folder::Inbox);
+        assert_eq!(mail.rows.read().len(), 12);
+    }
+}

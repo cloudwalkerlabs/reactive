@@ -71,43 +71,82 @@ pub fn folders(
     mail: Mail,
     choose: impl Fn(Folder) + 'static,
     connected: StoredSignal<bool>,
+    modifier: Modifier,
+) -> Flex {
+    column(8)
+        .modifier(modifier.paddings(EdgeInsets::all(12)))
+        .with_child({
+            let folder = mail.folder.clone();
+            move |layout| {
+                ScrollView::new(ScrollDirection::Vertical, move |_| {
+                    folder_choices("Mailboxes", folder, choose)
+                })
+                .modifier(fill(&layout))
+            }
+        })
+        .with_child(move |_| disconnect(mail, connected))
+}
+
+pub fn folder_picker(mail: Mail, open: StoredSignal<bool>, connected: StoredSignal<bool>) -> Flex {
+    column(8)
+        // Android measures the native sheet at wrap content. Give the
+        // scrolling content a definite viewport before native measurement.
+        .modifier(
+            Modifier::new()
+                .height(340_usize)
+                .paddings(EdgeInsets::all(14)),
+        )
+        .with_child({
+            let close = open.clone();
+            move |layout| {
+                ScrollView::new(ScrollDirection::Vertical, move |_| {
+                    folder_choices("Folder picker", mail.folder.clone(), {
+                        let mail = mail.clone();
+                        move |folder| {
+                            mail.choose_folder(folder);
+                            close.update_if_changes(false);
+                        }
+                    })
+                    .with_child(move |_| disconnect(mail, connected))
+                })
+                .modifier(fill(&layout))
+            }
+        })
+        .with_child(move |_| Button::new("Close", move || open.update_if_changes(false)))
+}
+
+fn folder_choices(
+    heading: &'static str,
+    active: StoredSignal<Folder>,
+    choose: impl Fn(Folder) + 'static,
 ) -> Flex {
     let choose = Rc::new(choose);
-    let folder_selection = mail.folder.clone();
-    column(8)
-        .modifier(Modifier::new().paddings(EdgeInsets::all(12)))
-        .with_child(move |layout| {
-            ScrollView::new(ScrollDirection::Vertical, move |_| {
-                let mut items = column(8)
-                    .modifier(Modifier::new().paddings(EdgeInsets::all(14)))
-                    .with_child(|_| title("Mailboxes", 18.0));
-                for folder in Folder::ALL {
-                    let choose = choose.clone();
-                    let active = folder_selection.clone();
-                    items = items.with_child(move |_| {
-                        Button::new(
-                            move || {
-                                if active.read() == folder {
-                                    format!("{} (selected)", folder.name())
-                                } else {
-                                    folder.name().into()
-                                }
-                            },
-                            move || choose(folder),
-                        )
-                    });
-                }
-                items
-            })
-            .modifier(fill(&layout))
-        })
-        .with_child(move |_| {
-            Button::new("Disconnect and forget", move || {
-                mail.forget();
-                connected.update_if_changes(false);
-            })
-            .role(ButtonRole::Destructive)
-        })
+    let mut items = column(8).with_child(move |_| title(heading, 18.0));
+    for folder in Folder::ALL {
+        let choose = choose.clone();
+        let active = active.clone();
+        items = items.with_child(move |_| {
+            Button::new(
+                move || {
+                    if active.read() == folder {
+                        format!("{} (selected)", folder.name())
+                    } else {
+                        folder.name().into()
+                    }
+                },
+                move || choose(folder),
+            )
+        });
+    }
+    items
+}
+
+fn disconnect(mail: Mail, connected: StoredSignal<bool>) -> Button {
+    Button::new("Disconnect and forget", move || {
+        mail.forget();
+        connected.update_if_changes(false);
+    })
+    .role(ButtonRole::Destructive)
 }
 
 pub fn messages(
@@ -144,20 +183,16 @@ pub fn messages(
         .with_child({
             let folder = mail.folder.clone();
             move |_| {
-                title(move || folder.read().name().to_owned(), 26.0).modifier(
-                    Modifier::new().paddings(EdgeInsets {
+                column(4)
+                    .modifier(Modifier::new().paddings(EdgeInsets {
                         top: 14,
                         left: 14,
-                        ..Default::default()
-                    }),
-                )
+                        right: 14,
+                        bottom: 0,
+                    }))
+                    .with_child(move |_| title(move || folder.read().name().to_owned(), 26.0))
+                    .with_child(|_| muted("Sample mailbox"))
             }
-        })
-        .with_child(|_| {
-            muted("Sample mailbox").modifier(Modifier::new().paddings(EdgeInsets {
-                left: 14,
-                ..Default::default()
-            }))
         })
         .with_child(|_| toolbar.modifier(Modifier::new().paddings(EdgeInsets::symmetric(0, 12))))
         .with_child(|_| Divider::new(DividerOrientation::Horizontal))
