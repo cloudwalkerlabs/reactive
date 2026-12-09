@@ -100,12 +100,8 @@ impl Mail {
         {
             let mail = mail.clone();
             ctx.create_effect(move |_, _| {
-                if let ResourceState::Ready(Some((id, result))) = resource.read()
-                    && let Some(request) = mail.request.read().filter(|request| request.id == id)
-                {
-                    mail.request.update(None);
-                    mail.loading.update_if_changes(false);
-                    mail.apply_page(request, result);
+                if let ResourceState::Ready(Some((id, result))) = resource.read() {
+                    mail.finish_page(id, result);
                 }
             });
         }
@@ -248,6 +244,14 @@ impl Mail {
         }));
     }
 
+    fn finish_page(&self, id: u64, result: Result<Page, Error>) {
+        if let Some(request) = self.request.read().filter(|request| request.id == id) {
+            self.request.update(None);
+            self.loading.update_if_changes(false);
+            self.apply_page(request, result);
+        }
+    }
+
     fn apply_page(&self, request: Request, result: Result<Page, Error>) {
         let append = request.cursor.is_some();
         let mut seen = if append {
@@ -346,5 +350,42 @@ mod tests {
         assert_eq!(mail.selected.read(), None);
         mail.reset();
         assert!(mail.folder.read().is_none());
+    }
+
+    #[test]
+    fn online_pages_cannot_complete_into_a_new_folder_refresh_or_disconnected_view() {
+        let scope = ReactiveScope::new();
+        let mail = Mail::new(&SetupContext::new_root(&scope));
+        let folder = |id: &str, inbox| Folder {
+            id: id.into(),
+            name: id.into(),
+            inbox,
+        };
+        let inbox = folder("inbox", true);
+        let archive = folder("archive", false);
+        mail.open_online(Reader::fixture(), vec![archive.clone(), inbox]);
+        let initial = mail.request.read().unwrap();
+
+        mail.choose_folder(archive);
+        let changed = mail.request.read().unwrap();
+        mail.finish_page(initial.id, Err(Error::Network));
+        assert_eq!(mail.request.read().unwrap().id, changed.id);
+        assert!(mail.loading.read());
+        assert_eq!(mail.error.read(), None);
+
+        mail.refresh();
+        let refreshed = mail.request.read().unwrap();
+        mail.finish_page(changed.id, Err(Error::StalePage));
+        assert_eq!(mail.request.read().unwrap().id, refreshed.id);
+        mail.finish_page(refreshed.id, Err(Error::Network));
+        assert!(!mail.loading.read());
+        assert_eq!(mail.error.read(), Some(Error::Network));
+
+        mail.refresh();
+        let disconnected = mail.request.read().unwrap();
+        mail.reset();
+        mail.finish_page(disconnected.id, Err(Error::Network));
+        assert!(mail.rows.read().is_empty());
+        assert_eq!(mail.error.read(), None);
     }
 }

@@ -265,6 +265,21 @@ impl Reader {
         Self::connect_with(transport).await
     }
 
+    #[cfg(test)]
+    pub(crate) fn fixture() -> Self {
+        let origin = Url::parse("https://mail.example.test/session").unwrap();
+        Self {
+            transport: Transport {
+                client: Client::new(),
+                origin: origin.clone(),
+                authorization: authorization("fake-test-token").unwrap(),
+            },
+            api: origin.join("/api").unwrap(),
+            account: "fixture".into(),
+            max_get: 5,
+        }
+    }
+
     async fn connect_with(transport: Transport) -> Result<(Self, Vec<Folder>), Error> {
         let session: Session = transport.request(transport.origin.clone(), None).await?;
         let reader = Self::from_session(transport, session)?;
@@ -465,5 +480,154 @@ fn summary(email: Email) -> Summary {
             .unwrap_or_else(|| "(No subject)".into()),
         date,
         preview: email.preview,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn transport() -> Transport {
+        Transport {
+            client: Client::new(),
+            origin: Url::parse("https://mail.example.test/.well-known/jmap").unwrap(),
+            authorization: authorization("fake-test-token").unwrap(),
+        }
+    }
+
+    fn session(api: &str) -> Value {
+        json!({
+            "apiUrl": api,
+            "capabilities": {(CORE): {"maxObjectsInGet": 5}, (MAIL): {}},
+            "primaryAccounts": {(MAIL): "account"},
+            "accounts": {"account": {"accountCapabilities": {(MAIL): {}}}}
+        })
+    }
+
+    #[test]
+    fn session_requires_mail_on_the_primary_account_and_a_same_origin_api() {
+        let json = session("https://mail.example.test:443/api");
+        let reader =
+            Reader::from_session(transport(), serde_json::from_value(json.clone()).unwrap())
+                .unwrap();
+        assert_eq!(reader.account, "account");
+        assert_eq!(reader.max_get, 5);
+        let mut no_mail = json;
+        no_mail["accounts"]["account"]["accountCapabilities"] = json!({});
+        assert!(matches!(
+            Reader::from_session(transport(), serde_json::from_value(no_mail).unwrap()),
+            Err(Error::Unsupported)
+        ));
+
+        for api in [
+            "http://mail.example.test/api",
+            "https://mail.example.test:444/api",
+            "https://other.example.test/api",
+            "https://user@mail.example.test/api",
+        ] {
+            let session = serde_json::from_value(session(api)).unwrap();
+            assert!(matches!(
+                Reader::from_session(transport(), session),
+                Err(Error::Endpoint)
+            ));
+        }
+    }
+
+    #[test]
+    fn a_redirect_uses_exactly_the_configured_https_origin() {
+        let transport = transport();
+        let origin = &transport.origin;
+        assert!(transport.endpoint(origin.join("/session").unwrap()).is_ok());
+        for target in [
+            "//another.example.test/api",
+            "http://mail.example.test/api",
+            "https://mail.example.test:8443/api",
+        ] {
+            assert_eq!(
+                transport.endpoint(origin.join(target).unwrap()),
+                Err(Error::Endpoint)
+            );
+        }
+    }
+
+    #[test]
+    fn folders_are_filtered_by_rights_and_sorted_stably() {
+        let mailboxes = serde_json::from_value(json!([
+            {"id":"z", "name":"Shared", "sortOrder":1, "myRights":{"mayReadItems":true}},
+            {"id":"a", "name":"Shared", "sortOrder":1, "myRights":{"mayReadItems":true}},
+            {"id":"hidden", "name":"Hidden", "sortOrder":0, "myRights":{"mayReadItems":false}},
+            {"id":"i", "name":"Inbox", "role":"inbox", "sortOrder":2, "myRights":{"mayReadItems":true}}
+        ])).unwrap();
+        let folders = readable_folders(mailboxes);
+        assert_eq!(
+            folders
+                .iter()
+                .map(|folder| folder.id.as_str())
+                .collect::<Vec<_>>(),
+            ["a", "z", "i"]
+        );
+        assert!(folders[2].inbox);
+        assert!(readable_folders(Vec::new()).is_empty());
+    }
+
+    #[test]
+    fn method_results_are_correlated_and_errors_are_decoded() {
+        let envelope = |value| serde_json::from_value(json!({"methodResponses": value})).unwrap();
+        assert_eq!(
+            method_result::<Value>(
+                envelope(
+                    json!([["Email/query", {"ids":[]}, "other"], ["error", {"type":"anchorNotFound"}, "read"]])
+                ),
+                "Email/query"
+            ),
+            Err(Error::StalePage)
+        );
+        assert_eq!(
+            method_result::<Value>(
+                envelope(json!([["error", {"type":"forbidden"}, "read"]])),
+                "Mailbox/get"
+            ),
+            Err(Error::Authentication)
+        );
+        assert_eq!(
+            method_result::<Value>(
+                envelope(json!([
+                    ["Email/get", {}, "read"],
+                    ["Email/get", {}, "read"]
+                ])),
+                "Email/get"
+            ),
+            Err(Error::Response)
+        );
+    }
+
+    #[test]
+    fn paging_uses_the_server_limit_and_rejects_a_stale_or_repeated_anchor() {
+        let query = |state, ids: &[&str]| Query {
+            account_id: "account".into(),
+            ids: ids.iter().map(|id| (*id).to_owned()).collect(),
+            query_state: state,
+            limit: Some(2),
+        };
+        let cursor = next_cursor(&query("s1".into(), &["one", "two"]), None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(cursor.anchor, "two");
+        assert_eq!(
+            next_cursor(&query("s1".into(), &["three"]), Some(&cursor)),
+            Ok(None)
+        );
+        assert_eq!(
+            next_cursor(&query("s2".into(), &["three"]), Some(&cursor)),
+            Err(Error::StalePage)
+        );
+        assert_eq!(
+            next_cursor(&query("s1".into(), &["two", "three"]), Some(&cursor)),
+            Err(Error::StalePage)
+        );
+        assert_eq!(
+            next_cursor(&query("s1".into(), &["three", "three"]), Some(&cursor)),
+            Err(Error::StalePage)
+        );
     }
 }

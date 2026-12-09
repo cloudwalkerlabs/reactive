@@ -1,6 +1,6 @@
 # Reactive Documentation Demos
 
-This directory is a **standalone Cargo workspace** (not a member of the root repository workspace) containing five progressive demo apps that accompany the [Reactive User Manual](../docs/manual/README.md), plus a fixture-driven mail reader.
+This directory is a **standalone Cargo workspace** (not a member of the root repository workspace) containing five progressive demo apps that accompany the [Reactive User Manual](../docs/manual/README.md), plus a read-only JMAP mail browser.
 
 For now, `[workspace.dependencies]` in `demos/Cargo.toml` points to `../reactive` via a local `path` dependency. Once `reactive` is published to crates.io, switching the demos over is a one-line change in `demos/Cargo.toml`.
 
@@ -38,15 +38,20 @@ cargo reactive run --target android -p endless-feed-demo
 
 ## JMAP Mail
 
-[JMAP Mail](jmap-client/src/lib.rs) is the fixture-driven first milestone of the
-[read-only JMAP client](../docs/jmap-client-plan.md). Choose **Open sample mailbox**
-to browse the inbox, open individual messages, and try the folder picker. The Inbox
-starts with 12 messages. Scroll to **Load more messages** to reveal the next page.
-Archive has six sample messages and Drafts is empty.
+[JMAP Mail](jmap-client/src/lib.rs) connects one account using an HTTPS JMAP
+Session URL and a bearer token. **Connect** validates the account, saves the
+settings in a local SQLite database, and opens the inbox or first readable
+folder. The app reconnects on launch. Browse messages by folder, scroll to
+fetch more, or choose **Refresh** to reload from the newest messages.
 
-The setup form accepts a sample HTTPS Session URL and masked token as a local UI
-check. Use dummy values. All mail and settings are kept in memory, and the demo makes
-no network requests.
+Use a dedicated test account. The demo stores the token as text in its private
+app-data directory. **Disconnect and forget** removes the saved connection.
+Opening an online message shows its summary. Fetching message bodies is the next
+[milestone](../docs/jmap-client-plan.md). Browsing never changes read status.
+
+**Open sample mailbox** exercises the same shell with offline messages, including
+sample bodies. Its Inbox starts with 12 messages, Archive has six, and Drafts is
+empty. The sample mailbox leaves any saved connection settings alone.
 
 Run from inside the `demos/` directory.
 
