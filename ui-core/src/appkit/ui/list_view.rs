@@ -63,6 +63,7 @@ const ESTIMATED_EXTENT: f64 = 44.0;
 
 #[derive(Default)]
 struct ItemViewIvars {
+    item: Weak<ReactiveListItem>,
     /// A `ListRow<Retained<NSView>, I>`; dropped, and so disposed, with the view.
     row: RefCell<Option<Box<dyn Any>>>,
     /// The row's view, the only subview.
@@ -109,8 +110,11 @@ define_class!(
 );
 
 impl ReactiveListItemView {
-    fn new(mtm: MainThreadMarker) -> Retained<Self> {
-        let this = Self::alloc(mtm).set_ivars(ItemViewIvars::default());
+    fn new(item: &ReactiveListItem) -> Retained<Self> {
+        let this = Self::alloc(item.mtm()).set_ivars(ItemViewIvars {
+            item: Weak::new(item),
+            ..Default::default()
+        });
         unsafe { msg_send![super(this), init] }
     }
 
@@ -159,13 +163,11 @@ impl ReactiveListItemView {
         if fitting == size {
             return;
         }
-        let mut current = unsafe { self.superview() };
-        while let Some(view) = current {
-            if let Some(collection_view) = view.downcast_ref::<NSCollectionView>() {
-                resize_visible_items(collection_view);
-                return;
-            }
-            current = unsafe { view.superview() };
+        if let Some(item) = self.ivars().item.load()
+            && let Some(collection) = item.collectionView()
+            && let Some(path) = collection.indexPathForItem(&item)
+        {
+            resize_item(&collection, &path, self.frame(), fitting);
         }
     }
 
@@ -211,7 +213,7 @@ define_class!(
     impl ReactiveListItem {
         #[unsafe(method(loadView))]
         fn load_view(&self) {
-            self.setView(&ReactiveListItemView::new(self.mtm()));
+            self.setView(&ReactiveListItemView::new(self));
         }
 
         /// Overrides `NSCollectionViewElement`'s method, which
@@ -404,9 +406,6 @@ fn new_layout(
 /// as the collection view does for the items it sizes itself: the item's
 /// preferred attributes go back to the layout as an invalidation.
 fn resize_visible_items(collection_view: &NSCollectionView) {
-    let Some(layout) = collection_view.collectionViewLayout() else {
-        return;
-    };
     for item in collection_view.visibleItems() {
         let (Some(list_item), Some(path)) = (
             item.downcast_ref::<ReactiveListItem>(),
@@ -418,25 +417,38 @@ fn resize_visible_items(collection_view: &NSCollectionView) {
             continue;
         };
         let frame = view.frame();
-        if view.fitting_size(frame.size) == Some(frame.size) {
-            continue;
+        if let Some(size) = view.fitting_size(frame.size)
+            && size != frame.size
+        {
+            resize_item(collection_view, &path, frame, size);
         }
-        let Some(original) = layout.layoutAttributesForItemAtIndexPath(&path) else {
-            continue;
-        };
-        // What is on screen, which the layout's own record may not match.
-        original.setFrame(frame);
-        let preferred: Retained<NSCollectionViewLayoutAttributes> =
-            unsafe { msg_send![list_item, preferredLayoutAttributesFittingAttributes: &*original] };
-        if layout.shouldInvalidateLayoutForPreferredLayoutAttributes_withOriginalAttributes(
-            &preferred, &original,
-        ) {
-            let context = layout
-                .invalidationContextForPreferredLayoutAttributes_withOriginalAttributes(
-                    &preferred, &original,
-                );
-            layout.invalidateLayoutWithContext(&context);
-        }
+    }
+}
+
+fn resize_item(
+    collection_view: &NSCollectionView,
+    path: &NSIndexPath,
+    frame: NSRect,
+    size: NSSize,
+) {
+    let Some(layout) = collection_view.collectionViewLayout() else {
+        return;
+    };
+    let Some(original) = layout.layoutAttributesForItemAtIndexPath(path) else {
+        return;
+    };
+    original.setFrame(frame);
+    let preferred: Retained<NSCollectionViewLayoutAttributes> =
+        unsafe { msg_send![&*original, copy] };
+    preferred.setSize(size);
+    if layout.shouldInvalidateLayoutForPreferredLayoutAttributes_withOriginalAttributes(
+        &preferred, &original,
+    ) {
+        let context = layout
+            .invalidationContextForPreferredLayoutAttributes_withOriginalAttributes(
+                &preferred, &original,
+            );
+        layout.invalidateLayoutWithContext(&context);
     }
 }
 

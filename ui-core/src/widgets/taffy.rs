@@ -1,7 +1,6 @@
 use crate::widgets::taffy_modifier::ModifierAndFlexProps;
 use crate::widgets::{CommonModifiers, FlexProps, LayoutDirection, Modifier};
 use reactive_core::{ComponentId, ReactiveScope, Signal};
-#[cfg(any(test, feature = "android"))]
 use std::cell::Cell;
 use taffy::{
     AvailableSpace, Cache, CacheTree, CoreStyle, Layout, LayoutFlexboxContainer, LayoutInput,
@@ -32,6 +31,7 @@ pub struct FlexTaffyContainer<N> {
     scope: ReactiveScope,
     node_id_seq: u64,
     children: Vec<NativeViewData<N>>,
+    pass_generation: Option<u64>,
     root: Option<NativeViewData<N>>,
     props: FlexProps,
     direction: LayoutDirection,
@@ -183,6 +183,17 @@ impl<N: 'static> FlexTaffyContainer<N> {
         self.root.as_ref().map(|root| &root.modifier)
     }
 
+    // Native callbacks can change intrinsic sizes between top-level queries.
+    // Share measurements only while the enclosing Taffy query is on the stack.
+    fn enter_query(&mut self) -> LayoutPassScope {
+        let pass = LayoutPassScope::enter_measure();
+        let generation = LayoutPassScope::current_generation();
+        if self.pass_generation.replace(generation) != Some(generation) {
+            self.clear_cache();
+        }
+        pass
+    }
+
     pub fn compute_layout(
         &mut self,
         run_mode: RunMode,
@@ -190,7 +201,7 @@ impl<N: 'static> FlexTaffyContainer<N> {
         available_space: Size<AvailableSpace>,
         axis: RequestedAxis,
     ) -> LayoutOutput {
-        self.clear_cache();
+        let _pass = self.enter_query();
         self.compute_layout_cached(run_mode, known_dimensions, available_space, axis)
     }
 
@@ -231,7 +242,7 @@ impl<N: 'static> FlexTaffyContainer<N> {
         known_dimensions: Size<Option<f32>>,
         available_space: Size<AvailableSpace>,
     ) -> Size<f32> {
-        self.clear_cache();
+        let _pass = self.enter_query();
         self.measure_as_leaf_cached(known_dimensions, available_space)
     }
 
@@ -281,6 +292,7 @@ impl<N: 'static> FlexTaffyContainer<N> {
         Self {
             scope: reactive_scope,
             children: Default::default(),
+            pass_generation: None,
             root: None,
             node_id_seq: 1,
             props,
@@ -419,16 +431,13 @@ impl<N: 'static> LayoutFlexboxContainer for FlexTaffyContainer<N> {
 /// layout pass, while still invalidating whenever a new top-level measure pass
 /// begins (even if the platform suppressed `requestLayout()` propagation
 /// because a layout request was already pending).
-#[cfg(any(test, feature = "android"))]
 pub(crate) struct LayoutPassScope;
 
-#[cfg(any(test, feature = "android"))]
 thread_local! {
     static PASS_DEPTH: Cell<u32> = const { Cell::new(0) };
     static PASS_GENERATION: Cell<u64> = const { Cell::new(0) };
 }
 
-#[cfg(any(test, feature = "android"))]
 impl LayoutPassScope {
     /// Enters a measure pass. When no enclosing pass is active, advances the
     /// pass generation so stale caches are cleared even if an ancestor already
@@ -446,6 +455,7 @@ impl LayoutPassScope {
 
     /// Enters a layout pass, keeping the current pass generation so layout can
     /// reuse measurements computed during the preceding measure pass.
+    #[cfg(any(test, feature = "android"))]
     pub fn enter_layout() -> Self {
         PASS_DEPTH.with(|depth| depth.set(depth.get() + 1));
         Self
@@ -456,7 +466,6 @@ impl LayoutPassScope {
     }
 }
 
-#[cfg(any(test, feature = "android"))]
 impl Drop for LayoutPassScope {
     fn drop(&mut self) {
         PASS_DEPTH.with(|depth| depth.set(depth.get().saturating_sub(1)));
@@ -611,6 +620,15 @@ mod tests {
         tree.clear_cache();
         tree.compute_layout_cached(RunMode::ComputeSize, known, available, RequestedAxis::Both);
         assert!(calls.get() > after_first);
+
+        let pass = LayoutPassScope::enter_measure();
+        let measured = tree.measure_as_leaf(known, available);
+        let count = calls.get();
+        assert_eq!(tree.measure_as_leaf(known, available), measured);
+        assert_eq!(calls.get(), count);
+        drop(pass);
+        tree.measure_as_leaf(known, available);
+        assert!(calls.get() > count);
     }
 
     #[test]

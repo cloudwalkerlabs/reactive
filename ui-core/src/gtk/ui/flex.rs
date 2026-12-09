@@ -94,6 +94,7 @@ mod layout_imp {
                 return (0, 0, -1, -1);
             };
 
+            let _pass = crate::widgets::taffy::LayoutPassScope::enter_measure();
             let (minimum, natural) = self.run_tracking(|| {
                 (
                     measure_tree(&tree, orientation, for_size, AvailableSpace::MinContent),

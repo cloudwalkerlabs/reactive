@@ -195,6 +195,9 @@ impl RealizationSet {
 /// [`ListPanelState`].
 struct ViewportModel {
     extents: Vec<Option<f32>>,
+    // Fenwick tree of measured size sums and measured counts. Unknown rows
+    // use the current estimate, so changing that estimate needs no rebuild.
+    prefix: Vec<(f64, usize)>,
     estimated: f32,
     anchor: Option<ViewportAnchor>,
 }
@@ -203,6 +206,7 @@ impl ViewportModel {
     fn new() -> Self {
         Self {
             extents: Vec::new(),
+            prefix: Vec::new(),
             estimated: DEFAULT_ITEM_EXTENT,
             anchor: None,
         }
@@ -212,18 +216,62 @@ impl ViewportModel {
         self.extents.len()
     }
 
-    fn total_extent(&self) -> f32 {
-        self.extents
+    fn rebuild_prefix(&mut self) {
+        self.prefix = self
+            .extents
             .iter()
-            .map(|&ext| row_extent(ext, self.estimated))
-            .sum()
+            .map(|extent| match extent {
+                Some(size) => (f64::from(size.max(0.0)), 1),
+                None => (0.0, 0),
+            })
+            .collect();
+        for i in 0..self.prefix.len() {
+            let (sum, count) = self.prefix[i];
+            if let Some(parent) = self.prefix.get_mut(i | (i + 1)) {
+                parent.0 += sum;
+                parent.1 += count;
+            }
+        }
+    }
+
+    fn offset(&self, end: usize) -> f64 {
+        let mut i = end;
+        let mut sum = 0.0;
+        let mut unknown = end;
+        while i > 0 {
+            let (size, measured) = self.prefix[i - 1];
+            sum += size;
+            unknown -= measured;
+            i &= i - 1;
+        }
+        sum + unknown as f64 * f64::from(self.estimated.max(1.0))
+    }
+
+    fn first_at(&self, offset: f64) -> usize {
+        // Walk the prefix tree from its largest block to its smallest.
+        let mut end = 0;
+        let mut position = 0.0;
+        let mut step = self.len().checked_ilog2().map_or(0, |bit| 1usize << bit);
+        while step > 0 {
+            let next = end + step;
+            if let Some(&(sum, measured)) = self.prefix.get(next - 1) {
+                let size = sum + (step - measured) as f64 * f64::from(self.estimated.max(1.0));
+                if position + size <= offset {
+                    end = next;
+                    position += size;
+                }
+            }
+            step >>= 1;
+        }
+        end
+    }
+
+    fn total_extent(&self) -> f32 {
+        self.offset(self.len()) as f32
     }
 
     fn item_span(&self, index: usize) -> (f32, f32) {
-        let mut cursor = 0.0f32;
-        for &ext in self.extents.iter().take(index) {
-            cursor += row_extent(ext, self.estimated);
-        }
+        let cursor = self.offset(index.min(self.len())) as f32;
         let size = row_extent(self.extents.get(index).copied().flatten(), self.estimated);
         (cursor, cursor + size)
     }
@@ -233,8 +281,9 @@ impl ViewportModel {
         if viewport > 0.0 {
             let leading = scroll_offset;
             let trailing = scroll_offset + viewport;
-            let mut cursor = 0.0f64;
-            for (index, &ext) in self.extents.iter().enumerate() {
+            let first = self.first_at(leading);
+            let mut cursor = self.offset(first);
+            for (index, &ext) in self.extents.iter().enumerate().skip(first) {
                 let size = row_extent(ext, self.estimated) as f64;
                 let end = cursor + size;
                 visible.add(index, cursor, end, leading, trailing);
@@ -256,34 +305,18 @@ impl ViewportModel {
             return 0..0;
         }
         let leading = viewport_start.max(0.0);
-        let trailing = leading
-            + if viewport_size > 0.0 {
-                viewport_size
-            } else {
-                FALLBACK_VIEWPORT
-            };
-
-        let mut cursor = 0.0f32;
-        let mut first = None;
-        let mut last = 0usize;
-        for (idx, &ext) in self.extents.iter().enumerate() {
-            let size = row_extent(ext, self.estimated);
-            let end = cursor + size;
-            if end > leading && cursor < trailing {
-                if first.is_none() {
-                    first = Some(idx);
-                }
-                last = idx;
-            } else if cursor >= trailing && first.is_some() {
-                break;
-            }
-            cursor = end;
-        }
-
-        let Some(first) = first else {
-            let tail_start = count.saturating_sub(OVERSCAN_ITEMS + 1);
-            return tail_start..count;
+        let viewport = if viewport_size > 0.0 {
+            viewport_size
+        } else {
+            FALLBACK_VIEWPORT
         };
+
+        let (visible, _) = self.visible_rows(f64::from(leading), f64::from(viewport));
+        if visible.is_empty() {
+            return count.saturating_sub(OVERSCAN_ITEMS + 1)..count;
+        }
+        let first = visible.start;
+        let last = visible.end - 1;
 
         let start = first.saturating_sub(OVERSCAN_ITEMS);
         let end = (last + 1 + OVERSCAN_ITEMS).min(count);
@@ -415,7 +448,15 @@ impl ViewportModel {
         for &(idx, extent) in measured {
             let extent = extent.max(0.0);
             if let Some(slot) = self.extents.get_mut(idx) {
-                *slot = Some(extent);
+                if *slot != Some(extent) {
+                    let old = slot.replace(extent);
+                    let mut i = idx;
+                    while let Some(node) = self.prefix.get_mut(i) {
+                        node.0 += f64::from(extent) - f64::from(old.unwrap_or_default());
+                        node.1 += usize::from(old.is_none());
+                        i |= i + 1;
+                    }
+                }
             }
             sum += extent;
             count += 1;
@@ -446,6 +487,7 @@ impl ViewportModel {
         }
 
         self.extents = next_extents;
+        self.rebuild_prefix();
         if let Some(mut anchor) = self.anchor {
             if self.extents.is_empty() {
                 self.anchor = None;
@@ -1438,11 +1480,13 @@ mod tests {
     use super::*;
 
     fn model_with(extents: Vec<Option<f32>>, estimated: f32) -> ViewportModel {
-        ViewportModel {
+        let mut model = ViewportModel {
             extents,
             estimated,
-            anchor: None,
-        }
+            ..ViewportModel::new()
+        };
+        model.rebuild_prefix();
+        model
     }
 
     #[test]
@@ -1458,6 +1502,20 @@ mod tests {
             middle.primary,
             (1000 - OVERSCAN_ITEMS)..(1010 + OVERSCAN_ITEMS)
         );
+    }
+
+    #[test]
+    fn prefix_offsets_follow_measurements_and_remaps() {
+        let mut model = model_with(vec![None, Some(10.0), Some(0.0), None], 20.0);
+        model.record_measurements(&[(0, 8.0), (1, 4.0)]);
+        assert_eq!(model.total_extent(), 18.0);
+        assert_eq!(model.visible_rows(12.0, 3.0), (3..4, 0.0));
+        model.remap(
+            &[Some(3), Some(0), Some(2), Some(1)],
+            &[false, true, false, false],
+        );
+        assert_eq!(model.total_extent(), 16.0);
+        assert_eq!(model.visible_rows(7.0, 6.0), (1..4, 1.0));
     }
 
     #[test]
