@@ -53,6 +53,11 @@ The layout model is the heart of the framework, so it comes before widget breadt
 - [x] Add `WithModifier` to the shared `Image` trait so a parent Flex can size images (#13). Every backend's `Image` is already a `NativeView`, so only the trait bound changed. The flex demo now sizes its badge to 48×48.
 - [x] Order children in z-order and accessibility order by component order rather than insertion order (#15). `FlexTaffyContainer::insert_child` returns the next sibling in component order, and each backend places the native view before it: `addSubview:positioned:relativeTo:` on AppKit, `insertSubview:belowSubview:` on UIKit, `addView(view, index)` on Android, `insert_before` on GTK. Show/Switch re-inserts no longer land at the end. Not yet seen running on a device.
 
+- [ ] Fix the AppKit collection-view resize exception with an online list and an
+  open message. Reproduce both the width-only round trip and a simultaneous
+  width and height change before checking list position and reader selection.
+  [JMAP resize evidence](../demos/jmap-client/gaps.md)
+
 ## Phase 2: Widget parity
 
 - [x] **Lists, part 1.** `List` is in the `Platform` trait and takes modifiers. Backends share `ListRow`, which sets up a row component under the list, captures its native view and disposes it on drop, and `DiffResult::old_index_for_new`. GTK `ListView` keeps a store object per item across moves and content changes, so rows survive both; run under Xvfb (insert, remove, content change, reverse, truncate, hide/show). AppKit `ListView` is an `NSTableView` whose cells own their rows; type-checked only. UIKit and Android get placeholders.
@@ -118,7 +123,30 @@ Native interaction checks used `navigation-demo`:
   - Native Windows backend in `ui-core/src/winui/` using WinUI 3 (`naui-winui3` + `windows`) with a custom `Panel` subclass for `FlexTaffyContainer`/`StackLayout`, `DispatcherQueue` tick loop, `ScrollViewer` + `ListRow` list with `ListState`, and `TextBox` editor; all four demos (`flex-demo`, `widgets-demo`, `text-demo`, `list-demo`) run on Windows 11, and CI runs `windows-latest`.
   - Follow-up: `DesktopWindowXamlSource` embedding, viewport-virtualized `ItemsRepeater`, and Windows packaging (self-contained / MSIX) in `cargo reactive`.
 
+### JMAP app follow-ups
+
+The [JMAP Mail gap log](../demos/jmap-client/gaps.md) records the platform evidence
+and workarounds behind these priorities.
+
+1. **Live host content bounds.** After the AppKit resize fix in Phase 1, publish the safe-area-adjusted viewport in
+   logical units from native hosts. Verify the initial value, resize, rotation,
+   and disposal on all five backends. Use the JMAP shell to check selection and
+   scroll restoration across the wide layout breakpoint.
+2. **Accessible modal panels.** Establish how native Sheets size scrollable
+   content and restore focus, then evaluate a leading-edge drawer. Check
+   background pointer, keyboard, and accessibility isolation and all supported
+   dismissal paths.
+3. **Native reader and list ergonomics.** Verify text wrapping in vertical
+   scroll containers, including AppKit without the demo's explicit body width.
+   Check larger text, keyboard activation of recycled rows, screen-reader
+   traversal, and announcements for asynchronous status changes.
+
 ## Phase 5: Distribution
+
+- [ ] Keep the JMAP bundled SQLite simulator build as a smoke check for the
+  iOS helper's Cargo host SDK. Verify WinUI debugger symbols for packages with
+  both a desktop binary and a native library.
+  [JMAP packaging evidence](../demos/jmap-client/gaps.md)
 
 - [x] **Upgradeable ejected native projects** ([native-project-upgrades.md](./native-project-upgrades.md)): Android `io.cloudwalkerlabs.reactive.android.application` standalone host convention (#37), versioned iOS `cargo-reactive reactive ios-build` helper (#38), and desktop `reactive_main` export + CMake GTK4 consumer contract validation (#39).
 - [ ] Publish a shared `Reactive` CMake config package (`ReactiveConfig.cmake`, `ReactiveConfigVersion.cmake`, `reactive.h`, `reactive_add_crate` / `reactive_install_crate`) for native GTK and Windows CMake hosts, implementing the `cdylib` and relocatable linkage contract validated in [native-project-upgrades.md](./native-project-upgrades.md) (#39).
