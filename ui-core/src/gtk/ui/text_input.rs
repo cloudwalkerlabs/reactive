@@ -33,6 +33,8 @@ use std::rc::{Rc, Weak};
 pub struct GtkTextInputWidget {
     editor: TextEditor,
     font_size: Option<Box<dyn Signal<Value = f64>>>,
+    color: Option<Box<dyn Signal<Value = crate::widgets::Color>>>,
+    placeholder_color: Option<Box<dyn Signal<Value = crate::widgets::Color>>>,
     focus: Option<FocusHandle>,
     single_line: bool,
     submit: Option<(ReturnKey, Box<dyn Fn()>)>,
@@ -232,6 +234,8 @@ impl Component for GtkTextInputWidget {
         let Self {
             editor,
             font_size,
+            color,
+            placeholder_color,
             focus,
             single_line,
             submit,
@@ -325,10 +329,61 @@ impl Component for GtkTextInputWidget {
             in_user_action: Cell::new(false),
             staged: RefCell::new(None),
         });
+        let theme = crate::widgets::use_theme(ctx);
+        if let Some(color) = color {
+            let provider = gtk4::CssProvider::new();
+            #[allow(deprecated)]
+            let style = text_view.style_context();
+            #[allow(deprecated)]
+            style.add_provider(&provider, gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION);
+            ctx.create_effect(move |_, _| {
+                let value = super::label::css_color(color.read());
+                provider.load_from_string(&format!(
+                    "textview, textview text {{ background-color: transparent; color: {value}; caret-color: {value}; }}\
+                     textview:disabled, textview:disabled text {{ opacity: 0.5; }}"
+                ));
+            });
+        } else if let Some(theme) = theme.clone() {
+            let provider = gtk4::CssProvider::new();
+            #[allow(deprecated)]
+            let style = text_view.style_context();
+            #[allow(deprecated)]
+            style.add_provider(&provider, gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION);
+            ctx.create_effect(move |_, _| {
+                let value = super::label::css_color(theme.read().colors.text_primary);
+                provider.load_from_string(&format!(
+                    "textview, textview text {{ background-color: transparent; color: {value}; caret-color: {value}; }}\
+                     textview:disabled, textview:disabled text {{ opacity: 0.5; }}"
+                ));
+            });
+        }
+
         if let Some(placeholder) = placeholder {
             let label = gtk4::Label::new(None);
-            label.add_css_class("dim-label");
             label.set_can_target(false);
+            if let Some(placeholder_color) = placeholder_color {
+                let provider = gtk4::CssProvider::new();
+                #[allow(deprecated)]
+                let style = label.style_context();
+                #[allow(deprecated)]
+                style.add_provider(&provider, gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION);
+                ctx.create_effect(move |_, _| {
+                    let value = super::label::css_color(placeholder_color.read());
+                    provider.load_from_string(&format!("label {{ color: {value}; }}"));
+                });
+            } else if let Some(theme) = theme {
+                let provider = gtk4::CssProvider::new();
+                #[allow(deprecated)]
+                let style = label.style_context();
+                #[allow(deprecated)]
+                style.add_provider(&provider, gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION);
+                ctx.create_effect(move |_, _| {
+                    let value = super::label::css_color(theme.read().colors.text_secondary);
+                    provider.load_from_string(&format!("label {{ color: {value}; }}"));
+                });
+            } else {
+                label.add_css_class("dim-label");
+            }
             text_view.add_overlay(&label, text_view.left_margin(), text_view.top_margin());
             let editor = shared.editor.clone();
             ctx.create_effect(move |_, _| {
@@ -540,6 +595,8 @@ impl TextInput for GtkTextInputWidget {
         Self {
             editor,
             font_size: None,
+            color: None,
+            placeholder_color: None,
             focus: None,
             single_line: false,
             submit: None,
@@ -588,6 +645,19 @@ impl TextInput for GtkTextInputWidget {
 
     fn font_size(mut self, size: impl Signal<Value = f64> + 'static) -> Self {
         self.font_size = Some(Box::new(size));
+        self
+    }
+
+    fn color(mut self, color: impl Signal<Value = crate::widgets::Color> + 'static) -> Self {
+        self.color = Some(Box::new(color));
+        self
+    }
+
+    fn placeholder_color(
+        mut self,
+        color: impl Signal<Value = crate::widgets::Color> + 'static,
+    ) -> Self {
+        self.placeholder_color = Some(Box::new(color));
         self
     }
 }

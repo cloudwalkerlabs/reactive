@@ -1,4 +1,4 @@
-use crate::widgets::{FocusHandle, TextEditor, WithModifier};
+use crate::widgets::{Color, FocusHandle, TextEditor, WithModifier};
 use reactive_core::{Component, Signal};
 
 /// Hint for the input method's keyboard layout. The `TextEditor` still owns
@@ -48,6 +48,14 @@ pub trait TextInput: Component + WithModifier + Sized + 'static {
     fn new(editor: TextEditor) -> Self;
 
     fn font_size(self, size: impl Signal<Value = f64> + 'static) -> Self;
+
+    /// Foreground text color. Overrides [`Theme::colors.text_primary`](crate::widgets::Theme)
+    /// when set; without a theme provider, unset keeps the native default.
+    fn color(self, color: impl Signal<Value = Color> + 'static) -> Self;
+
+    /// Placeholder text color. Overrides [`Theme::colors.text_secondary`](crate::widgets::Theme)
+    /// when set; without a theme provider, unset keeps the native default.
+    fn placeholder_color(self, color: impl Signal<Value = Color> + 'static) -> Self;
 
     /// Shows a hint while the editor is empty without changing its contents.
     fn placeholder(self, placeholder: impl Signal<Value = String> + 'static) -> Self;

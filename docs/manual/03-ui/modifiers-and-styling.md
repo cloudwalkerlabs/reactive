@@ -144,7 +144,39 @@ fn settings_window(ctx: &mut SetupContext, pref: StoredSignal<ThemePreference>) 
 }
 ```
 
-### 2. Reusable Components Projecting Theme Tokens
+### 2. Stock Control Theme Defaults & Precedence
+
+Inside a `ThemeProvider`, stock controls automatically inherit theme tokens for any property not explicitly set on the widget. Resolution order is always **explicit widget prop → nearest `ThemeProvider` role → native platform default**. Outside a `ThemeProvider`, unset props retain their native defaults.
+
+| Widget | Property | Theme Role |
+| --- | --- | --- |
+| `Label` | `color` | `theme.colors.text_primary` |
+| `Label` | `font_size` | `theme.typography.body.font_size` |
+| `Label` | `font_weight` | `theme.typography.body.font_weight` |
+| `Button` (`ButtonRole::Primary`) | `accent` | `theme.colors.accent` |
+| `TextInput` | `color` | `theme.colors.text_primary` |
+| `TextInput` | `placeholder_color` | `theme.colors.text_secondary` |
+
+Opt into the heading style or override a single property without repeating the inherited roles:
+
+```rust
+// Inherits body font_size, body font_weight, and colors.text_primary:
+Label::new("Body copy")
+
+// Opts into heading typography; still inherits colors.text_primary:
+Label::new("Settings")
+    .font_size(move || theme.read().typography.heading.font_size)
+    .font_weight(move || theme.read().typography.heading.font_weight)
+
+// Overrides only color; still inherits body typography:
+Label::new("Muted caption")
+    .color(move || theme.read().colors.text_secondary)
+
+// Primary button inherits theme.colors.accent; explicit .accent(...) wins:
+Button::new("Save", on_save).role(ButtonRole::Primary)
+```
+
+### 3. Reusable Components Projecting Theme Tokens
 
 Reusable components read `use_theme(ctx)` once during setup and project tokens into existing widget props so palette changes update live views in place without rebuilding the component tree:
 
@@ -168,7 +200,7 @@ fn themed_card<C: Component + 'static>(
 }
 ```
 
-### 3. Nested Overrides
+### 4. Nested Overrides
 
 Each `ThemeProvider` supplies a complete `Theme`, and the closest provider wins. To override specific roles while staying reactive to outer theme changes, derive a signal from `use_theme(ctx)`:
 
@@ -186,7 +218,7 @@ fn promo_section(ctx: &mut SetupContext) {
 }
 ```
 
-### 4. App-Specific Roles via Your Own Context
+### 5. App-Specific Roles via Your Own Context
 
 Keep `Theme` focused on shared cross-platform tokens. For domain-specific roles (such as a status badge color or chart palette), define your own `ContextKey<T>` and install it alongside `ThemeProvider`:
 

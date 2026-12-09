@@ -125,6 +125,51 @@ pub fn use_theme(ctx: &SetupContext) -> Option<Rc<dyn Signal<Value = Theme>>> {
     ctx.use_context(&THEME)
 }
 
+/// Returns a high-contrast foreground color (dark ink or white) for an accent
+/// background. Semantic colors default to white to match native filled primary
+/// buttons.
+#[allow(dead_code)]
+pub(crate) fn contrasting_foreground(background: Color) -> Color {
+    match background {
+        Color::Rgba { r, g, b, .. } => {
+            fn linear(c: f32) -> f32 {
+                let c = c.clamp(0.0, 1.0);
+                if c <= 0.04045 {
+                    c / 12.92
+                } else {
+                    ((c + 0.055) / 1.055).powf(2.4)
+                }
+            }
+            let lum = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+            if lum > 0.40 {
+                Color::rgba(0.06, 0.08, 0.12, 1.0)
+            } else {
+                Color::rgba(1.0, 1.0, 1.0, 1.0)
+            }
+        }
+        _ => Color::rgba(1.0, 1.0, 1.0, 1.0),
+    }
+}
+
+/// Adjusts an explicit sRGB color's RGB channels toward white (`delta > 0`) or
+/// black (`delta < 0`) for hover/pressed states. Returns `None` for semantic
+/// colors.
+#[allow(dead_code)]
+pub(crate) fn shade_color(color: Color, delta: f32) -> Option<Color> {
+    let Color::Rgba { r, g, b, a } = color else {
+        return None;
+    };
+    let adjust = |c: f32| {
+        let c = c.clamp(0.0, 1.0);
+        if delta >= 0.0 {
+            c + (1.0 - c) * delta.min(1.0)
+        } else {
+            c * (1.0 + delta.max(-1.0))
+        }
+    };
+    Some(Color::rgba(adjust(r), adjust(g), adjust(b), a))
+}
+
 /// Logical component that installs a reactive [`Theme`] for its subtree.
 ///
 /// `ThemeProvider` adds no native view. It installs the theme signal via
@@ -583,5 +628,351 @@ mod tests {
         // Recreated Window 1 still reflects the shared Light preference.
         assert!(harness.has_label(&format!("w1:{light_bg:?}")));
         assert!(harness.has_label(&format!("w2:{dark_bg:?}")));
+    }
+
+    fn collect_views(
+        root: &crate::mock::MockView,
+        pred: &impl Fn(&crate::mock::MockNode) -> bool,
+        out: &mut Vec<crate::mock::MockView>,
+    ) {
+        let node = root.borrow();
+        if pred(&node) {
+            out.push(root.clone());
+        }
+        let children: Vec<_> = node.children.iter().map(|(_, c)| c.clone()).collect();
+        drop(node);
+        for child in children {
+            collect_views(&child, pred, out);
+        }
+    }
+
+    fn find_by_kind_and_text(
+        root: &crate::mock::MockView,
+        kind: crate::mock::MockKind,
+        text: &str,
+    ) -> crate::mock::MockView {
+        let mut found = Vec::new();
+        collect_views(root, &|n| n.kind == kind && n.text == text, &mut found);
+        assert_eq!(found.len(), 1, "expected 1 {kind:?} with text {text:?}");
+        found.remove(0)
+    }
+
+    #[test]
+    fn label_inherits_theme_defaults_and_respects_explicit_precedence() {
+        use crate::mock::MockKind;
+
+        let theme_slot = Rc::new(RefCell::new(None::<StoredSignal<Theme>>));
+        let theme_ref = Rc::clone(&theme_slot);
+        let custom_color = Color::rgba(0.80, 0.20, 0.15, 1.0);
+
+        let harness = TestHarness::new(move |ctx| {
+            let theme = ctx.create_signal(light_brand_theme());
+            *theme_ref.borrow_mut() = Some(theme.clone());
+
+            ctx.child(
+                col()
+                    .with_child(|_| MockLabel::new("unthemed"))
+                    .with_child(move |_| {
+                        ThemeProvider::new(theme, move |ctx| {
+                            let t = use_theme(ctx).expect("theme");
+                            let h_size = t.clone();
+                            let h_weight = t.clone();
+                            col()
+                                .with_child(|_| MockLabel::new("body"))
+                                .with_child(move |_| {
+                                    MockLabel::new("heading")
+                                        .font_size(move || {
+                                            h_size.read().typography.heading.font_size
+                                        })
+                                        .font_weight(move || {
+                                            h_weight.read().typography.heading.font_weight
+                                        })
+                                })
+                                .with_child(move |_| {
+                                    MockLabel::new("override_color")
+                                        .color(custom_color.into_signal())
+                                })
+                        })
+                    }),
+            );
+        });
+
+        let root = harness.root();
+        let light = light_brand_theme();
+
+        // Providerless label retains native defaults (None).
+        let unthemed = find_by_kind_and_text(&root, MockKind::Label, "unthemed");
+        assert_eq!(unthemed.borrow().color, None);
+        assert_eq!(unthemed.borrow().font_size, None);
+        assert_eq!(unthemed.borrow().font_weight, None);
+
+        // Plain label inherits body typography and primary text color.
+        let body = find_by_kind_and_text(&root, MockKind::Label, "body");
+        assert_eq!(body.borrow().color, Some(light.colors.text_primary));
+        assert_eq!(
+            body.borrow().font_size,
+            Some(light.typography.body.font_size)
+        );
+        assert_eq!(
+            body.borrow().font_weight,
+            Some(light.typography.body.font_weight)
+        );
+
+        // Heading opt-in overrides size & weight, inherits primary color.
+        let heading = find_by_kind_and_text(&root, MockKind::Label, "heading");
+        assert_eq!(heading.borrow().color, Some(light.colors.text_primary));
+        assert_eq!(
+            heading.borrow().font_size,
+            Some(light.typography.heading.font_size)
+        );
+        assert_eq!(
+            heading.borrow().font_weight,
+            Some(light.typography.heading.font_weight)
+        );
+
+        // Single-property override keeps explicit color, inherits body typography.
+        let overridden = find_by_kind_and_text(&root, MockKind::Label, "override_color");
+        assert_eq!(overridden.borrow().color, Some(custom_color));
+        assert_eq!(
+            overridden.borrow().font_size,
+            Some(light.typography.body.font_size)
+        );
+        assert_eq!(
+            overridden.borrow().font_weight,
+            Some(light.typography.body.font_weight)
+        );
+
+        // Color-only theme update preserves widget identity and does not re-invalidate layout.
+        let invalidations_before = body.borrow().layout_invalidations;
+        let dark = dark_brand_theme();
+        theme_slot.borrow().as_ref().unwrap().update(dark.clone());
+        harness.tick();
+
+        let body_after = find_by_kind_and_text(&root, MockKind::Label, "body");
+        assert!(body == body_after, "color update must keep widget identity");
+        assert_eq!(body_after.borrow().color, Some(dark.colors.text_primary));
+        assert_eq!(overridden.borrow().color, Some(custom_color));
+        assert_eq!(heading.borrow().color, Some(dark.colors.text_primary));
+
+        // Font-size update keeps identity and triggers layout invalidation for wrapping text.
+        let mut larger = dark.clone();
+        larger.typography.body.font_size = 18.0;
+        theme_slot.borrow().as_ref().unwrap().update(larger);
+        harness.tick();
+
+        let body_larger = find_by_kind_and_text(&root, MockKind::Label, "body");
+        assert!(body == body_larger);
+        assert_eq!(body_larger.borrow().font_size, Some(18.0));
+        assert!(body_larger.borrow().layout_invalidations > invalidations_before);
+    }
+
+    #[test]
+    fn button_primary_uses_theme_accent_and_explicit_accent_wins() {
+        use crate::mock::MockKind;
+        use crate::widgets::ButtonRole;
+
+        let theme_slot = Rc::new(RefCell::new(None::<StoredSignal<Theme>>));
+        let theme_ref = Rc::clone(&theme_slot);
+        let custom_accent = Color::rgba(0.15, 0.65, 0.35, 1.0);
+
+        let harness = TestHarness::new(move |ctx| {
+            let theme = ctx.create_signal(light_brand_theme());
+            *theme_ref.borrow_mut() = Some(theme.clone());
+
+            ctx.child(
+                col()
+                    .with_child(|_| {
+                        MockButton::new("unthemed_primary", || {}).role(ButtonRole::Primary)
+                    })
+                    .with_child(move |_| {
+                        ThemeProvider::new(theme, move |_| {
+                            col()
+                                .with_child(|_| {
+                                    MockButton::new("themed_primary", || {})
+                                        .role(ButtonRole::Primary)
+                                })
+                                .with_child(move |_| {
+                                    MockButton::new("override_after", || {})
+                                        .role(ButtonRole::Primary)
+                                        .accent(custom_accent.into_signal())
+                                })
+                                .with_child(move |_| {
+                                    MockButton::new("override_before", || {})
+                                        .accent(custom_accent.into_signal())
+                                        .role(ButtonRole::Primary)
+                                })
+                                .with_child(move |_| {
+                                    MockButton::new("destructive", || {})
+                                        .role(ButtonRole::Destructive)
+                                        .accent(custom_accent.into_signal())
+                                })
+                                .with_child(|_| MockButton::new("default_btn", || {}))
+                        })
+                    }),
+            );
+        });
+
+        let root = harness.root();
+        let light = light_brand_theme();
+        let dark = dark_brand_theme();
+
+        assert_eq!(
+            find_by_kind_and_text(&root, MockKind::Button, "unthemed_primary")
+                .borrow()
+                .button_accent,
+            None
+        );
+        let themed = find_by_kind_and_text(&root, MockKind::Button, "themed_primary");
+        assert_eq!(themed.borrow().button_accent, Some(light.colors.accent));
+        assert_eq!(
+            find_by_kind_and_text(&root, MockKind::Button, "override_after")
+                .borrow()
+                .button_accent,
+            Some(custom_accent)
+        );
+        assert_eq!(
+            find_by_kind_and_text(&root, MockKind::Button, "override_before")
+                .borrow()
+                .button_accent,
+            Some(custom_accent)
+        );
+        assert_eq!(
+            find_by_kind_and_text(&root, MockKind::Button, "destructive")
+                .borrow()
+                .button_accent,
+            None
+        );
+        assert_eq!(
+            find_by_kind_and_text(&root, MockKind::Button, "default_btn")
+                .borrow()
+                .button_accent,
+            None
+        );
+
+        // Live theme update updates themed primary button while explicit override stays pinned.
+        theme_slot.borrow().as_ref().unwrap().update(dark.clone());
+        harness.tick();
+
+        let themed_after = find_by_kind_and_text(&root, MockKind::Button, "themed_primary");
+        assert!(themed == themed_after);
+        assert_eq!(
+            themed_after.borrow().button_accent,
+            Some(dark.colors.accent)
+        );
+        assert_eq!(
+            find_by_kind_and_text(&root, MockKind::Button, "override_after")
+                .borrow()
+                .button_accent,
+            Some(custom_accent)
+        );
+    }
+
+    #[test]
+    fn text_input_inherits_theme_colors_and_preserves_editor_state_on_update() {
+        use crate::mock::{MockKind, MockTextInput};
+        use crate::widgets::{Edit, EditOrigin, Selection, TextEditor, TextInput};
+
+        let theme_slot = Rc::new(RefCell::new(None::<StoredSignal<Theme>>));
+        let editor_slot = Rc::new(RefCell::new(None::<TextEditor>));
+        let theme_ref = Rc::clone(&theme_slot);
+        let editor_ref = Rc::clone(&editor_slot);
+        let custom_fg = Color::rgba(0.10, 0.50, 0.25, 1.0);
+        let custom_ph = Color::rgba(0.50, 0.30, 0.60, 1.0);
+
+        let harness = TestHarness::new(move |ctx| {
+            let theme = ctx.create_signal(light_brand_theme());
+            let unthemed_ed = TextEditor::new(ctx, "");
+            let themed_ed = TextEditor::new(ctx, "Hello");
+            let override_ed = TextEditor::new(ctx, "");
+            *theme_ref.borrow_mut() = Some(theme.clone());
+            *editor_ref.borrow_mut() = Some(themed_ed.clone());
+
+            ctx.child(
+                col()
+                    .with_child(move |_| MockTextInput::new(unthemed_ed).placeholder("unthemed"))
+                    .with_child(move |_| {
+                        ThemeProvider::new(theme, move |_| {
+                            col()
+                                .with_child(move |_| {
+                                    MockTextInput::new(themed_ed).placeholder("themed")
+                                })
+                                .with_child(move |_| {
+                                    MockTextInput::new(override_ed)
+                                        .placeholder("override")
+                                        .color(custom_fg.into_signal())
+                                        .placeholder_color(custom_ph.into_signal())
+                                })
+                        })
+                    }),
+            );
+        });
+
+        let root = harness.root();
+        let find_input = |placeholder: &str| {
+            let mut found = Vec::new();
+            collect_views(
+                &root,
+                &|n| n.kind == MockKind::TextInput && n.detail == placeholder,
+                &mut found,
+            );
+            assert_eq!(found.len(), 1);
+            found.remove(0)
+        };
+
+        let light = light_brand_theme();
+        let dark = dark_brand_theme();
+
+        let unthemed = find_input("unthemed");
+        assert_eq!(unthemed.borrow().color, None);
+        assert_eq!(unthemed.borrow().placeholder_color, None);
+
+        let themed = find_input("themed");
+        assert_eq!(themed.borrow().color, Some(light.colors.text_primary));
+        assert_eq!(
+            themed.borrow().placeholder_color,
+            Some(light.colors.text_secondary)
+        );
+
+        let overridden = find_input("override");
+        assert_eq!(overridden.borrow().color, Some(custom_fg));
+        assert_eq!(overridden.borrow().placeholder_color, Some(custom_ph));
+
+        // Establish selection and active IME composition before switching themes.
+        let editor = editor_slot.borrow().as_ref().unwrap().clone();
+        editor.propose_selection(Selection {
+            anchor: 1,
+            focus: 4,
+        });
+        editor.propose_edit(
+            Edit {
+                range: 5..5,
+                text: "nihao".into(),
+            },
+            EditOrigin::Composition,
+        );
+        harness.tick();
+
+        // Switch theme in place: colors update, identity and editor state stay intact.
+        theme_slot.borrow().as_ref().unwrap().update(dark.clone());
+        harness.tick();
+
+        let themed_after = find_input("themed");
+        assert!(
+            themed == themed_after,
+            "theme update must keep TextInput identity"
+        );
+        assert_eq!(themed_after.borrow().color, Some(dark.colors.text_primary));
+        assert_eq!(
+            themed_after.borrow().placeholder_color,
+            Some(dark.colors.text_secondary)
+        );
+        assert_eq!(overridden.borrow().color, Some(custom_fg));
+        assert_eq!(overridden.borrow().placeholder_color, Some(custom_ph));
+
+        editor.with_state_untracked(|state| {
+            assert_eq!(state.text, "Hellonihao");
+            assert_eq!(state.selection, Selection::caret(10));
+            assert_eq!(state.composition, Some(5..10));
+        });
     }
 }

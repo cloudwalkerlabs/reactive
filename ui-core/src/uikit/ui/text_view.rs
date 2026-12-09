@@ -39,6 +39,8 @@ use std::ops::Range;
 pub struct TextInput {
     editor: TextEditor,
     font_size: Option<Box<dyn Signal<Value = f64>>>,
+    color: Option<Box<dyn Signal<Value = crate::widgets::Color>>>,
+    placeholder_color: Option<Box<dyn Signal<Value = crate::widgets::Color>>>,
     focus: Option<FocusHandle>,
     single_line: bool,
     submit: Option<(ReturnKey, Box<dyn Fn()>)>,
@@ -518,6 +520,8 @@ impl Component for TextInput {
         let Self {
             editor,
             font_size,
+            color,
+            placeholder_color,
             focus,
             single_line,
             submit,
@@ -625,6 +629,37 @@ impl Component for TextInput {
             });
         }
 
+        let theme = crate::widgets::use_theme(ctx);
+        if let Some(color) = color {
+            let view = text_view.clone();
+            view.setBackgroundColor(Some(&UIColor::clearColor()));
+            ctx.create_effect(move |_, _| {
+                let c = super::label::native_color(color.read());
+                view.setTextColor(Some(&c));
+            });
+        } else if let Some(theme) = theme.clone() {
+            let view = text_view.clone();
+            view.setBackgroundColor(Some(&UIColor::clearColor()));
+            ctx.create_effect(move |_, _| {
+                let c = super::label::native_color(theme.read().colors.text_primary);
+                view.setTextColor(Some(&c));
+            });
+        }
+
+        if let Some(label) = placeholder_label.clone() {
+            if let Some(placeholder_color) = placeholder_color {
+                ctx.create_effect(move |_, _| {
+                    let c = super::label::native_color(placeholder_color.read());
+                    unsafe { label.setTextColor(Some(&c)) };
+                });
+            } else if let Some(theme) = theme {
+                ctx.create_effect(move |_, _| {
+                    let c = super::label::native_color(theme.read().colors.text_secondary);
+                    unsafe { label.setTextColor(Some(&c)) };
+                });
+            }
+        }
+
         if let (Some(label), Some(placeholder)) = (placeholder_label, placeholder) {
             let view = text_view.clone();
             ctx.create_effect(move |_, _| {
@@ -668,6 +703,8 @@ impl crate::widgets::TextInput for TextInput {
         Self {
             editor,
             font_size: None,
+            color: None,
+            placeholder_color: None,
             focus: None,
             single_line: false,
             submit: None,
@@ -716,6 +753,19 @@ impl crate::widgets::TextInput for TextInput {
 
     fn font_size(mut self, size: impl Signal<Value = f64> + 'static) -> Self {
         self.font_size.replace(Box::new(size));
+        self
+    }
+
+    fn color(mut self, color: impl Signal<Value = crate::widgets::Color> + 'static) -> Self {
+        self.color = Some(Box::new(color));
+        self
+    }
+
+    fn placeholder_color(
+        mut self,
+        color: impl Signal<Value = crate::widgets::Color> + 'static,
+    ) -> Self {
+        self.placeholder_color = Some(Box::new(color));
         self
     }
 }

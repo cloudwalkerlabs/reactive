@@ -114,6 +114,8 @@ pub use text_input::*;
 pub use theme::{
     THEME, TextStyle, Theme, ThemeColors, ThemeProvider, ThemeSpacing, ThemeTypography, use_theme,
 };
+#[allow(unused_imports)]
+pub(crate) use theme::{contrasting_foreground, shade_color};
 pub use toggle::Toggle;
 pub use window::*;
 

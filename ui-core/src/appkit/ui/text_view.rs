@@ -33,6 +33,8 @@ use std::ops::Range;
 pub struct TextInput {
     editor: TextEditor,
     font_size: Option<Box<dyn Signal<Value = f64>>>,
+    color: Option<Box<dyn Signal<Value = crate::widgets::Color>>>,
+    placeholder_color: Option<Box<dyn Signal<Value = crate::widgets::Color>>>,
     focus: Option<FocusHandle>,
     single_line: bool,
     submit: Option<(ReturnKey, Box<dyn Fn()>)>,
@@ -61,6 +63,7 @@ struct Ivars {
     shared: OnceCell<Shared>,
     report_focus: OnceCell<Box<dyn Fn(bool)>>,
     placeholder: RefCell<Option<Retained<NSString>>>,
+    placeholder_color: RefCell<Option<Retained<NSColor>>>,
 }
 
 define_class!(
@@ -84,7 +87,12 @@ define_class!(
                 if let Some(container) = unsafe { self.textContainer() } {
                     point.x += container.lineFragmentPadding();
                 }
-                let color = NSColor::placeholderTextColor();
+                let color = self
+                    .ivars()
+                    .placeholder_color
+                    .borrow()
+                    .clone()
+                    .unwrap_or_else(NSColor::placeholderTextColor);
                 let font = self.font().unwrap_or_else(|| NSFont::systemFontOfSize(NSFont::systemFontSize()));
                 let attrs = unsafe {
                     NSDictionary::from_slices(
@@ -388,6 +396,8 @@ impl Component for TextInput {
         let Self {
             editor,
             font_size,
+            color,
+            placeholder_color,
             focus,
             single_line,
             submit,
@@ -455,6 +465,42 @@ impl Component for TextInput {
             });
         }
 
+        let theme = crate::widgets::use_theme(ctx);
+        if let Some(color) = color {
+            let view = text_view.clone();
+            view.setDrawsBackground(false);
+            ctx.create_effect(move |_, _| {
+                let c = super::label::native_color(color.read());
+                view.setTextColor(Some(&c));
+                view.setInsertionPointColor(Some(&c));
+            });
+        } else if let Some(theme) = theme.clone() {
+            let view = text_view.clone();
+            view.setDrawsBackground(false);
+            ctx.create_effect(move |_, _| {
+                let c = super::label::native_color(theme.read().colors.text_primary);
+                view.setTextColor(Some(&c));
+                view.setInsertionPointColor(Some(&c));
+            });
+        }
+
+        if let Some(placeholder_color) = placeholder_color {
+            let view = text_view.clone();
+            ctx.create_effect(move |_, _| {
+                *view.ivars().placeholder_color.borrow_mut() =
+                    Some(super::label::native_color(placeholder_color.read()));
+                view.setNeedsDisplay(true);
+            });
+        } else if let Some(theme) = theme {
+            let view = text_view.clone();
+            ctx.create_effect(move |_, _| {
+                *view.ivars().placeholder_color.borrow_mut() = Some(super::label::native_color(
+                    theme.read().colors.text_secondary,
+                ));
+                view.setNeedsDisplay(true);
+            });
+        }
+
         if let Some(placeholder) = placeholder {
             let view = text_view.clone();
             ctx.create_effect(move |_, _| {
@@ -489,6 +535,8 @@ impl crate::widgets::TextInput for TextInput {
         Self {
             editor,
             font_size: None,
+            color: None,
+            placeholder_color: None,
             focus: None,
             single_line: false,
             submit: None,
@@ -531,6 +579,19 @@ impl crate::widgets::TextInput for TextInput {
 
     fn font_size(mut self, size: impl Signal<Value = f64> + 'static) -> Self {
         self.font_size.replace(Box::new(size));
+        self
+    }
+
+    fn color(mut self, color: impl Signal<Value = crate::widgets::Color> + 'static) -> Self {
+        self.color = Some(Box::new(color));
+        self
+    }
+
+    fn placeholder_color(
+        mut self,
+        color: impl Signal<Value = crate::widgets::Color> + 'static,
+    ) -> Self {
+        self.placeholder_color = Some(Box::new(color));
         self
     }
 }

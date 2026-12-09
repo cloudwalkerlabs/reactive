@@ -37,6 +37,65 @@ static PROP_PLACEHOLDER: Prop<TextInput, TextBox, String> = Prop::new(|textbox, 
     super::ignore_error(textbox.SetPlaceholderText(&super::hstring(&text)));
 });
 
+static PROP_COLOR: Prop<TextInput, TextBox, crate::widgets::Color> = Prop::new(|textbox, color| {
+    if let Ok(brush) = super::label::color_brush(color) {
+        if let Ok(resources) = textbox.Resources() {
+            super::button::set_resource_brush(&resources, "TextControlForeground", &brush);
+            super::button::set_resource_brush(
+                &resources,
+                "TextControlForegroundPointerOver",
+                &brush,
+            );
+            super::button::set_resource_brush(&resources, "TextControlForegroundFocused", &brush);
+            if let Ok(transparent) =
+                super::label::color_brush(crate::widgets::Color::rgba(0.0, 0.0, 0.0, 0.0))
+            {
+                super::button::set_resource_brush(
+                    &resources,
+                    "TextControlBackground",
+                    &transparent,
+                );
+                super::button::set_resource_brush(
+                    &resources,
+                    "TextControlBackgroundPointerOver",
+                    &transparent,
+                );
+                super::button::set_resource_brush(
+                    &resources,
+                    "TextControlBackgroundFocused",
+                    &transparent,
+                );
+                super::ignore_error(textbox.SetBackground(&transparent));
+            }
+        }
+        super::ignore_error(textbox.SetForeground(&brush));
+    }
+});
+
+static PROP_PLACEHOLDER_COLOR: Prop<TextInput, TextBox, crate::widgets::Color> =
+    Prop::new(|textbox, color| {
+        if let Ok(brush) = super::label::color_brush(color) {
+            if let Ok(resources) = textbox.Resources() {
+                super::button::set_resource_brush(
+                    &resources,
+                    "TextControlPlaceholderForeground",
+                    &brush,
+                );
+                super::button::set_resource_brush(
+                    &resources,
+                    "TextControlPlaceholderForegroundPointerOver",
+                    &brush,
+                );
+                super::button::set_resource_brush(
+                    &resources,
+                    "TextControlPlaceholderForegroundFocused",
+                    &brush,
+                );
+            }
+            super::ignore_error(textbox.SetPlaceholderForeground(&brush));
+        }
+    });
+
 static PROP_SINGLE_LINE: Prop<TextInput, TextBox, bool> = Prop::new(|textbox, single_line| {
     super::ignore_error(textbox.SetAcceptsReturn(!single_line));
     super::ignore_error(textbox.SetTextWrapping(if single_line {
@@ -368,10 +427,31 @@ impl widgets::TextInput for TextInput {
             Default::default(),
             &super::VIEW_REGISTRY_KEY,
         )
+        .bind_theme_default("color", |view, ctx, theme| {
+            PROP_COLOR.bind(ctx, view, move || theme.read().colors.text_primary);
+        })
+        .bind_theme_default("placeholder_color", |view, ctx, theme| {
+            PROP_PLACEHOLDER_COLOR.bind(ctx, view, move || theme.read().colors.text_secondary);
+        })
     }
 
     fn font_size(self, size: impl Signal<Value = f64> + 'static) -> Self {
         self.bind(PROP_FONT_SIZE, size)
+    }
+
+    fn color(self, color: impl Signal<Value = crate::widgets::Color> + 'static) -> Self {
+        self.bind_keyed("color", move |view, ctx| {
+            PROP_COLOR.bind(ctx, view, color);
+        })
+    }
+
+    fn placeholder_color(
+        self,
+        color: impl Signal<Value = crate::widgets::Color> + 'static,
+    ) -> Self {
+        self.bind_keyed("placeholder_color", move |view, ctx| {
+            PROP_PLACEHOLDER_COLOR.bind(ctx, view, color);
+        })
     }
 
     fn enabled(self, enabled: impl Signal<Value = bool> + 'static) -> Self {

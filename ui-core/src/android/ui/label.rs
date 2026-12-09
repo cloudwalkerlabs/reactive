@@ -115,10 +115,21 @@ impl widgets::Label for Label {
             &super::VIEW_REGISTRY_KEY,
         )
         .bind(PROP_TEXT, text)
+        .bind_theme_default("color", |view, ctx, theme| {
+            PROP_COLOR.bind(ctx, view, move || theme.read().colors.text_primary);
+        })
+        .bind_theme_default("font_size", |view, ctx, theme| {
+            PROP_FONT_SIZE.bind(ctx, view, move || theme.read().typography.body.font_size);
+        })
+        .bind_theme_default("font_weight", |view, ctx, theme| {
+            PROP_WEIGHT.bind(ctx, view, move || theme.read().typography.body.font_weight);
+        })
     }
 
     fn color(self, color: impl Signal<Value = Color> + 'static) -> Self {
-        self.bind(PROP_COLOR, color)
+        self.bind_keyed("color", move |view, ctx| {
+            PROP_COLOR.bind(ctx, view, color);
+        })
     }
 
     fn max_lines(self, lines: impl Signal<Value = Option<usize>> + 'static) -> Self {
@@ -126,11 +137,15 @@ impl widgets::Label for Label {
     }
 
     fn font_weight(self, weight: impl Signal<Value = FontWeight> + 'static) -> Self {
-        self.bind(PROP_WEIGHT, weight)
+        self.bind_keyed("font_weight", move |view, ctx| {
+            PROP_WEIGHT.bind(ctx, view, weight);
+        })
     }
 
     fn font_size(self, size: impl Signal<Value = f64> + 'static) -> Self {
-        self.bind(PROP_FONT_SIZE, size)
+        self.bind_keyed("font_size", move |view, ctx| {
+            PROP_FONT_SIZE.bind(ctx, view, size);
+        })
     }
 
     fn alignment(self, alignment: impl Signal<Value = TextAlignment> + 'static) -> Self {
@@ -201,5 +216,69 @@ pub(super) fn native_color(view: &JavaObject, color: Color) -> u32 {
             let [r, g, b, a] = color.rgba8().unwrap();
             u32::from_be_bytes([a, r, g, b])
         }
+    }
+}
+
+/// Builds a two-state Android `ColorStateList` with a dimmed disabled state
+/// (`-android.R.attr.state_enabled`) and a full-alpha default state.
+pub(super) fn apply_color_state_list(
+    view: &JavaObject,
+    method: &str,
+    argb: u32,
+    disabled_alpha_scale: f32,
+) {
+    use crate::android::java::{check, env};
+    use jni::objects::JObject;
+
+    let [a, r, g, b] = argb.to_be_bytes();
+    let disabled_a = ((f32::from(a)) * disabled_alpha_scale)
+        .round()
+        .clamp(0.0, 255.0) as u8;
+    let disabled_argb = u32::from_be_bytes([disabled_a, r, g, b]);
+
+    let mut env = env();
+    let state_enabled = env
+        .get_static_field("android/R$attr", "state_enabled", "I")
+        .and_then(|v| v.i());
+    let state_enabled = check(&env, state_enabled, "android.R.attr.state_enabled");
+
+    let disabled_row = check(&env, env.new_int_array(1), "disabled state row");
+    check(
+        &env,
+        env.set_int_array_region(&disabled_row, 0, &[-state_enabled]),
+        "set disabled state",
+    );
+    let default_row = check(&env, env.new_int_array(0), "default state row");
+    let states = env.new_object_array(2, "[I", JObject::null());
+    let states = check(&env, states, "state matrix");
+    let res = env.set_object_array_element(&states, 0, &disabled_row);
+    check(&env, res, "set disabled state row");
+    let res = env.set_object_array_element(&states, 1, &default_row);
+    check(&env, res, "set default state row");
+
+    let colors = env.new_int_array(2);
+    let colors = check(&env, colors, "state colors");
+    let res = env.set_int_array_region(&colors, 0, &[disabled_argb as i32, argb as i32]);
+    check(&env, res, "set state colors");
+
+    let list = env.new_object(
+        "android/content/res/ColorStateList",
+        "([[I[I)V",
+        &[JValue::Object(&states), JValue::Object(&colors)],
+    );
+    let list = check(&env, list, "ColorStateList");
+    view.call_void(
+        method,
+        "(Landroid/content/res/ColorStateList;)V",
+        &[JValue::Object(&list)],
+    );
+    for obj in [
+        list,
+        colors.into(),
+        states.into(),
+        default_row.into(),
+        disabled_row.into(),
+    ] {
+        let _ = env.delete_local_ref(obj);
     }
 }

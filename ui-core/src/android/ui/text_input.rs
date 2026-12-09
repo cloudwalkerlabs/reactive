@@ -37,6 +37,8 @@ const CLASS: &str = "io/cloudwalkerlabs/reactive/ReactiveEditText";
 pub struct TextInput {
     editor: TextEditor,
     font_size: Option<Box<dyn Signal<Value = f64>>>,
+    color: Option<Box<dyn Signal<Value = crate::widgets::Color>>>,
+    placeholder_color: Option<Box<dyn Signal<Value = crate::widgets::Color>>>,
     focus: Option<FocusHandle>,
     single_line: bool,
     secure: bool,
@@ -355,6 +357,8 @@ impl Component for TextInput {
         let Self {
             editor,
             font_size,
+            color,
+            placeholder_color,
             focus,
             single_line,
             secure,
@@ -462,6 +466,7 @@ impl Component for TextInput {
         }
 
         if let Some(font_size) = font_size {
+            let view = view.clone();
             ctx.create_effect(move |_, _| {
                 // Size in `sp`, so the user's font scale is respected.
                 view.call_void(
@@ -469,6 +474,34 @@ impl Component for TextInput {
                     "(F)V",
                     &[JValue::Float(font_size.read() as f32)],
                 );
+            });
+        }
+
+        let theme = crate::widgets::use_theme(ctx);
+        if let Some(color) = color {
+            let view = view.clone();
+            ctx.create_effect(move |_, _| {
+                let argb = super::label::native_color(&view, color.read());
+                super::label::apply_color_state_list(&view, "setTextColor", argb, 0.38);
+            });
+        } else if let Some(theme) = theme.clone() {
+            let view = view.clone();
+            ctx.create_effect(move |_, _| {
+                let argb = super::label::native_color(&view, theme.read().colors.text_primary);
+                super::label::apply_color_state_list(&view, "setTextColor", argb, 0.38);
+            });
+        }
+
+        if let Some(placeholder_color) = placeholder_color {
+            let view = view.clone();
+            ctx.create_effect(move |_, _| {
+                let argb = super::label::native_color(&view, placeholder_color.read());
+                view.call_void("setHintTextColor", "(I)V", &[JValue::Int(argb as i32)]);
+            });
+        } else if let Some(theme) = theme {
+            ctx.create_effect(move |_, _| {
+                let argb = super::label::native_color(&view, theme.read().colors.text_secondary);
+                view.call_void("setHintTextColor", "(I)V", &[JValue::Int(argb as i32)]);
             });
         }
 
@@ -491,6 +524,8 @@ impl crate::widgets::TextInput for TextInput {
         Self {
             editor,
             font_size: None,
+            color: None,
+            placeholder_color: None,
             focus: None,
             single_line: false,
             secure: false,
@@ -540,6 +575,19 @@ impl crate::widgets::TextInput for TextInput {
 
     fn font_size(mut self, size: impl Signal<Value = f64> + 'static) -> Self {
         self.font_size.replace(Box::new(size));
+        self
+    }
+
+    fn color(mut self, color: impl Signal<Value = crate::widgets::Color> + 'static) -> Self {
+        self.color = Some(Box::new(color));
+        self
+    }
+
+    fn placeholder_color(
+        mut self,
+        color: impl Signal<Value = crate::widgets::Color> + 'static,
+    ) -> Self {
+        self.placeholder_color = Some(Box::new(color));
         self
     }
 }

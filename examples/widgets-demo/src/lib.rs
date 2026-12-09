@@ -473,23 +473,79 @@ fn themed_settings_screen(ctx: &mut SetupContext) {
                             )
                         })
                         .with_child(move |_| {
-                            TextInput::new(name_editor)
-                                .placeholder("Enter display name")
-                                .modifier(Modifier::new().height(36usize))
+                            move |ctx: &mut SetupContext| {
+                                let theme = use_theme(ctx).expect("input wrapper theme");
+                                ctx.child(
+                                    Flex::new(
+                                        FlexProps {
+                                            direction: FlexDirection::Column,
+                                            align_items: AlignItems::Stretch,
+                                            ..Default::default()
+                                        }
+                                        .into_signal(),
+                                    )
+                                    .modifier(
+                                        Modifier::new().paddings(EdgeInsets::symmetric(4, 8)),
+                                    )
+                                    .surface_style(move || {
+                                        let t = theme.read();
+                                        SurfaceStyle {
+                                            background: Some(t.colors.background),
+                                            corner_radius: 8.0,
+                                            border: Some((1.0, t.colors.outline)),
+                                            opacity: 1.0,
+                                        }
+                                    })
+                                    .with_child(move |_| {
+                                        TextInput::new(name_editor)
+                                            .placeholder("Enter display name")
+                                            .modifier(Modifier::new().height(36usize))
+                                    }),
+                                );
+                            }
                         })
                         .with_child(move |_| {
-                            primary_action("Save profile", move || {
-                                let text = save_editor.text();
-                                let trimmed = text.trim();
-                                save_target.update(if trimmed.is_empty() {
-                                    "(empty)".to_string()
-                                } else {
-                                    trimmed.to_string()
-                                });
+                            let save_editor = save_editor.clone();
+                            let reset_editor = save_editor.clone();
+                            let save_target = save_target.clone();
+                            let reset_target = save_target.clone();
+                            Flex::new(
+                                FlexProps {
+                                    direction: FlexDirection::Row,
+                                    align_items: AlignItems::Center,
+                                    gap: FlexUnit::Absolute(10),
+                                    ..Default::default()
+                                }
+                                .into_signal(),
+                            )
+                            .with_child(move |_| {
+                                Button::new("Save profile", move || {
+                                    let text = save_editor.text();
+                                    let trimmed = text.trim();
+                                    save_target.update(if trimmed.is_empty() {
+                                        "(empty)".to_string()
+                                    } else {
+                                        trimmed.to_string()
+                                    });
+                                })
+                                .role(ButtonRole::Primary)
+                            })
+                            .with_child(|_| {
+                                Button::new("Disabled", || {})
+                                    .role(ButtonRole::Primary)
+                                    .enabled(false)
+                            })
+                            .with_child(move |_| {
+                                Button::new("Clear", move || {
+                                    reset_editor.set_text("");
+                                    reset_target.update("(empty)".to_string());
+                                })
+                                .role(ButtonRole::Destructive)
                             })
                         })
                         .with_child(move |_| {
-                            themed_body(move || format!("Saved: {}", saved_name.read()))
+                            // Plain Label inherits body typography and text_primary from ThemeProvider.
+                            Label::new(move || format!("Saved: {}", saved_name.read()))
                         })
                     })
                 }
@@ -524,9 +580,11 @@ fn themed_settings_screen(ctx: &mut SetupContext) {
                                     )
                                 })
                                 .with_child(move |_| {
-                                    primary_action("Trigger nested action", move || {
+                                    // Native ButtonRole::Primary inherits the nested ThemeProvider's accent.
+                                    Button::new("Trigger nested action", move || {
                                         count_action.update(count_action.read() + 1);
                                     })
+                                    .role(ButtonRole::Primary)
                                 })
                                 .with_child(move |_| {
                                     themed_body(move || {
@@ -542,47 +600,37 @@ fn themed_settings_screen(ctx: &mut SetupContext) {
     }));
 }
 
+/// Opts into the theme's heading typography while inheriting `colors.text_primary`.
 fn themed_heading(text: impl Signal<Value = String> + 'static) -> impl Component + 'static {
     move |ctx: &mut SetupContext| {
         let theme = use_theme(ctx).expect("themed_heading requires ThemeProvider");
         let size_t = theme.clone();
-        let weight_t = theme.clone();
-        let color_t = theme;
+        let weight_t = theme;
         ctx.child(
             Label::new(text)
                 .font_size(move || size_t.read().typography.heading.font_size)
-                .font_weight(move || weight_t.read().typography.heading.font_weight)
-                .color(move || color_t.read().colors.text_primary),
+                .font_weight(move || weight_t.read().typography.heading.font_weight),
         );
     }
 }
 
+/// Overrides size and weight while inheriting `colors.text_primary`.
 fn themed_card_title(text: impl Signal<Value = String> + 'static) -> impl Component + 'static {
     move |ctx: &mut SetupContext| {
         let theme = use_theme(ctx).expect("themed_card_title requires ThemeProvider");
-        let size_t = theme.clone();
-        let color_t = theme;
         ctx.child(
             Label::new(text)
-                .font_size(move || size_t.read().typography.body.font_size + 2.0)
-                .font_weight(FontWeight::Semibold.into_signal())
-                .color(move || color_t.read().colors.text_primary),
+                .font_size(move || theme.read().typography.body.font_size + 2.0)
+                .font_weight(FontWeight::Semibold.into_signal()),
         );
     }
 }
 
+/// Single-property override: sets secondary text color while inheriting body typography.
 fn themed_body(text: impl Signal<Value = String> + 'static) -> impl Component + 'static {
     move |ctx: &mut SetupContext| {
         let theme = use_theme(ctx).expect("themed_body requires ThemeProvider");
-        let size_t = theme.clone();
-        let weight_t = theme.clone();
-        let color_t = theme;
-        ctx.child(
-            Label::new(text)
-                .font_size(move || size_t.read().typography.body.font_size)
-                .font_weight(move || weight_t.read().typography.body.font_weight)
-                .color(move || color_t.read().colors.text_secondary),
-        );
+        ctx.child(Label::new(text).color(move || theme.read().colors.text_secondary));
     }
 }
 
@@ -611,51 +659,6 @@ fn themed_card<C: Component + 'static>(
                 }
             }),
         );
-    }
-}
-
-fn primary_action(
-    title: impl Signal<Value = String> + 'static,
-    on_press: impl Fn() + 'static,
-) -> impl Component + 'static {
-    move |ctx: &mut SetupContext| {
-        let theme = use_theme(ctx).expect("primary_action requires ThemeProvider");
-        let surface_t = theme.clone();
-        let pad_t = theme.clone();
-        let text_t = theme;
-        ctx.child(Pressable::new(
-            move |_| {
-                Flex::new(
-                    FlexProps {
-                        direction: FlexDirection::Row,
-                        justify_content: JustifyContent::Center,
-                        align_items: AlignItems::Center,
-                        ..Default::default()
-                    }
-                    .into_signal(),
-                )
-                .modifier(Modifier::new().paddings(move || {
-                    let s = pad_t.read().spacing;
-                    EdgeInsets::symmetric(s.sm, s.md)
-                }))
-                .surface_style(move || {
-                    let t = surface_t.read();
-                    SurfaceStyle {
-                        background: Some(t.colors.accent),
-                        corner_radius: t.corner_radius * 0.75,
-                        border: None,
-                        opacity: 1.0,
-                    }
-                })
-                .with_child(move |_| {
-                    Label::new(title)
-                        .font_size(move || text_t.read().typography.body.font_size)
-                        .font_weight(FontWeight::Semibold.into_signal())
-                        .color(Color::rgba(1.0, 1.0, 1.0, 1.0).into_signal())
-                })
-            },
-            on_press,
-        ));
     }
 }
 
