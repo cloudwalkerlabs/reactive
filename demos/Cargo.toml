@@ -6,6 +6,7 @@ members = [
     "async-search-demo",
     "endless-feed-demo",
     "notes-demo",
+    "jmap-client",
 ]
 
 [workspace.package]
