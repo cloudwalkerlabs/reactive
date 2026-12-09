@@ -113,7 +113,7 @@ fn account_form(ctx: &mut SetupContext) {
     };
 
     let theme = ctx.use_context(&FORM_THEME);
-    let insets = ctx.use_context(&WINDOW_INSETS);
+    let insets = ctx.use_context(&CONTENT_INSETS);
 
     let submit_action = {
         let name = name_editor.clone();

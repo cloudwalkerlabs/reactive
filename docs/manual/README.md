@@ -27,7 +27,7 @@ If you are new to Reactive, read [Part 1](./01-welcome/README.md) and [Part 2](.
 ### 3. Building UI: Layout, Styling & Widgets
 - [Everyday Widgets](./03-ui/widgets-overview.md) — `Window`, `Label`, `Button`, `Pressable`, `Image`, `Divider`, `Toggle`, `Slider`, `Picker`, `ProgressIndicator`
 - [Layout: Flex, Stack & ScrollView](./03-ui/layout.md) — Flexbox with Taffy, `Stack` overlays, `ScrollView`, and reactive layout invalidation
-- [Modifiers, Styling & Theming](./03-ui/modifiers-and-styling.md) — `Modifier`, `CommonModifiers`, `SurfaceStyle`, `Color`, dark mode (`COLOR_SCHEME`), and safe areas (`WINDOW_INSETS`)
+- [Modifiers, Styling & Theming](./03-ui/modifiers-and-styling.md) — `Modifier`, `CommonModifiers`, `SurfaceStyle`, `Color`, dark mode (`COLOR_SCHEME`), and safe areas (`CONTENT_INSETS`)
 - [Text Editing & Forms](./03-ui/text-input.md) — `TextInput`, `SecureInput`, `TextEditor`, edit filtering, selection, IME composition, and `FocusHandle`
 - [Lists & LazyList](./03-ui/lists.md) — Virtualized lists, `LazyList` sections, `ListData` (`Rc<[T]>`), diffing, row recycling, and `ListState`
 
@@ -60,13 +60,13 @@ A standalone Cargo workspace in [`demos/`](../../demos/README.md) walks through 
 - [`demos/counter-demo`](../../demos/counter-demo/src/lib.rs) — Minimal starter app: `reactive::app!`, `StoredSignal`, computed closures vs. `create_memo`, `Show`, and `SurfaceStyle`
 - [`demos/form-demo`](../../demos/form-demo/src/lib.rs) — Account setup form: `TextInput`, `SecureInput`, `FocusHandle`, `Picker`, `Toggle`, `ScrollView`, `Alert`, `ContextKey`, `COLOR_SCHEME`, and `Accessibility`
 - [`demos/async-search-demo`](../../demos/async-search-demo/src/lib.rs) — Live Hacker News Algolia search: `create_resource` + `ResourceState` stale-while-revalidate, `create_stream`, Tokio integration, and `Match` + `extract!`
-- [`demos/endless-feed-demo`](../../demos/endless-feed-demo/src/lib.rs) — Async-loading endless `LazyList` backed by the live Hacker News Algolia API: `LazyList` sections (`item`, `items_keyed`, `item_when`), `ListState::visible_range()` infinite scroll, `NavigationStack`, `ContextMenu`, `WINDOW_INSETS`, and `app!(state = ..., view = ...)`
+- [`demos/endless-feed-demo`](../../demos/endless-feed-demo/src/lib.rs) — Async-loading endless `LazyList` backed by the live Hacker News Algolia API: `LazyList` sections (`item`, `items_keyed`, `item_when`), `ListState::visible_range()` infinite scroll, `NavigationStack`, `ContextMenu`, and `app!(state = ..., view = ...)`
 - [`demos/notes-demo`](../../demos/notes-demo/src/lib.rs) — Platform-generic `fn<P: Platform>` components, `ContextKey` store, `APP_LIFECYCLE`/`LOCALE`/`LAYOUT_DIRECTION`, and headless `MockPlatform` + `TestHarness` tests
 
 ### Focused Widget Showcases (`examples/`)
 
 - [`examples/flex-demo`](../../examples/flex-demo/src/lib.rs) — Flexbox layout, responsive modifiers, and `Show`
-- [`examples/widgets-demo`](../../examples/widgets-demo/src/lib.rs) — Everyday controls, `Stack` alignment, `SurfaceStyle`, `COLOR_SCHEME`, and `WINDOW_INSETS`
+- [`examples/widgets-demo`](../../examples/widgets-demo/src/lib.rs) — Everyday controls, `Stack` alignment, `SurfaceStyle`, `COLOR_SCHEME`, and `CONTENT_INSETS`
 - [`examples/text-demo`](../../examples/text-demo/src/lib.rs) — `TextEditor`, edit filtering, app-side edits, and live selection/composition inspection
 - [`examples/list-demo`](../../examples/list-demo/src/lib.rs) — Vertical/horizontal `List`, `LazyList`, `ListComparator`, `ListState` scrolling, and memos
 - [`examples/navigation-demo`](../../examples/navigation-demo/src/lib.rs) — `NavigationStack`, `TabView`, `Sheet`, `Alert`, and `ContextMenu`

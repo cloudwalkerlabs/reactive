@@ -27,6 +27,7 @@ impl NativeViewRegistry<gtk4::Widget> for WindowViewRegistry {
 impl Component for Window {
     fn setup(self: Box<Self>, ctx: &mut SetupContext) {
         ctx.provide_context(&crate::widgets::WINDOW_INSETS, Default::default());
+        ctx.set_static_context(&crate::widgets::CONTENT_INSETS, Default::default());
         let locale = std::env::var("LC_ALL")
             .or_else(|_| std::env::var("LANG"))
             .ok()

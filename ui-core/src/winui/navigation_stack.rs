@@ -13,6 +13,9 @@ impl NavigationPlatform for super::WinUI {
                 bind_routes(
                     ctx,
                     navigation,
+                    |ctx, content| {
+                        ctx.boxed_child(content);
+                    },
                     {
                         let children = children.clone();
                         move |_, view| {

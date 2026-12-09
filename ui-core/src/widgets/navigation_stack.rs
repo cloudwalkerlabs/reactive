@@ -11,6 +11,7 @@ pub struct NavigationStack<P, R: 'static> {
     pub content: Box<RouteContent<R>>,
     title: Rc<dyn Fn(&R) -> String>,
     modifier: Modifier,
+    pub(crate) edge_to_edge: bool,
     platform: PhantomData<P>,
 }
 
@@ -21,6 +22,7 @@ impl<P, R: 'static> NavigationStack<P, R> {
             content: Box::new(screen),
             title: Rc::new(|_| String::new()),
             modifier: Modifier::default(),
+            edge_to_edge: false,
             platform: PhantomData,
         }
     }
@@ -33,6 +35,14 @@ impl<P, R: 'static> NavigationStack<P, R> {
 
     pub fn title_signal(&self) -> Rc<dyn Fn(&R) -> String> {
         self.title.clone()
+    }
+
+    /// Allows the hosted pages to extend beneath system bars where the parent
+    /// offers that space. Read [`super::CONTENT_INSETS`] inside a page for
+    /// its remaining overlap with system UI.
+    pub fn edge_to_edge(mut self, enabled: bool) -> Self {
+        self.edge_to_edge = enabled;
+        self
     }
 
     pub fn view_modifier(&self) -> Modifier {
@@ -72,6 +82,7 @@ impl<P: NavigationPlatform, R: 'static> Component for NavigationStack<P, R> {
 pub(crate) fn bind_routes<P, R, Page>(
     ctx: &SetupContext,
     navigation: NavigationStack<P, R>,
+    mut host_page: impl FnMut(&mut SetupContext, BoxedComponent) + 'static,
     mut insert: impl FnMut(&R, P::NativeViewHandle) -> Page + 'static,
     mut display: impl FnMut(&[(Rc<R>, Page)], &[(Rc<R>, Page)]) + 'static,
 ) where
@@ -101,7 +112,7 @@ pub(crate) fn bind_routes<P, R, Page>(
         let disposed = mounted.split_off(retained);
         for route in &routes[retained..] {
             let host = HostedView::new(scope, parent, P::native_view_registry_key(), |ctx| {
-                ctx.boxed_child(page_content::<P>((navigation.content)(route.clone())));
+                host_page(ctx, page_content::<P>((navigation.content)(route.clone())));
             });
             let view = host
                 .view()

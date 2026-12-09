@@ -20,7 +20,11 @@ public final class ReactiveTabView extends LinearLayout {
         addView(pages, new LayoutParams(LayoutParams.MATCH_PARENT, 0, 1));
         tabs = new RadioGroup(context);
         tabs.setOrientation(HORIZONTAL);
-        addView(tabs, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+        ReactiveWindowLayout tabBar = new ReactiveWindowLayout(context);
+        tabBar.connectPage(0, false);
+        tabBar.addView(tabs, new FrameLayout.LayoutParams(
+                LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+        addView(tabBar, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
     }
 
     public void addTab(String title, View page, NativeCallback callback) {

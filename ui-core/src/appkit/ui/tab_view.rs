@@ -39,6 +39,9 @@ impl TabPlatform for super::platform::AppKit {
                 bind_tabs(
                     ctx,
                     tabs,
+                    |ctx, content| {
+                        ctx.boxed_child(content);
+                    },
                     |title, view| {
                         view.setTranslatesAutoresizingMaskIntoConstraints(true);
                         let item = unsafe { NSTabViewItem::initWithIdentifier(mtm.alloc(), None) };

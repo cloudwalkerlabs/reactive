@@ -103,6 +103,14 @@ It is acceptable to keep a parent-driven layout model while exposing a more Comp
 
 These are different API surfaces over the same core idea: child layout metadata consumed by the parent during measurement and placement.
 
+### Safe Areas
+
+The native hosts for windows, navigation screens, and tab pages own safe-area layout. By default they reserve the system UI that overlaps their viewport and give their content the resulting bounds. Flex and Stack lay out those bounds with the application's usual spacing, so the same screen can move between hosts and platforms.
+
+Edge-to-edge is a host-level opt-in. `CONTENT_INSETS` reports the remaining system UI overlap at the nearest host's content viewport in logical pixels. A host derives it from native geometry after accounting for space already reserved by its ancestors and by its own safe-area layout. This lets nested hosts and native navigation chrome handle each edge once, including when the viewport changes size. `WINDOW_INSETS` remains window-relative for consumers that need the window's geometry.
+
+Keyboard overlap is reported separately so screens can choose how to respond. Where the keyboard covers a system bar on the same edge, use the larger remaining overlap when applying padding for both.
+
 ### Modifier Direction
 
 Modifier-style APIs are desirable only when they lower directly into existing metadata or parent-data concepts.

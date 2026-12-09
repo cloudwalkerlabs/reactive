@@ -3,8 +3,8 @@
 //! The initial size is ignored: the window always fills the scene.
 
 use crate::widgets::{
-    COLOR_SCHEME, ColorScheme, CommonModifiers, CommonWindow, EdgeInsets, Modifier,
-    NativeViewRegistry, WINDOW_INSETS, WindowInsets,
+    COLOR_SCHEME, CONTENT_INSETS, ColorScheme, CommonModifiers, CommonWindow, EdgeInsets, Modifier,
+    NativeView, NativeViewRegistry, WINDOW_INSETS, WindowInsets,
 };
 use objc2::rc::{Retained, Weak};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
@@ -17,18 +17,22 @@ use objc2_ui_kit::{
     UIKeyboardWillHideNotification, UITraitCollection, UITraitEnvironment,
     UIUserInterfaceLayoutDirection, UIUserInterfaceStyle, UIView, UIViewController, UIWindow,
 };
-use reactive_core::{Component, ComponentId, SetupContext, Signal, StoredSignal};
+use reactive_core::{
+    BoxedComponent, Component, ComponentId, ContextKey, SetupContext, Signal, StoredSignal,
+};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::ptr::NonNull;
 use std::rc::Rc;
 
 pub type Window = CommonWindow<Retained<UIView>>;
+static KEYBOARD_FRAME: ContextKey<Option<CGRect>> = ContextKey::new();
 
 #[derive(Default)]
 struct RootState {
     content: RefCell<Option<(Retained<UIView>, EdgeInsets)>>,
     scheme: OnceCell<StoredSignal<ColorScheme>>,
-    insets: OnceCell<StoredSignal<WindowInsets>>,
+    window_insets: OnceCell<StoredSignal<WindowInsets>>,
+    content_insets: OnceCell<StoredSignal<WindowInsets>>,
     keyboard_frame: Cell<Option<CGRect>>,
     edge_to_edge: bool,
 }
@@ -97,27 +101,40 @@ impl RootView {
             .set(ctx.provide_context(&COLOR_SCHEME, self.color_scheme()));
     }
 
-    fn provide_insets(&self, ctx: &SetupContext) {
+    fn provide_content_insets(&self, ctx: &SetupContext) {
         let _ = self
             .ivars()
-            .insets
-            .set(ctx.provide_context(&WINDOW_INSETS, WindowInsets::default()));
+            .content_insets
+            .set(ctx.provide_context(&CONTENT_INSETS, WindowInsets::default()));
         self.update_insets();
+    }
+
+    fn provide_window_insets(&self, ctx: &SetupContext) {
+        let _ = self
+            .ivars()
+            .window_insets
+            .set(ctx.provide_context(&WINDOW_INSETS, WindowInsets::default()));
+        self.provide_content_insets(ctx);
+        let keyboard = ctx.provide_context(&KEYBOARD_FRAME, None);
         let center = NSNotificationCenter::defaultCenter();
         let weak = Weak::from(self);
-        let changed = block2::RcBlock::new(move |notification: NonNull<NSNotification>| {
-            let Some(root) = weak.load() else { return };
-            let notification = unsafe { notification.as_ref() };
-            let frame = notification
-                .userInfo()
-                .and_then(|info| info.objectForKey(unsafe { UIKeyboardFrameEndUserInfoKey }))
-                .and_then(|value| value.downcast::<NSValue>().ok())
-                .map(|value| unsafe { msg_send![&*value, CGRectValue] });
-            // Every observer runs on the main queue. A scene without the
-            // active key window should never acquire another scene's keyboard.
-            if root.window().is_some_and(|window| window.isKeyWindow()) {
-                root.ivars().keyboard_frame.set(frame);
-                root.update_insets();
+        let changed = block2::RcBlock::new({
+            let keyboard = keyboard.clone();
+            move |notification: NonNull<NSNotification>| {
+                let Some(root) = weak.load() else { return };
+                let notification = unsafe { notification.as_ref() };
+                let frame = notification
+                    .userInfo()
+                    .and_then(|info| info.objectForKey(unsafe { UIKeyboardFrameEndUserInfoKey }))
+                    .and_then(|value| value.downcast::<NSValue>().ok())
+                    .map(|value| unsafe { msg_send![&*value, CGRectValue] });
+                // Every observer runs on the main queue. A scene without the
+                // active key window should never acquire another scene's keyboard.
+                if root.window().is_some_and(|window| window.isKeyWindow()) {
+                    root.ivars().keyboard_frame.set(frame);
+                    root.update_insets();
+                    keyboard.update_if_changes(frame);
+                }
             }
         });
         let weak = Weak::from(self);
@@ -125,6 +142,7 @@ impl RootView {
             if let Some(root) = weak.load() {
                 root.ivars().keyboard_frame.set(None);
                 root.update_insets();
+                keyboard.update_if_changes(None);
             }
         });
         // UIKit posts these notifications on the main thread, as required by
@@ -152,9 +170,6 @@ impl RootView {
     }
 
     fn update_insets(&self) {
-        let Some(signal) = self.ivars().insets.get() else {
-            return;
-        };
         let safe = self.safeAreaInsets();
         let keyboard_bottom = self
             .ivars()
@@ -178,7 +193,7 @@ impl RootView {
                     .clamp(0.0, bounds.size.height)
                     .round() as usize
             });
-        signal.update_if_changes(WindowInsets {
+        let insets = WindowInsets {
             safe_area: EdgeInsets {
                 left: safe.left.round() as usize,
                 top: safe.top.round() as usize,
@@ -189,7 +204,18 @@ impl RootView {
                 bottom: keyboard_bottom,
                 ..Default::default()
             },
-        });
+        };
+        if let Some(signal) = self.ivars().window_insets.get() {
+            signal.update_if_changes(insets);
+        }
+        if let Some(signal) = self.ivars().content_insets.get() {
+            let padding = if self.ivars().edge_to_edge {
+                EdgeInsets::default()
+            } else {
+                insets.safe_area
+            };
+            signal.update_if_changes(insets.after_padding(padding));
+        }
     }
 
     fn set_content(&self, content: Option<(Retained<UIView>, EdgeInsets)>) {
@@ -258,11 +284,39 @@ pub fn mount_view(parent: &UIView, setup: impl FnOnce(&mut SetupContext)) -> Mou
             move || host.removeFromSuperview()
         });
         host.provide_scheme(ctx);
-        host.provide_insets(ctx);
+        host.provide_window_insets(ctx);
         let current_view = install_registry(ctx);
         setup(ctx);
         bind_root_view(ctx, host, current_view);
     })
+}
+
+/// Mounts a hosted navigation or tab page in its own UIKit viewport.
+pub(super) fn mount_page(ctx: &mut SetupContext, edge_to_edge: bool, content: BoxedComponent) {
+    NativeView::from_parts(
+        move |_| {
+            let mtm = MainThreadMarker::new().expect("must run on the main thread");
+            RootView::new(mtm, edge_to_edge)
+        },
+        |host: Retained<RootView>| host.into_super(),
+        |_, _| {},
+        Modifier::default(),
+        &super::VIEW_REGISTRY_KEY,
+    )
+    .bind_setup(move |host, ctx| {
+        host.provide_content_insets(ctx);
+        if let Some(keyboard) = ctx.use_context(&KEYBOARD_FRAME) {
+            let host = host.clone();
+            ctx.create_effect(move |_, _| {
+                host.ivars().keyboard_frame.set(keyboard.read());
+                host.update_insets();
+            });
+        }
+        let current_view = install_registry(ctx);
+        ctx.boxed_child(content);
+        bind_root_view(ctx, host, current_view);
+    })
+    .setup_in_component(ctx);
 }
 
 impl NativeViewRegistry<Retained<UIView>> for WindowViewRegistry {
@@ -327,7 +381,7 @@ impl Component for Window {
         });
 
         root_view.provide_scheme(ctx);
-        root_view.provide_insets(ctx);
+        root_view.provide_window_insets(ctx);
         let current_view = install_registry(ctx);
         ctx.boxed_child(child);
         bind_root_view(ctx, root_view, current_view);

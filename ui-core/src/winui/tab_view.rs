@@ -34,6 +34,9 @@ impl TabPlatform for super::WinUI {
                 bind_tabs(
                     ctx,
                     tabs,
+                    |ctx, content| {
+                        ctx.boxed_child(content);
+                    },
                     |title, view| {
                         let item = NavigationViewItem::new().expect("failed to create WinUI tab");
                         if let Ok(title) = PropertyValue::CreateString(&super::hstring(title)) {

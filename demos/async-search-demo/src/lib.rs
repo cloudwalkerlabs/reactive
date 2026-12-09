@@ -147,16 +147,16 @@ fn search_screen(ctx: &mut SetupContext) {
         // Demonstrates component cleanup when the window closes.
     });
 
-    let insets = ctx.use_context(&WINDOW_INSETS);
+    let insets = ctx.use_context(&CONTENT_INSETS);
     let root_padding = {
         let insets = insets.clone();
         move || {
-            let window = insets.as_ref().map(|s| s.read()).unwrap_or_default();
-            let safe = window.safe_area;
+            let content = insets.as_ref().map(|s| s.read()).unwrap_or_default();
+            let safe = content.safe_area;
             EdgeInsets {
                 top: safe.top + 16,
                 right: safe.right + 16,
-                bottom: safe.bottom.max(window.ime.bottom) + 16,
+                bottom: safe.bottom.max(content.ime.bottom) + 16,
                 left: safe.left + 16,
             }
         }
