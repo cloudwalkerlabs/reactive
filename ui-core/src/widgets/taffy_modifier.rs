@@ -39,24 +39,6 @@ impl From<SizeSpec> for Dimension {
 impl CoreStyle for Modifier {
     type CustomIdent = Rc<str>;
 
-    fn overflow(&self) -> Point<Overflow> {
-        use super::list::{LIST_AXIS, ListOrientation};
-        match self.get(&LIST_AXIS).read() {
-            Some(ListOrientation::Vertical) => Point {
-                x: Overflow::Visible,
-                y: Overflow::Scroll,
-            },
-            Some(ListOrientation::Horizontal) => Point {
-                x: Overflow::Scroll,
-                y: Overflow::Visible,
-            },
-            None => Point {
-                x: Overflow::Visible,
-                y: Overflow::Visible,
-            },
-        }
-    }
-
     fn size(&self) -> Size<Dimension> {
         let (w, h) = self.get_size().read();
         Size {
@@ -91,13 +73,7 @@ impl FlexboxItemStyle for Modifier {
     fn flex_shrink(&self) -> f32 {
         self.get(&super::flex::KEY_FLEX_SHRINK)
             .read()
-            .unwrap_or_else(|| {
-                if self.get(&super::list::LIST_AXIS).is_some() {
-                    1.0
-                } else {
-                    0.0
-                }
-            })
+            .unwrap_or(0.0)
     }
 
     fn align_self(&self) -> Option<AlignSelf> {

@@ -668,7 +668,7 @@ fn setup_list<I, L, Comp>(
         move |_| collection_view,
         |view: Retained<UICollectionView>| view.into_super().into_super(),
         |_, _| {},
-        orientation.viewport_modifier(modifier),
+        modifier,
         &VIEW_REGISTRY_KEY,
     )
     .setup_in_component(ctx);

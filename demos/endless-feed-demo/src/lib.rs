@@ -342,7 +342,12 @@ fn feed_screen(ctx: &mut SetupContext, state: FeedState) {
             move |_| category_bar(state)
         })
         .with_child(move |scope| {
-            endless_list(state).modifier(Modifier::new().with(scope.flex_grow(), 1.0_f32))
+            endless_list(state).modifier(
+                Modifier::new()
+                    .with(scope.flex_grow(), 1.0_f32)
+                    .with(scope.flex_shrink(), 1.0_f32)
+                    .with(scope.flex_basis(), FlexUnit::Absolute(0).into_signal()),
+            )
         }),
     );
 }

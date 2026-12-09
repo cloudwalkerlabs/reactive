@@ -258,8 +258,12 @@ fn search_screen(ctx: &mut SetupContext) {
                 })
         })
         .with_child(move |scope| {
-            results_list(hits)
-            .modifier(Modifier::new().with(scope.flex_grow(), 1.0_f32))
+            results_list(hits).modifier(
+                Modifier::new()
+                    .with(scope.flex_grow(), 1.0_f32)
+                    .with(scope.flex_shrink(), 1.0_f32)
+                    .with(scope.flex_basis(), FlexUnit::Absolute(0).into_signal()),
+            )
         }),
     );
 }

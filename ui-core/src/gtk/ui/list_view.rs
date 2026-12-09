@@ -201,7 +201,7 @@ fn setup_list<I, L, Comp>(
         move |_| scroll,
         |scroll| scroll.upcast(),
         |_, _| {},
-        orientation.viewport_modifier(modifier),
+        modifier,
         &VIEW_REGISTRY_KEY,
     )
     .setup_in_component(ctx);

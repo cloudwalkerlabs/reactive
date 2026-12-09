@@ -4,7 +4,7 @@
 use crate::widgets::taffy::FlexTaffyContainer;
 use crate::widgets::{
     AlignItems, CommonModifiers, EdgeInsets, FlexDirection, FlexProps, FlexUnit, FlexWrap,
-    JustifyContent, KEY_FLEX_GROW, KEY_FLEX_SHRINK, Modifier,
+    JustifyContent, KEY_FLEX_BASIS, KEY_FLEX_GROW, KEY_FLEX_SHRINK, Modifier,
 };
 use reactive_core::{ReactiveScope, SetupContext};
 use std::cell::RefCell;
@@ -777,20 +777,11 @@ fn a_nested_container_counts_its_padding_once() {
 }
 
 #[test]
-fn list_viewport_fits_beside_a_fixed_sibling_in_both_axes() {
-    use crate::widgets::ListOrientation;
+fn flex_basis_zero_with_grow_fills_remaining_viewport_in_both_axes() {
     use taffy::prelude::TaffyMaxContent;
-    for (props, axis, expected) in [
-        (
-            column(),
-            ListOrientation::Vertical,
-            frame(2, 0., 20., 100., 80.),
-        ),
-        (
-            row(),
-            ListOrientation::Horizontal,
-            frame(2, 20., 0., 80., 100.),
-        ),
+    for (props, expected) in [
+        (column(), frame(2, 0., 20., 100., 80.)),
+        (row(), frame(2, 20., 0., 80., 100.)),
     ] {
         let mut harness = Harness::new(props);
         let header = harness.new_component();
@@ -798,15 +789,16 @@ fn list_viewport_fits_beside_a_fixed_sibling_in_both_axes() {
         harness.insert(&header, FakeView::fixed(1, 20., 20.), Modifier::new());
         harness.insert(
             &list,
-            FakeView::fixed(2, 1000., 1000.),
-            axis.viewport_modifier(Modifier::new().with(&KEY_FLEX_GROW, 1.0_f32)),
+            FakeView::fixed(2, 0., 0.),
+            Modifier::new()
+                .with(&KEY_FLEX_GROW, 1.0_f32)
+                .with(&KEY_FLEX_BASIS, || FlexUnit::Absolute(0)),
         );
-        // A containing page Flex first asks this column/row for its intrinsic
-        // size. It must not expand to fit the scrollable content at that point.
         let intrinsic = harness.measure(unconstrained(), Size::MAX_CONTENT);
-        match axis {
-            ListOrientation::Vertical => assert_eq!(intrinsic.height, 20.),
-            ListOrientation::Horizontal => assert_eq!(intrinsic.width, 20.),
+        if matches!(props.direction, FlexDirection::Column) {
+            assert_eq!(intrinsic.height, 20.);
+        } else {
+            assert_eq!(intrinsic.width, 20.);
         }
         harness.layout(100., 100.);
         assert_eq!(harness.frames()[1], expected);

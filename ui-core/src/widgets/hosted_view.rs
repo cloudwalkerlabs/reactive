@@ -94,7 +94,8 @@ pub(crate) fn page_content<P: super::Platform>(
     content: reactive_core::BoxedComponent,
 ) -> reactive_core::BoxedComponent {
     use super::{
-        AlignItems, CommonModifiers, Flex, FlexDirection, FlexProps, KEY_FLEX_GROW, SizeSpec,
+        AlignItems, CommonModifiers, Flex, FlexDirection, FlexProps, FlexUnit, KEY_FLEX_BASIS,
+        KEY_FLEX_GROW, KEY_FLEX_SHRINK, SizeSpec,
     };
     use reactive_core::{IntoSignal, Signal};
 
@@ -111,6 +112,25 @@ pub(crate) fn page_content<P: super::Platform>(
                         1.0_f32
                     }
                 })
+            } else {
+                modifier
+            };
+            let modifier = if modifier.get(&KEY_FLEX_SHRINK).is_none() {
+                let size = modifier.get_size();
+                modifier.with(&KEY_FLEX_SHRINK, move || {
+                    if matches!(size.read().1, SizeSpec::Fixed(_)) {
+                        0.0_f32
+                    } else {
+                        1.0_f32
+                    }
+                })
+            } else {
+                modifier
+            };
+            let modifier = if modifier.get(&KEY_FLEX_BASIS).is_none()
+                && !matches!(modifier.get_size().read().1, SizeSpec::Fixed(_))
+            {
+                modifier.with(&KEY_FLEX_BASIS, FlexUnit::Absolute(0).into_signal())
             } else {
                 modifier
             };

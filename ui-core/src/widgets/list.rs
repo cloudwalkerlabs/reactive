@@ -40,17 +40,6 @@ pub enum ListOrientation {
     Horizontal,
 }
 
-// A list's native view is a viewport. Its scrolling content must not impose
-// an automatic minimum on the Flex item that owns the viewport.
-pub(crate) static LIST_AXIS: super::ModifierKey<ListOrientation> = super::ModifierKey::new();
-
-impl ListOrientation {
-    pub(crate) fn viewport_modifier(self, modifier: super::Modifier) -> super::Modifier {
-        use reactive_core::IntoSignal;
-        modifier.with(&LIST_AXIS, self.into_signal())
-    }
-}
-
 pub trait ListComparator<T> {
     fn are_content_the_same(&self, a: &T, b: &T) -> bool;
     fn is_same_item(&self, a: &T, b: &T) -> bool;

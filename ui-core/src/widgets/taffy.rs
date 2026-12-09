@@ -348,34 +348,7 @@ impl<N: 'static> LayoutPartialTree for FlexTaffyContainer<N> {
                 inputs,
                 &node.modifier,
                 |_, value| value,
-                |mut known_dimensions, available_space| {
-                    // A growing list takes its length from the enclosing Flex. Probing its
-                    // content for that length would realize offscreen rows and propagate
-                    // their combined size through nested containers during intrinsic layout.
-                    use super::list::{LIST_AXIS, ListOrientation};
-                    use taffy::FlexboxItemStyle;
-                    if let Some(axis) = node.modifier.get(&LIST_AXIS).read()
-                        && node.modifier.flex_grow() > 0.0
-                    {
-                        let direction = tree.props.direction;
-                        use super::FlexDirection::*;
-                        match (axis, direction) {
-                            (ListOrientation::Vertical, Column | ColumnReverse) => {
-                                known_dimensions.height.get_or_insert(0.0);
-                            }
-                            (ListOrientation::Horizontal, Row | RowReverse) => {
-                                known_dimensions.width.get_or_insert(0.0);
-                            }
-                            _ => {}
-                        }
-                        if let Size {
-                            width: Some(width),
-                            height: Some(height),
-                        } = known_dimensions
-                        {
-                            return Size { width, height };
-                        }
-                    }
+                |known_dimensions, available_space| {
                     (tree.child_measurer)(&node.view, known_dimensions, available_space)
                 },
             )

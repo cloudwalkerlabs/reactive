@@ -202,7 +202,11 @@ pub fn notes_screen<P: Platform>(ctx: &mut SetupContext) {
                         .placeholder("Write a note…")
                         .single_line(true)
                         .return_key(ReturnKey::Done, add_on_return)
-                        .modifier(Modifier::new().with(scope.flex_grow(), 1.0_f32))
+                        .modifier(
+                Modifier::new()
+                    .with(scope.flex_grow(), 1.0_f32)
+                    .with(scope.flex_basis(), FlexUnit::Absolute(0).into_signal()),
+            )
                 })
                 .with_child(move |_| {
                     P::Button::new("Add Note", add_on_click)
@@ -284,7 +288,11 @@ pub fn notes_screen<P: Platform>(ctx: &mut SetupContext) {
                     |item: ReadStoredSignal<Note>| note_row::<P>(item),
                 );
             })
-            .modifier(Modifier::new().with(scope.flex_grow(), 1.0_f32))
+            .modifier(
+                Modifier::new()
+                    .with(scope.flex_grow(), 1.0_f32)
+                    .with(scope.flex_basis(), FlexUnit::Absolute(0).into_signal()),
+            )
         }),
     );
 }
@@ -333,7 +341,11 @@ fn note_row<P: Platform>(item: ReadStoredSignal<Note>) -> impl Component + 'stat
                         note.text
                     }
                 })
-                .modifier(Modifier::new().with(scope.flex_grow(), 1.0_f32))
+                .modifier(
+                Modifier::new()
+                    .with(scope.flex_grow(), 1.0_f32)
+                    .with(scope.flex_basis(), FlexUnit::Absolute(0).into_signal()),
+            )
             })
             .with_child(move |_| {
                 P::Button::new(
