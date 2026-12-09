@@ -12,7 +12,7 @@
 //! the collection view's layout itself when its row no longer fits.
 //!
 //! List changes go through the shared diff into `performBatchUpdates:` on the
-//! collection view's animator, so inserts, removes and moves animate and the
+//! collection view, using its animator for edits within the list. The
 //! items of entries that stay are kept. Content changes reach visible rows
 //! through their signals.
 
@@ -858,8 +858,7 @@ fn setup_list<I, L, Comp>(
     .setup_in_component(ctx);
 }
 
-/// Moves the collection view to `next`: a reload before it is on screen, an
-/// animated batch of inserts, removes and moves after. Rows of items whose
+/// Reloads an offscreen collection view or applies a batch update on screen. Rows of items whose
 /// content changed take it through their signals.
 fn update<I: Clone + 'static, Comp: ListComparator<I>>(
     collection_view: &NSCollectionView,
@@ -874,6 +873,17 @@ fn update<I: Clone + 'static, Comp: ListComparator<I>>(
     }
 
     let ops = diff(&*items.borrow(), &next, comparator).ops;
+    let old_len = items.borrow().len();
+    let new_len = next.len();
+    // AppKit animates from estimated positions before self-sizing settles.
+    // When replacing a loading footer with a page, those positions can put
+    // new rows on top of stories that stayed in place.
+    let tail_update = ops.iter().all(|op| match *op {
+        DiffOp::Insert { index, count } => index + count == new_len,
+        DiffOp::Remove { index, count } => index + count == old_len,
+        DiffOp::Change { .. } => true,
+        DiffOp::Move { .. } => false,
+    });
     let next = RefCell::new(Some(next));
     let batch = RcBlock::new(|| {
         // AppKit asks for the new count when the batch ends: swap the items in
@@ -910,8 +920,12 @@ fn update<I: Clone + 'static, Comp: ListComparator<I>>(
         }
     });
     // Batch updates animate only when sent through the animator proxy.
-    let animator: Retained<NSCollectionView> = unsafe { msg_send![collection_view, animator] };
-    animator.performBatchUpdates_completionHandler(Some(&batch), Some(&completion));
+    if tail_update {
+        collection_view.performBatchUpdates_completionHandler(Some(&batch), Some(&completion));
+    } else {
+        let animator: Retained<NSCollectionView> = unsafe { msg_send![collection_view, animator] };
+        animator.performBatchUpdates_completionHandler(Some(&batch), Some(&completion));
+    }
 
     // Visible items keep their rows through the batch; hand each the item now
     // at its position. Unchanged rows stay quiet.
