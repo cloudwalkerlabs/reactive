@@ -27,6 +27,7 @@ struct ViewMethods {
     measured_width: JMethodID,
     measured_height: JMethodID,
     layout: JMethodID,
+    force_layout: JMethodID,
 }
 
 fn view_methods(env: &mut JNIEnv) -> &'static ViewMethods {
@@ -42,6 +43,7 @@ fn view_methods(env: &mut JNIEnv) -> &'static ViewMethods {
         let measured_width = method("getMeasuredWidth", "()I");
         let measured_height = method("getMeasuredHeight", "()I");
         let layout = method("layout", "(IIII)V");
+        let force_layout = method("forceLayout", "()V");
         let global = check(env, env.new_global_ref(&class), "View global ref");
         let _ = env.delete_local_ref(class);
         ViewMethods {
@@ -50,6 +52,7 @@ fn view_methods(env: &mut JNIEnv) -> &'static ViewMethods {
             measured_width,
             measured_height,
             layout,
+            force_layout,
         }
     })
 }
@@ -255,4 +258,27 @@ pub fn layout_view(view: &JavaObject, left: i32, top: i32, right: i32, bottom: i
             JValue::Int(bottom),
         ],
     );
+}
+
+/// Calls `View.forceLayout` on `view` so its next `measure`/`layout` pass will
+/// not be short-circuited by Android's measure/layout cache.
+pub fn force_layout_view(view: &JavaObject) {
+    let mut env = env();
+    let methods = view_methods(&mut env);
+    assert!(!view.as_obj().is_null(), "cannot forceLayout a null View");
+    let is_view = env.is_instance_of(view.as_obj(), &methods.class);
+    if check(&env, is_view, "is View") {
+        // SAFETY: the receiver is a View and the cached descriptor is ()V.
+        let result = unsafe {
+            env.call_method_unchecked(
+                view.as_obj(),
+                methods.force_layout,
+                ReturnType::Primitive(Primitive::Void),
+                &[],
+            )
+        };
+        check(&env, result, "View.forceLayout");
+        return;
+    }
+    view.call_void("forceLayout", "()V", &[]);
 }

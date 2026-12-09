@@ -5,8 +5,8 @@
 //! conversion to and from pixels happens only at this boundary.
 
 use super::layout::{
-    ViewGroupLayout, attach, attached_layout, layout_view, measure_spec, measure_view,
-    new_layout_view, resolve_size,
+    ViewGroupLayout, attach, attached_layout, force_layout_view, layout_view, measure_spec,
+    measure_view, new_layout_view, resolve_size,
 };
 use super::{FlexLayout, VIEW_REGISTRY_KEY};
 use crate::android::JavaObject;
@@ -146,8 +146,20 @@ impl FlexState {
         known: Size<Option<f32>>,
         available: Size<AvailableSpace>,
     ) -> Size<f32> {
-        self.tracker
-            .run_tracking(|| self.tree.borrow_mut().measure_as_leaf(known, available))
+        // Probing children through `View.measure` (e.g. `AT_MOST 0` for
+        // `MinContent`) mutates their internal measure state (such as
+        // `TextView.mLayout`) while bypassing `View.measure` on this
+        // `ReactiveLayout` itself. Force layout on this view so the parent's
+        // subsequent `measure(EXACTLY)` + `layout()` cannot cache-skip our
+        // `onLayout`, which must re-measure children at their final sizes.
+        let root_view = self.tree.borrow().root_view().cloned();
+        let size = self
+            .tracker
+            .run_tracking(|| self.tree.borrow_mut().measure_as_leaf(known, available));
+        if let Some(view) = root_view {
+            force_layout_view(&view);
+        }
+        size
     }
 
     fn measure_tracked(&self, width_spec: i32, height_spec: i32) -> (i32, i32) {
