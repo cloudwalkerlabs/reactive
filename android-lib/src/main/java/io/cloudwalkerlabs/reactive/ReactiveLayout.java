@@ -34,8 +34,18 @@ public final class ReactiveLayout extends ViewGroup {
         }
     }
 
+    @Override
+    public void requestLayout() {
+        if (nativeHandle != 0) {
+            nativeInvalidate(nativeHandle);
+        }
+        super.requestLayout();
+    }
+
     /** Returns the measured size packed as {@code width << 32 | height}. */
     private static native long nativeMeasure(long handle, int widthMeasureSpec, int heightMeasureSpec);
 
     private static native void nativeLayout(long handle, int width, int height);
+
+    private static native void nativeInvalidate(long handle);
 }
