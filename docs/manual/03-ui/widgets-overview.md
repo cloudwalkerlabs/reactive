@@ -37,7 +37,7 @@ Label::new(move || format!("Hello, {}", name.read()))
     .max_lines(Some(2).into_signal())               // None = unlimited
 ```
 
-Every builder method takes a `Signal`, so font size, color, weight, alignment, and line limit can all react to state or `COLOR_SCHEME`.
+Every builder method takes a `Signal`, so font size, color, weight, alignment, and line limit can all react to state or `COLOR_SCHEME`. Inside a [`ThemeProvider`](./modifiers-and-styling.md#reactive-theme-provider-theme--themeprovider), unset `color`, `font_size`, and `font_weight` automatically inherit `theme.colors.text_primary`, `theme.typography.body.font_size`, and `theme.typography.body.font_weight`.
 
 ---
 
@@ -49,10 +49,11 @@ A native clickable button with semantic styling roles:
 ```rust
 Button::new("Save Changes", move || save_form())
     .role(ButtonRole::Primary)     // Default | Primary | Destructive | Plain
+    .accent(Color::Accent.into_signal()) // Optional Signal<Value = Color> for ButtonRole::Primary
     .enabled(can_save.clone())     // Signal<Value = bool>
 ```
 
-Note that `role(...)` takes a `ButtonRole` directly (not a signal), while `title` and `enabled` are reactive signals.
+Note that `role(...)` takes a `ButtonRole` directly (not a signal), while `title`, `accent`, and `enabled` are reactive signals. Inside a [`ThemeProvider`](./modifiers-and-styling.md#reactive-theme-provider-theme--themeprovider), `ButtonRole::Primary` inherits `theme.colors.accent` when `.accent(...)` is unset; other roles retain their native platform treatments.
 
 ### `Pressable`
 When you want an arbitrary layout — such as a rich card or list row with an icon, title, and subtitle — to respond to taps/clicks, wrap it in `Pressable`:

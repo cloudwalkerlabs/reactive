@@ -1,6 +1,6 @@
 # Reactive theme provider
 
-**Status** — Milestones 1–2 (provider, tokens, reference screen, stock-control theme defaults, and manual) implemented on this branch; Milestone 3 remains planned follow-up work.
+**Status** — Milestones 1–3 (provider, tokens, reference screen, stock-control theme defaults, manual documentation, all-five-backend visual verification, and follow-up prioritization) implemented and verified on this branch.
 
 An app should be able to define its visual identity once and use it across AppKit, UIKit, Android, GTK, and WinUI. The first release should make a settings screen recognizable across all five backends through its palette, type hierarchy, spacing, card surfaces, and primary action. Controls continue to own their native editing, focus, and accessibility behavior.
 
@@ -52,9 +52,19 @@ See the [current styling manual](manual/03-ui/modifiers-and-styling.md) and [arc
 - **Builds**: `cargo fmt --all --check`, `cargo test --workspace` (macOS 27.2 — 107 `ui-core`, 39 `core`, 9 `cargo-reactive`, all doc-tests pass), `cargo check -p widgets-demo` across `aarch64-apple-darwin`, `aarch64-apple-ios`, `aarch64-linux-android`, and macOS `gtk`, plus full `cargo test -p ui-core theme` and `cargo build -p widgets-demo` on Windows 11 (`10.0.26300`, WinUI 3).
 - **Native visuals (all five backends)**: Captured and attached Light and Dark Settings screenshots to PR #51 for **iOS 26.4 Simulator (UIKit)**, **Android 17 / API 37 Emulator (`emulator-5554`)**, **Windows 11 (`10.0.26300`, WinUI 3 via `REACTIVE_WINUI_SCREENSHOT`)**, **GTK 4 (macOS 27.2 via `REACTIVE_GTK_SCREENSHOT`)**, and **AppKit (macOS 27.2 via `REACTIVE_APPKIT_SCREENSHOT`)**, plus live Windows 11 UIAutomation verification (`Disabled` button `IsEnabled=False`, `TextInput` focus/edit/save, `Clear` destructive action, `Trigger nested action` tap, and live palette switch to Dark).
 
-### 3. Document the supported surface
+### 3. Document the supported surface — **Done**
 
-Record the supported properties and their theme mappings in the manual. Include light and dark screenshots of the same reference screen on all five backends. Use the demo to decide whether the next set should cover toggle and slider accent, font-family registration, or native navigation chrome. These are follow-up decisions with their own platform work.
+1. [x] Documented the complete supported theme surface in [modifiers-and-styling.md](manual/03-ui/modifiers-and-styling.md) (all `Theme` token types and defaults, stock-control theme mappings, explicit-prop precedence, paint-only vs. layout-invalidating update paths, per-backend native behavior and preserved interaction states, and boundaries for explicit layout/surface tokens and host chrome). Cross-linked theme defaults and new builder methods (`Button::accent`, `TextInput::color`, `TextInput::placeholder_color`) in [widgets-overview.md](manual/03-ui/widgets-overview.md), [text-input.md](manual/03-ui/text-input.md), [docs/manual/README.md](manual/README.md), and [docs/README.md](README.md).
+2. [x] Recorded Light and Dark screenshots of the shared Settings reference screen across all five backends on PR #51 (not committed to git):
+   - **AppKit (macOS 27.2)** via `REACTIVE_APPKIT_SCREENSHOT`
+   - **UIKit (iOS 26.4 Simulator, iPhone 17)** via `xcrun simctl io booted screenshot`
+   - **Android (Android 17 / API 37 Emulator, `emulator-5554`)** via `adb screencap`
+   - **GTK 4 (macOS 27.2)** via `REACTIVE_GTK_SCREENSHOT`
+   - **WinUI 3 (Windows 11 10.0.26300 on `fanchao-win11`)** via `REACTIVE_WINUI_SCREENSHOT` (`RenderTargetBitmap`) + live UIAutomation checks
+3. [x] **Follow-up prioritization based on the demo:**
+   - **Next (recommended): `Toggle` and `Slider` accent.** Settings and form screens rely heavily on switches and sliders alongside buttons and text inputs. Adding `.accent(...)` with a `theme.colors.accent` default follows the exact keyed-binder + per-property-precedence pattern established in Milestone 2 with low architectural risk across all five backends.
+   - **Second (separate host-level PR): Native navigation & tab chrome appearance.** The Dark-on-Light captures show the Settings body switching cleanly while host chrome (e.g., the WinUI `TabView` strip and mobile status/tab bars) remains in the OS appearance. Supporting per-window/host appearance overrides (`NSWindow.appearance`, `overrideUserInterfaceStyle`, `RequestedTheme`, etc.) is valuable for apps offering an explicit Light/Dark toggle, but touches host lifecycle and should be designed independently.
+   - **Defer: Custom font-family registration.** Portable custom fonts depend on cross-platform font asset bundling in `resources/` (Phase 5) and per-OS font registration APIs; keep `TextStyle` scoped to `(font_size, font_weight)` until mobile/desktop asset packaging is complete.
 
 ## Verification and handoff
 

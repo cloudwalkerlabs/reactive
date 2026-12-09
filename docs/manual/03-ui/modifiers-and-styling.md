@@ -121,7 +121,26 @@ let badge_color = move || match scheme.as_ref().map(|s| s.read()) {
 
 To share a brand palette, typography scale, spacing scale, and card radius across screens, wrap window content in [`ThemeProvider`](../../../ui-core/src/widgets/theme.rs). `ThemeProvider` is a logical component (it adds no native view) that installs a reactive `Signal<Value = Theme>` into context so descendants can read it via `use_theme(ctx)` (or `ctx.use_context(&THEME)`).
 
-### 1. Window-Content Provider
+### 1. Theme Tokens (`Theme`)
+
+`Theme` bundles four token groups, all exported from `reactive::prelude::*`:
+
+| Type | Field | Type & Default | Role |
+| --- | --- | --- | --- |
+| `ThemeColors` | `background` | `Color` (`Color::Background`) | Primary screen or page background |
+| `ThemeColors` | `surface` | `Color` (`Color::SecondaryBackground`) | Card, panel, or elevated surface |
+| `ThemeColors` | `text_primary` | `Color` (`Color::Label`) | Primary foreground text |
+| `ThemeColors` | `text_secondary` | `Color` (`Color::SecondaryLabel`) | Muted/secondary text & input placeholder |
+| `ThemeColors` | `accent` | `Color` (`Color::Accent`) | Brand or primary-action accent color |
+| `ThemeColors` | `outline` | `Color` (`Color::Separator`) | Border, divider, or card outline |
+| `ThemeTypography` | `body` | `TextStyle` (`14.0`, `FontWeight::Regular`) | Default body copy style |
+| `ThemeTypography` | `heading` | `TextStyle` (`20.0`, `FontWeight::Bold`) | Screen / section heading style |
+| `ThemeSpacing` | `xs` / `sm` / `md` / `lg` | `usize` (`4` / `8` / `16` / `24`) | Logical-pixel spacing scale (`EdgeInsets`, `FlexUnit::Absolute`) |
+| `Theme` | `corner_radius` | `f32` (`12.0`) | Card / panel corner radius |
+
+`Theme::default()` uses platform semantic `Color` variants so an uncustomized theme adapts automatically to the host's light and dark appearance. `theme.surface_style()` builds a ready-to-use `SurfaceStyle` from `colors.surface`, `corner_radius`, and a 1px `colors.outline` border.
+
+### 2. Window-Content Provider
 
 Mount `ThemeProvider` inside each window's content so it can read that window's `COLOR_SCHEME` while keeping the user's palette preference (`System`, `Light`, `Dark`) in app state:
 
@@ -144,18 +163,23 @@ fn settings_window(ctx: &mut SetupContext, pref: StoredSignal<ThemePreference>) 
 }
 ```
 
-### 2. Stock Control Theme Defaults & Precedence
+### 3. Stock Control Theme Defaults & Precedence
 
-Inside a `ThemeProvider`, stock controls automatically inherit theme tokens for any property not explicitly set on the widget. Resolution order is always **explicit widget prop → nearest `ThemeProvider` role → native platform default**. Outside a `ThemeProvider`, unset props retain their native defaults.
+Inside a `ThemeProvider`, participating stock controls automatically inherit theme tokens for any property not explicitly set on the widget. Resolution order is always **explicit widget prop → nearest `ThemeProvider` role → native platform default**. Outside a `ThemeProvider`, unset props retain their existing native defaults.
 
-| Widget | Property | Theme Role |
-| --- | --- | --- |
-| `Label` | `color` | `theme.colors.text_primary` |
-| `Label` | `font_size` | `theme.typography.body.font_size` |
-| `Label` | `font_weight` | `theme.typography.body.font_weight` |
-| `Button` (`ButtonRole::Primary`) | `accent` | `theme.colors.accent` |
-| `TextInput` | `color` | `theme.colors.text_primary` |
-| `TextInput` | `placeholder_color` | `theme.colors.text_secondary` |
+| Widget | Property | Theme Role | Without `ThemeProvider` | Update Path |
+| --- | --- | --- | --- | --- |
+| `Label` | `color` | `theme.colors.text_primary` | Native label color | Paint-only |
+| `Label` | `font_size` | `theme.typography.body.font_size` | Native label size | Layout-invalidating |
+| `Label` | `font_weight` | `theme.typography.body.font_weight` | Native label weight | Layout-invalidating |
+| `Button` (`ButtonRole::Primary`) | `accent` | `theme.colors.accent` | Native primary accent | Paint-only |
+| `TextInput` | `color` | `theme.colors.text_primary` | Native text color | Paint-only |
+| `TextInput` | `placeholder_color` | `theme.colors.text_secondary` | Native placeholder color | Paint-only |
+
+Key rules:
+- **Per-property precedence**: Setting one property (for example `.color(...)` on a `Label`) overrides only that property; the remaining unset properties continue to inherit from the nearest `ThemeProvider`.
+- **Button roles**: Only `ButtonRole::Primary` inherits `theme.colors.accent` (or an explicit `.accent(...)`). `ButtonRole::Default`, `ButtonRole::Destructive`, and `ButtonRole::Plain` preserve their native platform treatments.
+- **TextInput surface contrast & editing state**: When themed, `TextInput` uses a transparent native background so it blends cleanly into a styled card even when an app Dark palette runs on a Light OS host (or vice versa). Theme updates are paint-only and preserve keyboard focus, selection, and active IME composition.
 
 Opt into the heading style or override a single property without repeating the inherited roles:
 
@@ -174,9 +198,29 @@ Label::new("Muted caption")
 
 // Primary button inherits theme.colors.accent; explicit .accent(...) wins:
 Button::new("Save", on_save).role(ButtonRole::Primary)
+
+// TextInput inherits colors.text_primary and colors.text_secondary:
+TextInput::new(editor).placeholder("Enter display name")
 ```
 
-### 3. Reusable Components Projecting Theme Tokens
+#### Per-Backend Native Behavior
+
+All five backends apply theme properties directly to the underlying native view while keeping native interaction states visible:
+
+| Backend | `Label` | `ButtonRole::Primary` | `TextInput` | Preserved Native States |
+| --- | --- | --- | --- | --- |
+| **AppKit (macOS)** | `NSTextField` color & font | `NSButton::setBezelColor` | `NSTextView` text, caret & placeholder colors (transparent background) | Bezel hover/pressed/disabled/focus (accent shows when window is active); first responder, selection & IME |
+| **UIKit (iOS)** | `UILabel` color & font | `UIButton` tint background & contrasting title colors | `UITextView` text & placeholder colors (clear background) | Highlighted/disabled states; first responder, selection & marked text |
+| **Android (View)** | `TextView` color, size & typeface | `Button` 2-state `ColorStateList` background tint & contrasting text | `ReactiveEditText` 2-state `ColorStateList` text & hint | Ripple on press/focus, dimmed disabled state, selection & `SPAN_COMPOSING` |
+| **GTK 4** | `gtk4::Label` CSS & Pango attributes | `button.suggested-action` scoped CSS | `gtk4::TextView` & placeholder CSS (transparent background) | `:focus-visible` outline, hover/active/disabled states, buffer & IME preedit |
+| **WinUI 3 (Windows)** | `TextBlock` foreground, size & weight | `AccentButtonStyle` + per-control brush resources | `TextBox` foreground, placeholder & transparent background resources | Fluent focus visual, hover/pressed/disabled states, focus, selection & IME |
+
+#### What Stays Explicit or Under Host Control
+
+- **Spacing and container surfaces**: `Flex` and `Stack` do not apply `theme.spacing` or `theme.surface_style()` automatically because their meaning depends on layout. Project them explicitly in reusable components (shown below).
+- **Host chrome and other controls**: Window title bars, `TabView` / `NavigationStack` chrome, system dialogs, `Toggle` / `Slider` accents, and custom font families stay under native host control in the current release.
+
+### 4. Reusable Components Projecting Theme Tokens
 
 Reusable components read `use_theme(ctx)` once during setup and project tokens into existing widget props so palette changes update live views in place without rebuilding the component tree:
 
@@ -200,7 +244,7 @@ fn themed_card<C: Component + 'static>(
 }
 ```
 
-### 4. Nested Overrides
+### 5. Nested Overrides
 
 Each `ThemeProvider` supplies a complete `Theme`, and the closest provider wins. To override specific roles while staying reactive to outer theme changes, derive a signal from `use_theme(ctx)`:
 
@@ -218,7 +262,7 @@ fn promo_section(ctx: &mut SetupContext) {
 }
 ```
 
-### 5. App-Specific Roles via Your Own Context
+### 6. App-Specific Roles via Your Own Context
 
 Keep `Theme` focused on shared cross-platform tokens. For domain-specific roles (such as a status badge color or chart palette), define your own `ContextKey<T>` and install it alongside `ThemeProvider`:
 

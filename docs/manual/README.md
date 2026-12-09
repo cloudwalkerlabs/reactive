@@ -27,7 +27,7 @@ If you are new to Reactive, read [Part 1](./01-welcome/README.md) and [Part 2](.
 ### 3. Building UI: Layout, Styling & Widgets
 - [Everyday Widgets](./03-ui/widgets-overview.md) — `Window`, `Label`, `Button`, `Pressable`, `Image`, `Divider`, `Toggle`, `Slider`, `Picker`, `ProgressIndicator`
 - [Layout: Flex, Stack & ScrollView](./03-ui/layout.md) — Flexbox with Taffy, `Stack` overlays, `ScrollView`, and reactive layout invalidation
-- [Modifiers, Styling & Theming](./03-ui/modifiers-and-styling.md) — `Modifier`, `CommonModifiers`, `SurfaceStyle`, `Color`, dark mode (`COLOR_SCHEME`), and safe areas (`CONTENT_INSETS`)
+- [Modifiers, Styling & Theming](./03-ui/modifiers-and-styling.md) — `Modifier`, `CommonModifiers`, `SurfaceStyle`, `Color`, dark mode (`COLOR_SCHEME`), `ThemeProvider` / `Theme`, and safe areas (`CONTENT_INSETS`)
 - [Text Editing & Forms](./03-ui/text-input.md) — `TextInput`, `SecureInput`, `TextEditor`, edit filtering, selection, IME composition, and `FocusHandle`
 - [Lists & LazyList](./03-ui/lists.md) — Virtualized lists, `LazyList` sections, `ListData` (`Rc<[T]>`), diffing, row recycling, and `ListState`
 
@@ -66,7 +66,7 @@ A standalone Cargo workspace in [`demos/`](../../demos/README.md) walks through 
 ### Focused Widget Showcases (`examples/`)
 
 - [`examples/flex-demo`](../../examples/flex-demo/src/lib.rs) — Flexbox layout, responsive modifiers, and `Show`
-- [`examples/widgets-demo`](../../examples/widgets-demo/src/lib.rs) — Everyday controls, `Stack` alignment, `SurfaceStyle`, `COLOR_SCHEME`, and `CONTENT_INSETS`
+- [`examples/widgets-demo`](../../examples/widgets-demo/src/lib.rs) — Everyday controls, `Stack` alignment, `SurfaceStyle`, `COLOR_SCHEME`, `CONTENT_INSETS`, and a themed Settings reference screen (`ThemeProvider`, palette switching, nested overrides)
 - [`examples/text-demo`](../../examples/text-demo/src/lib.rs) — `TextEditor`, edit filtering, app-side edits, and live selection/composition inspection
 - [`examples/list-demo`](../../examples/list-demo/src/lib.rs) — Vertical/horizontal `List`, `LazyList`, `ListComparator`, `ListState` scrolling, and memos
 - [`examples/navigation-demo`](../../examples/navigation-demo/src/lib.rs) — `NavigationStack`, `TabView`, `Sheet`, `Alert`, and `ContextMenu`
