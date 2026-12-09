@@ -4,7 +4,7 @@
 use crate::widgets::taffy::FlexTaffyContainer;
 use crate::widgets::{
     AlignItems, CommonModifiers, EdgeInsets, FlexDirection, FlexProps, FlexUnit, FlexWrap,
-    JustifyContent, KEY_FLEX_GROW, KEY_FLEX_SHRINK, Modifier,
+    JustifyContent, KEY_FLEX_BASIS, KEY_FLEX_GROW, KEY_FLEX_SHRINK, Modifier,
 };
 use reactive_core::{ReactiveScope, SetupContext};
 use std::cell::RefCell;
@@ -774,4 +774,33 @@ fn a_nested_container_counts_its_padding_once() {
             height: 40.0
         }
     );
+}
+
+#[test]
+fn flex_basis_zero_with_grow_fills_remaining_viewport_in_both_axes() {
+    use taffy::prelude::TaffyMaxContent;
+    for (props, expected) in [
+        (column(), frame(2, 0., 20., 100., 80.)),
+        (row(), frame(2, 20., 0., 80., 100.)),
+    ] {
+        let mut harness = Harness::new(props);
+        let header = harness.new_component();
+        let list = harness.new_component();
+        harness.insert(&header, FakeView::fixed(1, 20., 20.), Modifier::new());
+        harness.insert(
+            &list,
+            FakeView::fixed(2, 0., 0.),
+            Modifier::new()
+                .with(&KEY_FLEX_GROW, 1.0_f32)
+                .with(&KEY_FLEX_BASIS, || FlexUnit::Absolute(0)),
+        );
+        let intrinsic = harness.measure(unconstrained(), Size::MAX_CONTENT);
+        if matches!(props.direction, FlexDirection::Column) {
+            assert_eq!(intrinsic.height, 20.);
+        } else {
+            assert_eq!(intrinsic.width, 20.);
+        }
+        harness.layout(100., 100.);
+        assert_eq!(harness.frames()[1], expected);
+    }
 }

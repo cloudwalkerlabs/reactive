@@ -115,8 +115,9 @@ async fn fetch_page(request: PageRequest) -> PageResult {
 
     let page_str = request.page.to_string();
     let hits_str = PAGE_SIZE.to_string();
-    let client = reqwest::Client::new();
-    let outcome = match client
+    static CLIENT: std::sync::LazyLock<reqwest::Client> =
+        std::sync::LazyLock::new(reqwest::Client::new);
+    let outcome = match CLIENT
         .get(endpoint)
         .query(&[
             ("tags", request.category.api_tag()),
@@ -165,7 +166,14 @@ fn setup_state(ctx: &mut SetupContext) {
     };
 
     // Async page fetcher driven by `state.request`.
-    let page_resource = ctx.create_resource(state.request.clone(), fetch_page);
+    let page_resource = ctx.create_resource(state.request.clone(), |request| async move {
+        reactive::run_in_background(fetch_page(request.clone()))
+            .await
+            .unwrap_or_else(|err| PageResult {
+                request,
+                outcome: Err(format!("Page task failed: {err}")),
+            })
+    });
 
     // Apply completed pages into `stories` and update loading / error / has_more.
     {
@@ -334,7 +342,12 @@ fn feed_screen(ctx: &mut SetupContext, state: FeedState) {
             move |_| category_bar(state)
         })
         .with_child(move |scope| {
-            endless_list(state).modifier(Modifier::new().with(scope.flex_grow(), 1.0_f32))
+            endless_list(state).modifier(
+                Modifier::new()
+                    .with(scope.flex_grow(), 1.0_f32)
+                    .with(scope.flex_shrink(), 1.0_f32)
+                    .with(scope.flex_basis(), FlexUnit::Absolute(0).into_signal()),
+            )
         }),
     );
 }

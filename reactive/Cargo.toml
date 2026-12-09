@@ -10,7 +10,7 @@ default = []
 gtk = ["ui-core/gtk"]
 # Enter a multi-threaded tokio runtime on the main thread before setup, so
 # tokio timers and IO work inside resources and effects.
-tokio = ["dep:tokio"]
+tokio = ["dep:tokio", "dep:tokio-util"]
 # Headless MockPlatform and TestHarness for unit-testing components in `cargo test`.
 test-utils = ["ui-core/test-utils"]
 
@@ -19,6 +19,8 @@ reactive_core = { path = "../core", package = "core" }
 ui-core = { path = "../ui-core" }
 tracing-subscriber = "0.3.23"
 tokio = { version = "1.52.2", features = ["rt", "rt-multi-thread"], optional = true }
+
+tokio-util = { version = "0.7", features = ["rt"], optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 ui-core = { path = "../ui-core", features = ["appkit"] }

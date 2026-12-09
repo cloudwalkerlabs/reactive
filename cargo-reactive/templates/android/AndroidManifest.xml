@@ -3,6 +3,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 {{permissions}}
     <application
-        android:label="{{app_name}}"{{icon_attr}}
-        android:theme="@android:style/Theme.Material.Light.DarkActionBar" />
+        android:label="{{app_name}}"{{icon_attr}} />
 </manifest>

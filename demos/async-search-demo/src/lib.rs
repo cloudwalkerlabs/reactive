@@ -51,8 +51,21 @@ async fn search_hn(query: String) -> SearchOutcome {
     // this in-flight future before the network request is even sent.
     tokio::time::sleep(Duration::from_millis(300)).await;
 
-    let client = reqwest::Client::new();
-    let response = client
+    match reactive::run_in_background(fetch_hits(trimmed)).await {
+        Ok(Ok((query, data))) => SearchOutcome::Results {
+            query,
+            total_hits: data.total_hits,
+            hits: data.hits.into(),
+        },
+        Ok(Err(err)) => SearchOutcome::Error(format!("Search failed: {err}")),
+        Err(err) => SearchOutcome::Error(format!("Search task failed: {err}")),
+    }
+}
+
+async fn fetch_hits(trimmed: String) -> Result<(String, SearchResponse), reqwest::Error> {
+    static CLIENT: std::sync::LazyLock<reqwest::Client> =
+        std::sync::LazyLock::new(reqwest::Client::new);
+    let response = CLIENT
         .get("https://hn.algolia.com/api/v1/search")
         .query(&[
             ("query", trimmed.as_str()),
@@ -60,22 +73,11 @@ async fn search_hn(query: String) -> SearchOutcome {
             ("hitsPerPage", "20"),
         ])
         .send()
-        .await;
-
-    match response {
-        Ok(resp) => match resp.error_for_status() {
-            Ok(ok) => match ok.json::<SearchResponse>().await {
-                Ok(data) => SearchOutcome::Results {
-                    query: trimmed,
-                    total_hits: data.total_hits,
-                    hits: data.hits.into(),
-                },
-                Err(err) => SearchOutcome::Error(format!("Failed to parse response: {err}")),
-            },
-            Err(err) => SearchOutcome::Error(format!("HTTP error: {err}")),
-        },
-        Err(err) => SearchOutcome::Error(format!("Network error: {err}")),
-    }
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    Ok((trimmed, response))
 }
 
 fn app(ctx: &mut SetupContext) {
@@ -125,6 +127,22 @@ fn search_screen(ctx: &mut SetupContext) {
     let resource: ReadStoredSignal<ResourceState<SearchOutcome>> =
         ctx.create_resource(search_input, |(query, _tick)| search_hn(query));
 
+    // Only completed searches change the row data. During debounce and loading
+    // the list keeps its current rows and scroll position.
+    let hits = ctx.create_signal(Rc::<[SearchHit]>::from([]));
+    ctx.create_effect({
+        let hits = hits.clone();
+        let resource = resource.clone();
+        move |_, _| {
+            if let ResourceState::Ready(outcome) = resource.read() {
+                hits.update_if_changes(match outcome {
+                    SearchOutcome::Results { hits, .. } => hits,
+                    _ => Rc::from([]),
+                });
+            }
+        }
+    });
+
     ctx.on_cleanup(|| {
         // Demonstrates component cleanup when the window closes.
     });
@@ -133,14 +151,12 @@ fn search_screen(ctx: &mut SetupContext) {
     let root_padding = {
         let insets = insets.clone();
         move || {
-            let safe = insets
-                .as_ref()
-                .map(|s| s.read().safe_area)
-                .unwrap_or_default();
+            let window = insets.as_ref().map(|s| s.read()).unwrap_or_default();
+            let safe = window.safe_area;
             EdgeInsets {
                 top: safe.top + 16,
                 right: safe.right + 16,
-                bottom: safe.bottom + 16,
+                bottom: safe.bottom.max(window.ime.bottom) + 16,
                 left: safe.left + 16,
             }
         }
@@ -203,7 +219,9 @@ fn search_screen(ctx: &mut SetupContext) {
                         .return_key(ReturnKey::Search, move || {
                             submit_tick.update(submit_tick.read() + 1);
                         })
-                        .modifier(Modifier::new().with(scope.flex_grow(), 1.0_f32))
+                        .modifier(Modifier::new()
+                            .with(scope.flex_grow(), 1.0_f32)
+                            .with(scope.flex_shrink(), 1.0_f32))
                 })
                 .with_child(move |_| {
                     Button::new("Refresh", move || {
@@ -214,134 +232,38 @@ fn search_screen(ctx: &mut SetupContext) {
         })
         .with_child({
             let resource = resource.clone();
-            let reload_tick = reload_tick.clone();
-            move |scope| {
-                Flex::new(
-                    FlexProps {
-                        direction: FlexDirection::Column,
-                        align_items: AlignItems::Stretch,
-                        ..Default::default()
-                    }
-                    .into_signal(),
-                )
-                .modifier(Modifier::new().with(scope.flex_grow(), 1.0_f32))
-                .with_child(move |inner_scope| {
-                    let grow_key = inner_scope.flex_grow();
-                    Match::new(resource, || ())
-                        .case(
-                            extract!(ResourceState::Loading(prev) => prev),
-                            move |prev: ReadStoredSignal<Option<SearchOutcome>>| {
-                                Flex::new(
-                                    FlexProps {
-                                        direction: FlexDirection::Column,
-                                        align_items: AlignItems::Stretch,
-                                        gap: FlexUnit::Absolute(8),
-                                        ..Default::default()
-                                    }
-                                    .into_signal(),
-                                )
-                                .modifier(Modifier::new().with(grow_key, 1.0_f32))
-                                .with_child(|_| {
-                                    Flex::new(
-                                        FlexProps {
-                                            direction: FlexDirection::Row,
-                                            align_items: AlignItems::Center,
-                                            gap: FlexUnit::Absolute(8),
-                                            ..Default::default()
-                                        }
-                                        .into_signal(),
-                                    )
-                                    .with_child(|_| {
-                                        ProgressIndicator::new_spinner()
-                                    })
-                                    .with_child(|_| {
-                                        Label::new("Searching Hacker News…")
-                                            .color(Color::SecondaryLabel.into_signal())
-                                    })
-                                })
-                                .with_child(move |s| {
-                                    // Stale-while-revalidate: keep showing previous results while loading.
-                                    let prev_hits = move || match prev.read() {
-                                        Some(SearchOutcome::Results { hits, .. }) => hits,
-                                        _ => Rc::from([]),
-                                    };
-                                    results_list(prev_hits)
-                                        .modifier(Modifier::new().with(s.flex_grow(), 1.0_f32))
-                                })
-                            },
-                        )
-                        .case(
-                            extract!(ResourceState::Ready(outcome) => outcome),
-                            move |outcome: ReadStoredSignal<SearchOutcome>| {
-                                let retry_tick = reload_tick.clone();
-                                Match::new(outcome, || ())
-                                    .case(
-                                        extract!(SearchOutcome::EmptyQuery => ()),
-                                        |_| {
-                                            Label::new("Type a search term to query Hacker News.")
-                                                .color(Color::SecondaryLabel.into_signal())
-                                        },
-                                    )
-                                    .case(
-                                        extract!(SearchOutcome::Error(msg) => msg),
-                                        move |msg: ReadStoredSignal<String>| {
-                                            let retry_tick = retry_tick.clone();
-                                            Flex::new(
-                                                FlexProps {
-                                                    direction: FlexDirection::Column,
-                                                    gap: FlexUnit::Absolute(10),
-                                                    ..Default::default()
-                                                }
-                                                .into_signal(),
-                                            )
-                                            .with_child(move |_| {
-                                                Label::new(msg)
-                                                    .color(Color::Destructive.into_signal())
-                                            })
-                                            .with_child(move |_| {
-                                                Button::new("Try Again", move || {
-                                                    retry_tick.update(retry_tick.read() + 1);
-                                                })
-                                                .role(ButtonRole::Primary)
-                                            })
-                                        },
-                                    )
-                                    .case(
-                                        extract!(SearchOutcome::Results { query, total_hits, hits } => (query, total_hits, hits)),
-                                        |data: ReadStoredSignal<(String, usize, Rc<[SearchHit]>)>| {
-                                            let header_data = data.clone();
-                                            let list_data = data;
-                                            Flex::new(
-                                                FlexProps {
-                                                    direction: FlexDirection::Column,
-                                                    align_items: AlignItems::Stretch,
-                                                    gap: FlexUnit::Absolute(8),
-                                                    ..Default::default()
-                                                }
-                                                .into_signal(),
-                                            )
-                                            .with_child(move |_| {
-                                                Label::new(move || {
-                                                    let (q, total, hits) = header_data.read();
-                                                    format!(
-                                                        "Showing {} of {} stories for \"{q}\"",
-                                                        hits.len(),
-                                                        total
-                                                    )
-                                                })
-                                                .font_size(12.0)
-                                                .color(Color::SecondaryLabel.into_signal())
-                                            })
-                                            .with_child(move |s| {
-                                                results_list(move || list_data.read().2)
-                                                    .modifier(Modifier::new().with(s.flex_grow(), 1.0_f32))
-                                            })
-                                        },
-                                    )
-                            },
-                        )
+            move |_| Match::new(resource, || ())
+                .case(extract!(ResourceState::Loading(_) => ()), |_| {
+                    Label::new("Searching Hacker News…")
+                        .color(Color::SecondaryLabel.into_signal())
                 })
-            }
+                .case(extract!(ResourceState::Ready(outcome) => outcome), move |outcome| {
+                    let reload_tick = reload_tick.clone();
+                    Match::new(outcome, || ())
+                        .case(extract!(SearchOutcome::EmptyQuery => ()), |_| {
+                            Label::new("Type a search term to query Hacker News.")
+                        })
+                        .case(extract!(SearchOutcome::Error(msg) => msg), move |msg| {
+                            let retry = reload_tick.clone();
+                            Flex::new(FlexProps::default().into_signal())
+                                .with_child(move |_| Label::new(msg).color(Color::Destructive.into_signal()))
+                                .with_child(move |_| Button::new("Try Again", move || retry.update(retry.read() + 1)))
+                        })
+                        .case(extract!(SearchOutcome::Results {query, total_hits, hits} => (query, total_hits, hits)), |data| {
+                            Label::new(move || {
+                                let (query, total, hits) = data.read();
+                                format!("Showing {} of {total} stories for \"{query}\"", hits.len())
+                            }).font_size(12.0).color(Color::SecondaryLabel.into_signal())
+                        })
+                })
+        })
+        .with_child(move |scope| {
+            results_list(hits).modifier(
+                Modifier::new()
+                    .with(scope.flex_grow(), 1.0_f32)
+                    .with(scope.flex_shrink(), 1.0_f32)
+                    .with(scope.flex_basis(), FlexUnit::Absolute(0).into_signal()),
+            )
         }),
     );
 }
