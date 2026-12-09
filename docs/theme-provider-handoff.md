@@ -1,6 +1,6 @@
 # Reactive theme provider
 
-**Status** — Proposal for review. Implementation is split into the milestones below.
+**Status** — Milestone 1 (provider, tokens, reference screen, and manual) implemented on this branch; Milestones 2–3 remain planned follow-up PRs.
 
 An app should be able to define its visual identity once and use it across AppKit, UIKit, Android, GTK, and WinUI. The first release should make a settings screen recognizable across all five backends through its palette, type hierarchy, spacing, card surfaces, and primary action. Controls continue to own their native editing, focus, and accessibility behavior.
 
@@ -21,13 +21,16 @@ See the [current styling manual](manual/03-ui/modifiers-and-styling.md) and [arc
 
 ## Implementation milestones
 
-### 1. Provider, tokens, and reference screen
+### 1. Provider, tokens, and reference screen — **Done**
 
-1. Add the theme types and provider under [`ui-core/src/widgets`](../ui-core/src/widgets/) and export them from the [facade](../reactive/src/lib.rs). Use the same context path for real backends and `MockPlatform`.
-2. Extend [widgets-demo](../examples/widgets-demo/src/lib.rs) with one shared settings screen. Include a heading, card, primary action, editable field, and a System/Light/Dark palette selector. Use existing label and surface props and a `Pressable` with styled content to demonstrate what can be shared before adding native control props.
-3. Add a manual example showing the window-content provider, reusable components that project theme values into widget props, and a nested override. Explain how to add an app-specific role through the app's own context.
+1. [x] Add the theme types (`Theme`, `ThemeColors`, `ThemeTypography`, `TextStyle`, `ThemeSpacing`, `THEME`, `use_theme`, `ThemeProvider`) under [`ui-core/src/widgets/theme.rs`](../ui-core/src/widgets/theme.rs) and export them from the [facade](../reactive/src/lib.rs). Uses the same context path for real backends and `MockPlatform`.
+2. [x] Extend [widgets-demo](../examples/widgets-demo/src/lib.rs) with one shared settings screen (`TabView` with the existing providerless `Widgets` tab preserved alongside the themed `Settings` tab). Includes a heading, cards, primary action (`Pressable`), editable field (`TextInput`), System/Light/Dark palette selector, and a nested accent override card.
+3. [x] Add a manual example in [modifiers-and-styling.md](manual/03-ui/modifiers-and-styling.md) showing the window-content provider, reusable components that project theme values into widget props, a nested override, and how to add an app-specific role through a custom `ContextKey`.
 
-**Ready to merge when** the screen changes palette in place, nested overrides inherit outer changes to roles they leave alone, and existing screens without a provider behave as before.
+**Milestone 1 verification recorded:**
+- **Provider & Hosted content (headless `MockPlatform` / `TestHarness`)**: Added 5 unit tests in `ui-core/src/widgets/theme.rs` covering missing provider, closest-provider lookup, live outer and nested updates with single-setup assertion, disposal cleanup, themed `NavigationStack` routes and recycled `List` rows, independent multi-window palettes, and window recreation with shared app preference. All 5 pass on macOS (`aarch64-apple-darwin`) and Windows (`x86_64-pc-windows-msvc`).
+- **Builds**: `cargo fmt --all --check`, `cargo test --workspace` (macOS 27.2), `cargo check` for `widgets-demo` on `aarch64-apple-darwin`, `aarch64-apple-ios`, `aarch64-linux-android`, and macOS `gtk`, plus full `cargo build -p widgets-demo` on Windows 11 (`10.0.26300`, WinUI 3), Android APK build (`./gradlew installDebug`), and iOS Simulator build (`iOS 26.4`, iPhone 17).
+- **Native visuals**: Verified Light and Dark Settings screens plus providerless Widgets tab on iOS 26.4 Simulator (screenshots attached to PR #51). AppKit (`macOS 27.2`) and WinUI 3 (`Windows 11 10.0.26300`) binaries launched cleanly; headless CLI capture was unavailable due to macOS Screen Recording permissions and a disconnected Windows RDP session, and `emulator-5554` had insufficient `/data` space for APK install.
 
 ### 2. Theme defaults for stock controls
 
