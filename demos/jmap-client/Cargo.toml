@@ -1,0 +1,23 @@
+[package]
+name = "jmap-client"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["rlib", "cdylib", "staticlib"]
+
+[features]
+gtk = ["reactive/gtk"]
+
+[dependencies]
+reactive.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSResponder", "NSView", "objc2-core-foundation"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["objc2-core-foundation"] }
+
+[package.metadata.reactive]
+name = "JMAP Mail"
+identifier = "io.cloudwalkerlabs.reactive.jmap"
