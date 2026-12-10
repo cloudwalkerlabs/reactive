@@ -34,6 +34,9 @@ winui = [
 ]
 test-utils = []
 
+[build-dependencies]
+pkg-config = "0.3"
+
 [dependencies]
 reactive_core = { path = "../core", package = "core" }
 resources = { path = "../resources", features = ["reactive"] }
@@ -46,7 +49,7 @@ tracing = { version = "0.1.44", features = ["async-await"] }
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
 objc2 = { version = "0.6", optional = true }
-objc2-foundation = { version = "0", optional = true, features = ["NSString", "NSGeometry", "NSThread", "NSIndexPath", "NSLocale", "NSSet", "NSNotification", "NSOperation", "NSTimer", "NSAttributedString", "NSDictionary", "NSRange"] }
+objc2-foundation = { version = "0", optional = true, features = ["NSData", "NSString", "NSGeometry", "NSThread", "NSIndexPath", "NSLocale", "NSSet", "NSNotification", "NSOperation", "NSTimer", "NSAttributedString", "NSDictionary", "NSRange"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = { version = "0.6", optional = true }
