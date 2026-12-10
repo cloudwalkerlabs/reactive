@@ -53,6 +53,11 @@ The layout model is the heart of the framework, so it comes before widget breadt
 - [x] Add `WithModifier` to the shared `Image` trait so a parent Flex can size images (#13). Every backend's `Image` is already a `NativeView`, so only the trait bound changed. The flex demo now sizes its badge to 48×48.
 - [x] Order children in z-order and accessibility order by component order rather than insertion order (#15). `FlexTaffyContainer::insert_child` returns the next sibling in component order, and each backend places the native view before it: `addSubview:positioned:relativeTo:` on AppKit, `insertSubview:belowSubview:` on UIKit, `addView(view, index)` on Android, `insert_before` on GTK. Show/Switch re-inserts no longer land at the end. Not yet seen running on a device.
 
+- [x] Fix the JMAP AppKit resize crash by publishing the demo's measured width
+  after native layout. Verified width-only and combined width and height changes
+  with a loaded online inbox and an open reader.
+  [JMAP resize evidence](../demos/jmap-client/gaps.md)
+
 ## Phase 2: Widget parity
 
 - [x] **Lists, part 1.** `List` is in the `Platform` trait and takes modifiers. Backends share `ListRow`, which sets up a row component under the list, captures its native view and disposes it on drop, and `DiffResult::old_index_for_new`. GTK `ListView` keeps a store object per item across moves and content changes, so rows survive both; run under Xvfb (insert, remove, content change, reverse, truncate, hide/show). AppKit `ListView` is an `NSTableView` whose cells own their rows; type-checked only. UIKit and Android get placeholders.
@@ -109,7 +114,7 @@ Native interaction checks used `navigation-demo`:
   - [x] App-owned `NavStack<R>` route state.
   - [x] `NavigationStack` with iOS interactive swipe-back and Android back-handler integration.
   - [x] `TabView` native implementations across all five backends, verified on Android, UIKit, AppKit, GTK, and WinUI 3 plus headless `TestHarness` state-retention tests.
-  - [x] Transient native surfaces: `Alert`, `Sheet` / bottom sheet, `ContextMenu`, and desktop secondary `Window::on_close_request` hooks on all five backends.
+  - [x] Transient native surfaces: `Alert`, `Sheet`, `ContextMenu`, and desktop secondary `Window::on_close_request` hooks on all five backends.
 - [x] **Accessibility, localization and app testing** ([production-readiness.md](./production-readiness.md)):
   - [x] `Accessibility` metadata (`label`, `hint`, `role`, `hidden`) on `NativeView` for VoiceOver, TalkBack, AT-SPI, and UI Automation.
   - [x] `LOCALE` and `LAYOUT_DIRECTION` (RTL) signals wired into Taffy across all five backends.
@@ -118,7 +123,32 @@ Native interaction checks used `navigation-demo`:
   - Native Windows backend in `ui-core/src/winui/` using WinUI 3 (`naui-winui3` + `windows`) with a custom `Panel` subclass for `FlexTaffyContainer`/`StackLayout`, `DispatcherQueue` tick loop, `ScrollViewer` + `ListRow` list with `ListState`, and `TextBox` editor; all four demos (`flex-demo`, `widgets-demo`, `text-demo`, `list-demo`) run on Windows 11, and CI runs `windows-latest`.
   - Follow-up: `DesktopWindowXamlSource` embedding, viewport-virtualized `ItemsRepeater`, and Windows packaging (self-contained / MSIX) in `cargo reactive`.
 
+### JMAP app follow-ups
+
+The [email client gap review](../demos/jmap-client/gaps.md) links these priorities
+to the demo workarounds, native platform guidance, and acceptance checks.
+
+1. **Folder drawer and sidebar.** Add Android leading-edge drawer integration
+   and document sidebar or navigation-pane equivalents. Preserve folder
+   selection, focus, and Back behavior.
+2. **Android Material bottom sheet.** Provide a supported `BottomSheetDialog`
+   host with Reactive content, scroll sizing, expansion, native dismissal, and
+   a guide for dependencies and theme setup.
+3. **Adaptive list and detail.** Publish live content bounds and provide a
+   native layout recipe that preserves selection and scroll on resize.
+4. **Native mailbox interactions.** Prioritize toolbar commands, list selection
+   and accessibility, and selectable reader text. Probe search, bulk actions,
+   composition, and system attachment handling in the next mail milestones.
+5. **App integration and native testing.** Use the demo to exercise credential
+   storage and sign-in, offline recovery, notification routing, and repeatable
+   smoke checks on supported backends.
+
 ## Phase 5: Distribution
+
+- [ ] Keep the JMAP bundled SQLite simulator build as a smoke check for the
+  iOS helper's Cargo host SDK. Verify WinUI debugger symbols for packages with
+  both a desktop binary and a native library.
+  [JMAP packaging evidence](../demos/jmap-client/gaps.md)
 
 - [x] **Upgradeable ejected native projects** ([native-project-upgrades.md](./native-project-upgrades.md)): Android `io.cloudwalkerlabs.reactive.android.application` standalone host convention (#37), versioned iOS `cargo-reactive reactive ios-build` helper (#38), and desktop `reactive_main` export + CMake GTK4 consumer contract validation (#39).
 - [ ] Publish a shared `Reactive` CMake config package (`ReactiveConfig.cmake`, `ReactiveConfigVersion.cmake`, `reactive.h`, `reactive_add_crate` / `reactive_install_crate`) for native GTK and Windows CMake hosts, implementing the `cdylib` and relocatable linkage contract validated in [native-project-upgrades.md](./native-project-upgrades.md) (#39).

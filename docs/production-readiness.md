@@ -97,7 +97,9 @@ This preserves SolidJS semantics and existing `core/` APIs with zero changes to 
 
 - Wire `tracing` subscribers in `reactive::__private::init()`:
   - **Android:** `tracing-android` (or direct `__android_log_write` layer) to logcat.
-  - **Apple (macOS/iOS):** `tracing-oslog` to Unified Logging (`os_log`).
+  - **Apple (macOS/iOS):** `tracing-oslog` to Unified Logging (`os_log`), with
+    an info-level default. Set `RUST_LOG` to a level or target filter such as
+    `RUST_LOG=ui_core::appkit=debug` to enable detailed diagnostics.
   - **Linux/Desktop:** `tracing-subscriber` fmt layer to stderr.
 - Install a panic hook on mobile (Android already logs panics to logcat in `ui-core/src/android/app.rs`; add an equivalent hook on iOS writing to `os_log`) and consider exposing a `Result`-returning JNI/FFI boundary for recoverable platform errors instead of unconditional `panic!` on Java exceptions in `ui-core/src/android/java.rs`.
 

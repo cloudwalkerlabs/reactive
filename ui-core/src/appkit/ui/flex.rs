@@ -32,6 +32,9 @@ impl NativeViewRegistry<Retained<NSView>> for ViewRegistry {
         // component order by placing the view below its next sibling, or on
         // top when it is last. `.Below` relative to nil would put it below
         // every subview instead. Both calls move an existing subview.
+        // Flex owns its children's frames. Keep them out of Auto Layout's
+        // intrinsic sizing pass, even when a child is itself a Flex.
+        view.setTranslatesAutoresizingMaskIntoConstraints(true);
         match next {
             Some(next) => root_view.addSubview_positioned_relativeTo(
                 &view,
@@ -104,8 +107,8 @@ define_class!(
             unsafe {
                 let _: () = msg_send![super(self), setFrameSize: new_size];
             }
-            self.ivars().tree.borrow_mut().clear_cache();
-            self.mark_layout_dirty();
+            // A frame change affects the layout proposal, not the intrinsic size.
+            self.setNeedsLayout(true);
         }
     }
 );
@@ -223,8 +226,10 @@ impl ReactiveFlexView {
                 })
                 .unwrap_or_default();
 
-            tracing::debug!(?rect, view = view_debug_name(n), "Layout output");
-            n.setFrame(rect);
+            if n.frame() != rect {
+                tracing::debug!(?rect, view = view_debug_name(n), "Layout output");
+                n.setFrame(rect);
+            }
         }
     }
 

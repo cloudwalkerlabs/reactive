@@ -46,8 +46,10 @@ fetch more, or choose **Refresh** to reload from the newest messages.
 
 Use a dedicated test account. The demo stores the token as text in its private
 app-data directory. **Disconnect and forget** removes the saved connection.
-Opening an online message shows its summary. Fetching message bodies is the next
-[milestone](../docs/jmap-client-plan.md). Browsing never changes read status.
+Open a message to load its headers and body. The reader renders plain text and
+extracts readable text from HTML messages without loading remote resources.
+It shows when a message was removed, its body is unavailable or truncated, or
+the request can be retried. Browsing never changes read status.
 
 **Open sample mailbox** exercises the same shell with offline messages, including
 sample bodies. Its Inbox starts with 12 messages, Archive has six, and Drafts is
@@ -56,7 +58,7 @@ empty. The sample mailbox leaves any saved connection settings alone.
 Run from inside the `demos/` directory.
 
 ```bash
-cargo run -p jmap-client
+cargo run -p jmap-client                   # macOS, Linux, or Windows
 cargo reactive run --target ios -p jmap-client
 cargo reactive run --target android -p jmap-client
 cargo test -p jmap-client

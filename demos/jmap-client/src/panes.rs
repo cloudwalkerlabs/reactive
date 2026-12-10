@@ -1,6 +1,44 @@
 use std::rc::Rc;
 
 use super::*;
+use crate::mail::Reading;
+use assets::icons;
+
+fn icon(
+    asset: impl Signal<Value = VectorAsset> + 'static,
+    size: usize,
+    tint: impl Signal<Value = Option<Color>> + 'static,
+) -> Image {
+    Image::vector(asset, None::<&str>).tint(tint).modifier(
+        Modifier::new()
+            .sized(size, size)
+            .accessibility(Accessibility::new().hidden(true)),
+    )
+}
+
+fn icon_row(gap: usize) -> Flex {
+    Flex::new(
+        FlexProps {
+            direction: FlexDirection::Row,
+            align_items: AlignItems::Center,
+            gap: FlexUnit::Absolute(gap),
+            ..Default::default()
+        }
+        .into_signal(),
+    )
+}
+
+fn app_heading() -> Flex {
+    icon_row(10)
+        .with_child(|_| icon(icons::ENVELOPE, 32, Some(Color::Accent).into_signal()))
+        .with_child(|_| title(TITLE, 30.0))
+}
+
+fn field_label(asset: VectorAsset, label: &'static str) -> Flex {
+    icon_row(7)
+        .with_child(move |_| icon(asset, 16, Some(Color::SecondaryLabel).into_signal()))
+        .with_child(move |_| Label::new(label))
+}
 
 pub fn setup(ctx: &mut SetupContext, app: App) {
     ctx.child(Show::new(
@@ -12,7 +50,7 @@ pub fn setup(ctx: &mut SetupContext, app: App) {
             Box::new(
                 column(12)
                     .modifier(Modifier::new().paddings(EdgeInsets::all(24)))
-                    .with_child(|_| title("JMAP Mail", 30.0))
+                    .with_child(|_| app_heading())
                     .with_child(|_| Label::new("Opening saved account…")),
             )
         },
@@ -43,10 +81,10 @@ fn setup_form(ctx: &mut SetupContext, app: App) {
                     ..EdgeInsets::all(24)
                 }
             }))
-            .with_child(|_| title("JMAP Mail", 30.0))
+            .with_child(|_| app_heading())
             .with_child(|_| Divider::new(DividerOrientation::Horizontal))
             .with_child(|_| title("Connect an account", 19.0))
-            .with_child(|_| Label::new("JMAP Session URL"))
+            .with_child(|_| field_label(icons::LINK, "JMAP Session URL"))
             .with_child({
                 let endpoint = endpoint.clone();
                 move |_| {
@@ -59,7 +97,7 @@ fn setup_form(ctx: &mut SetupContext, app: App) {
                         )
                 }
             })
-            .with_child(|_| Label::new("Bearer token"))
+            .with_child(|_| field_label(icons::KEY, "Bearer token"))
             .with_child({
                 let token = token.clone();
                 move |_| {
@@ -188,7 +226,11 @@ pub fn folder_picker(app: App, open: StoredSignal<bool>) -> Flex {
 fn folder_choices(heading: &'static str, mail: Mail, dismiss: impl Fn() + 'static) -> Flex {
     let dismiss = Rc::new(dismiss);
     // Folder snapshots are fixed for an account. The shell remounts for a new account.
-    let mut items = column(8).with_child(move |_| title(heading, 18.0));
+    let mut items = column(8).with_child(move |_| {
+        icon_row(8)
+            .with_child(|_| icon(icons::FOLDER, 19, Some(Color::Accent).into_signal()))
+            .with_child(move |_| title(heading, 18.0))
+    });
     let folders = mail.folders.read();
     for folder in folders.iter().cloned() {
         let dismiss = dismiss.clone();
@@ -281,15 +323,33 @@ pub fn messages(
                         bottom: 0,
                     }))
                     .with_child(move |_| {
-                        title(
-                            move || {
-                                folder
-                                    .read()
-                                    .map(|folder| folder.name)
-                                    .unwrap_or_else(|| "Mailboxes".into())
-                            },
-                            26.0,
-                        )
+                        icon_row(8)
+                            .with_child({
+                                let folder = folder.clone();
+                                move |_| {
+                                    icon(
+                                        move || match folder.read() {
+                                            Some(folder) if folder.inbox => icons::INBOX,
+                                            _ => icons::FOLDER,
+                                        },
+                                        24,
+                                        Some(Color::Accent).into_signal(),
+                                    )
+                                }
+                            })
+                            .with_child(move |layout| {
+                                title(
+                                    move || {
+                                        folder
+                                            .read()
+                                            .map(|folder| folder.name)
+                                            .unwrap_or_else(|| "Mailboxes".into())
+                                    },
+                                    26.0,
+                                )
+                                .max_lines(Some(1).into_signal())
+                                .modifier(fill(&layout))
+                            })
                     })
                     .with_child(move |_| {
                         muted(if sample.read() {
@@ -345,7 +405,7 @@ pub fn messages(
             let scroll = mail.scroll.clone();
             LazyList::new(move |list| {
                 list.items_keyed(mail.rows.clone(), |row: &Summary| row.id.clone(), {
-                    let selected = mail.selected.clone();
+                    let selected = mail.selected();
                     move |item| message_row(item, selected.clone(), open.clone())
                 });
                 list.item_when(
@@ -397,46 +457,76 @@ pub fn messages(
 
 fn message_row(
     item: ReadStoredSignal<Summary>,
-    selected: StoredSignal<Option<MessageId>>,
+    selected: ReadStoredSignal<Option<MessageId>>,
     open: Rc<impl Fn(MessageId) + 'static>,
 ) -> Pressable {
     Pressable::new(
         {
             let item = item.clone();
             move |_| {
-                let style_item = item.clone();
-                column(4)
+                let is_selected = {
+                    let item = item.clone();
+                    move || selected.read() == Some(item.read().id)
+                };
+                icon_row(10)
                     .modifier(Modifier::new().paddings(EdgeInsets::symmetric(9, 12)))
-                    .surface_style(move || SurfaceStyle {
-                        background: Some(if selected.read() == Some(style_item.read().id) {
-                            Color::SecondaryBackground
-                        } else {
-                            Color::Background
-                        }),
-                        ..Default::default()
-                    })
-                    .with_child({
-                        let item = item.clone();
-                        move |_| {
-                            muted(move || {
-                                let row = item.read();
-                                format!("{}  ·  {}", row.sender, row.date)
-                            })
-                            .font_size(12.0)
-                            .max_lines(Some(1).into_signal())
-                        }
-                    })
-                    .with_child({
-                        let item = item.clone();
-                        move |_| {
-                            title(move || item.read().subject.to_owned(), 15.0)
-                                .max_lines(Some(1).into_signal())
+                    .surface_style({
+                        let is_selected = is_selected.clone();
+                        move || SurfaceStyle {
+                            background: Some(if is_selected() {
+                                Color::SecondaryBackground
+                            } else {
+                                Color::Background
+                            }),
+                            ..Default::default()
                         }
                     })
                     .with_child(move |_| {
-                        muted(move || item.read().preview.to_owned())
-                            .font_size(13.0)
-                            .max_lines(Some(1).into_signal())
+                        let active = is_selected.clone();
+                        icon(
+                            move || {
+                                if active() {
+                                    icons::ENVELOPE_OPEN
+                                } else {
+                                    icons::ENVELOPE
+                                }
+                            },
+                            19,
+                            move || {
+                                Some(if is_selected() {
+                                    Color::Accent
+                                } else {
+                                    Color::SecondaryLabel
+                                })
+                            },
+                        )
+                    })
+                    .with_child(move |layout| {
+                        column(4)
+                            .modifier(fill(&layout))
+                            .with_child({
+                                let item = item.clone();
+                                move |_| {
+                                    muted(move || {
+                                        let row = item.read();
+                                        format!("{}  ·  {}", row.sender, row.date)
+                                    })
+                                    .font_size(12.0)
+                                    .max_lines(Some(1).into_signal())
+                                }
+                            })
+                            .with_child({
+                                let item = item.clone();
+                                move |_| {
+                                    title(move || item.read().subject.to_owned(), 15.0)
+                                        .max_lines(Some(1).into_signal())
+                                }
+                            })
+                            .with_child(move |_| {
+                                muted(move || item.read().preview.to_owned())
+                                    .font_size(13.0)
+                                    .max_lines(Some(1).into_signal())
+                            })
                     })
             }
         },
@@ -451,11 +541,7 @@ fn message_row(
     }))
 }
 
-pub fn reader(
-    mail: Mail,
-    nav: Option<NavStack<Route>>,
-    viewport: Option<StoredSignal<usize>>,
-) -> Flex {
+pub fn reader(mail: Mail, nav: Option<NavStack<Route>>) -> Flex {
     let mut pane = column(0);
     if let Some(nav) = nav.filter(|_| !cfg!(target_os = "ios")) {
         pane = pane.with_child(move |_| {
@@ -466,110 +552,155 @@ pub fn reader(
         });
     }
     pane.with_child(move |layout| {
-        ScrollView::new(ScrollDirection::Vertical, move |ctx| {
-            let selection = ctx.create_memo({
-                let mail = mail.clone();
-                move || {
-                    let id = mail.selected.read()?;
-                    mail.rows.read().iter().find(|row| row.id == id).cloned()
+        let modifier = fill(&layout);
+        move |ctx: &mut SetupContext| {
+            let owner = ctx.component_id();
+            ctx.create_effect(move |scope, previous: Option<(Option<MessageId>, _)>| {
+                let selected = mail.selected().read();
+                if let Some((last, child)) = previous {
+                    if last == selected {
+                        return (last, child);
+                    }
+                    scope.dispose_component(child);
                 }
+                let mail = mail.clone();
+                let id = selected.clone();
+                let modifier = modifier.clone();
+                let (child, _) = scope.setup_child(owner, move |context| {
+                    context.child(
+                        ScrollView::new(ScrollDirection::Vertical, move |_| {
+                            if let Some(id) = id {
+                                let summary =
+                                    mail.rows.read().iter().find(|row| row.id == id).cloned();
+                                detail(mail, summary)
+                            } else {
+                                column(8)
+                                    .modifier(Modifier::new().paddings(EdgeInsets::all(24)))
+                                    .with_child(|_| {
+                                        icon(
+                                            icons::ENVELOPE_OPEN,
+                                            38,
+                                            Some(Color::Accent).into_signal(),
+                                        )
+                                    })
+                                    .with_child(|_| title("Reading pane", 21.0))
+                                    .with_child(|_| muted("Select a message to read it here."))
+                            }
+                        })
+                        .modifier(modifier),
+                    );
+                });
+                (selected, child)
             });
-            Show::new(
-                {
-                    let selection = selection.clone();
-                    move || selection.read().is_some()
-                },
-                move || Box::new(detail(selection.clone(), viewport.clone())),
-                || {
-                    Box::new(
-                        column(8)
-                            .modifier(Modifier::new().paddings(EdgeInsets::all(24)))
-                            .with_child(|_| title("Reading pane", 21.0))
-                            .with_child(|_| muted("Select a message to read it here.")),
-                    )
-                },
-            )
-        })
-        .modifier(fill(&layout))
+        }
     })
 }
 
-fn detail(
-    selection: ReadStoredSignal<Option<Summary>>,
-    viewport: Option<StoredSignal<usize>>,
-) -> Flex {
-    const PADDING: usize = 24;
-    let modifier = Modifier::new().paddings(EdgeInsets::all(PADDING));
-    let modifier = if let Some(viewport) = viewport.clone() {
-        modifier.width(move || reader_width(viewport.read()))
-    } else {
-        modifier
-    };
+fn detail(mail: Mail, summary: Option<Summary>) -> Flex {
+    let modifier = Modifier::new().paddings(EdgeInsets::all(24));
+    let reading = mail.reading();
     column(13)
         .modifier(modifier)
         .with_child({
-            let selection = selection.clone();
+            let reading = reading.clone();
+            let summary = summary.clone();
             move |_| {
-                title(
+                icon_row(10)
+                    .with_child(|_| {
+                        icon(icons::ENVELOPE_OPEN, 25, Some(Color::Accent).into_signal())
+                    })
+                    .with_child(move |layout| {
+                        title(
+                            move || match reading.read() {
+                                Reading::Ready(detail) => detail.subject.clone(),
+                                _ => summary
+                                    .as_ref()
+                                    .map_or_else(|| "Message".into(), |row| row.subject.clone()),
+                            },
+                            25.0,
+                        )
+                        .max_lines(None.into_signal())
+                        .modifier(fill(&layout))
+                    })
+            }
+        })
+        .with_child({
+            let reading = reading.clone();
+            move |_| {
+                muted(move || match reading.read() {
+                    Reading::Ready(detail) => {
+                        let header = format!("From {}  ·  {}", detail.sender, detail.date);
+                        if detail.recipients.is_empty() {
+                            header
+                        } else {
+                            format!("{header}\n{}", detail.recipients)
+                        }
+                    }
+                    _ => summary.as_ref().map_or_else(String::new, |row| {
+                        format!("From {}  ·  {}", row.sender, row.date)
+                    }),
+                })
+                .max_lines(None.into_signal())
+            }
+        })
+        .with_child(|_| Divider::new(DividerOrientation::Horizontal))
+        .with_child({
+            let reading = reading.clone();
+            move |_| {
+                Label::new(move || match reading.read() {
+                    Reading::Idle => String::new(),
+                    Reading::Loading => "Loading message…".into(),
+                    Reading::Removed => "This message is no longer available on the server.".into(),
+                    Reading::Failed(error) => error.to_string(),
+                    Reading::Ready(detail) => detail.body.as_ref().map_or_else(
+                        || "This message has no readable body.".into(),
+                        |body| body.text.clone(),
+                    ),
+                })
+                .max_lines(None.into_signal())
+            }
+        })
+        .with_child({
+            let reading = reading.clone();
+            move |_| {
+                Show::new(
+                    move || matches!(reading.read(), Reading::Failed(_)),
                     move || {
-                        selection
-                            .read()
-                            .map(|row| row.subject.to_owned())
-                            .unwrap_or_default()
+                        let mail = mail.clone();
+                        Box::new(Button::new("Retry message", move || mail.retry_detail()))
                     },
-                    25.0,
+                    || Box::new(()),
                 )
             }
         })
         .with_child({
-            let selection = selection.clone();
+            let reading = reading.clone();
             move |_| {
-                muted(move || {
-                    selection
-                        .read()
-                        .map(|row| {
-                            let header = format!("From {}  ·  {}", row.sender, row.date);
-                            if matches!(row.id, MessageId::Sample(_)) {
-                                format!("{header}\nTo Sample Reader")
-                            } else {
-                                header
-                            }
-                        })
-                        .unwrap_or_default()
+                body_notice(reading, "The server truncated this message.", |body| {
+                    body.truncated
                 })
             }
         })
-        .with_child(|_| Divider::new(DividerOrientation::Horizontal))
         .with_child(move |_| {
-            let body = Label::new(move || {
-                selection
-                    .read()
-                    .map(|row| {
-                        let MessageId::Sample(id) = row.id else {
-                            return "Message body loading is planned for the next milestone."
-                                .to_owned();
-                        };
-                        match fixtures::body(id) {
-                            fixtures::Body::Text(text) => text,
-                            fixtures::Body::Unavailable => {
-                                "The body of this sample message is unavailable."
-                            }
-                            fixtures::Body::Removed => {
-                                "This sample message was removed from the server."
-                            }
-                        }
-                        .to_owned()
-                    })
-                    .unwrap_or_default()
-            });
-            let body = body.max_lines(None.into_signal());
-            if let Some(viewport) = viewport {
-                body.modifier(
-                    Modifier::new()
-                        .width(move || reader_width(viewport.read()).saturating_sub(2 * PADDING)),
-                )
-            } else {
-                body
-            }
+            body_notice(
+                reading,
+                "Some parts of this message could not be read.",
+                |body| body.incomplete,
+            )
         })
+}
+
+fn body_notice(
+    reading: ReadStoredSignal<Reading>,
+    notice: &'static str,
+    show: fn(&crate::jmap::MessageBody) -> bool,
+) -> Show {
+    Show::new(
+        move || match reading.read() {
+            Reading::Ready(detail) => detail.body.as_ref().is_some_and(show),
+            _ => false,
+        },
+        move || Box::new(muted(notice)),
+        || Box::new(()),
+    )
 }

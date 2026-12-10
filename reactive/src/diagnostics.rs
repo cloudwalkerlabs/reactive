@@ -1,10 +1,17 @@
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) fn install() {
-    use tracing_subscriber::layer::SubscriberExt;
+    use tracing_subscriber::filter::{LevelFilter, Targets};
+    use tracing_subscriber::layer::{Layer, SubscriberExt};
     use tracing_subscriber::util::SubscriberInitExt;
 
+    // Filter here so disabled layout traces never allocate an OS activity or
+    // format their fields on the UI thread.
+    let filter = std::env::var("RUST_LOG")
+        .ok()
+        .and_then(|directives| directives.parse::<Targets>().ok())
+        .unwrap_or_else(|| Targets::new().with_default(LevelFilter::INFO));
     let _ = tracing_subscriber::registry()
-        .with(tracing_oslog::OsLogger::new("rs.reactive", "app"))
+        .with(tracing_oslog::OsLogger::new("rs.reactive", "app").with_filter(filter))
         .try_init();
 
     #[cfg(target_os = "ios")]
