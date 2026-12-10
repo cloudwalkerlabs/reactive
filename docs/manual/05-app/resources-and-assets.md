@@ -152,6 +152,57 @@ fn content_view(ctx: &mut SetupContext) {
 }
 ```
 
+## 4. Native Vector Resources (`.svg`)
+
+Drop `.svg` files into `res/default/` (and optionally `res/night/` for dark-mode illustrations) and render them directly with `Image::vector` — no manual conversion tools, no density folders, and no `ImageCodec` boilerplate:
+
+```text
+res/
+  default/
+    icons/
+      settings.svg
+      star.svg
+    illustrations/
+      sky-badge.svg
+  night/
+    illustrations/
+      sky-badge.svg     # automatically used in Dark mode
+```
+
+`resources-build` emits typed `VectorAsset` constants (re-exported from `reactive::prelude::*`) that implement `Signal`:
+
+```rust
+// Theme-tinted monochrome icon
+Image::vector(assets::icons::SETTINGS, Some("Settings"))
+    .tint(move || Some(theme.read().colors.accent))
+    .modifier(Modifier::new().sized(24usize, 24usize))
+
+// Reactive icon switching
+Image::vector(
+    move || if starred.read() { assets::icons::STAR_FILLED } else { assets::icons::STAR },
+    Some("Favorite"),
+)
+.tint(move || Some(theme.read().colors.accent))
+
+// Multi-color illustration (omit `.tint(...)` or pass `None` to keep original colors)
+Image::vector(assets::illustrations::SKY_BADGE, Some("Sky"))
+    .modifier(Modifier::new().sized(72usize, 72usize))
+```
+
+### How each platform renders vectors
+
+- **Android:** `reactive-gradle-plugin` converts `res/default/**/*.svg` and `res/night/**/*.svg` into `drawable/` and `drawable-night/` `VectorDrawable` XMLs via `Svg2Vector`. Raw SVG bytes are not embedded in the `.so`. Both managed and ejected Android Gradle projects get this automatically.
+- **iOS (UIKit):** `cargo-reactive` stages `Assets.xcassets/<name>.imageset/` with `preserves-vector-representation: true` and compiles `Assets.car` via Xcode `actool`. Raw SVG bytes are not embedded in the static library.
+- **macOS (AppKit):** `cargo reactive build/run --target macos` compiles `Assets.xcassets` into `Contents/Resources/Assets.car`. Plain `cargo run` (unbundled) falls back to build-time `svg2pdf`-generated PDF data rendered natively by `NSImage`.
+- **Linux (GTK 4):** Embedded SVG bytes are rendered natively at live widget bounds and DPI scale through a `librsvg`-backed `gdk::Paintable` with GSK color-matrix tinting.
+- **Windows (WinUI 3):** Embedded SVG bytes are loaded into `SvgImageSource` with reactive tinting and `COLOR_SCHEME` dark-variant selection.
+
+### Supported SVG subset & lints
+
+- Every `.svg` must define a positive `viewBox` (or numeric `width`/`height` attributes).
+- Density/locale qualifiers (e.g. `xhdpi/icon.svg`) and canonical name collisions (e.g. `star-filled.svg` and `star_filled.svg`) fail the build immediately.
+- Android `VectorDrawable` does not support `<filter>`, `<mask>`, `<text>`, `<foreignObject>`, or embedded `<image>` elements. `resources-build` emits early `cargo:warning=` diagnostics on every host OS when these appear.
+
 ---
 
 **Next:** [Accessibility & Localization →](./accessibility-and-i18n.md)

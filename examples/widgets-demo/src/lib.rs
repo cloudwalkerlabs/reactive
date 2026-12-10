@@ -6,6 +6,8 @@
 use reactive::core::ContextKey;
 use reactive::prelude::*;
 
+include!(concat!(env!("OUT_DIR"), "/resources.rs"));
+
 reactive::app!(state = setup_state, view = app);
 
 const ALIGNMENTS: [Alignment; 9] = [
@@ -53,6 +55,7 @@ fn initial_preference() -> ThemePreference {
 fn initial_tab() -> usize {
     match std::env::var("REACTIVE_DEMO_TAB").as_deref() {
         Ok("settings") => 1,
+        Ok("vectors") => 2,
         _ => 0,
     }
 }
@@ -135,6 +138,9 @@ fn app(ctx: &mut SetupContext) {
                         })
                         .tab("Settings", |ctx| {
                             themed_settings_screen(ctx);
+                        })
+                        .tab("Vectors", |ctx| {
+                            vectors_showcase_screen(ctx);
                         }),
                 );
             },
@@ -728,4 +734,294 @@ fn palette_choice(
             move || pref_click.update(option),
         ));
     }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum TintChoice {
+    Accent,
+    Coral,
+    Original,
+}
+
+impl TintChoice {
+    fn next(self) -> Self {
+        match self {
+            Self::Accent => Self::Coral,
+            Self::Coral => Self::Original,
+            Self::Original => Self::Accent,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Accent => "Theme Accent",
+            Self::Coral => "Coral",
+            Self::Original => "Original (None)",
+        }
+    }
+}
+
+fn vectors_showcase_screen(ctx: &mut SetupContext) {
+    let preference = ctx
+        .use_context(&THEME_PREFERENCE)
+        .map(|s| s.read())
+        .unwrap_or_else(|| ctx.create_signal(ThemePreference::System));
+    let color_scheme = ctx.use_context(&COLOR_SCHEME);
+
+    let effective_scheme = {
+        let preference = preference.clone();
+        let color_scheme = color_scheme.clone();
+        move || match preference.read() {
+            ThemePreference::Light => ColorScheme::Light,
+            ThemePreference::Dark => ColorScheme::Dark,
+            ThemePreference::System => color_scheme
+                .as_ref()
+                .map(Signal::read)
+                .unwrap_or(ColorScheme::Light),
+        }
+    };
+
+    let theme_signal = {
+        let effective_scheme = effective_scheme.clone();
+        move || match effective_scheme() {
+            ColorScheme::Light => brand_light_theme(),
+            ColorScheme::Dark => brand_dark_theme(),
+        }
+    };
+
+    ctx.child(ThemeProvider::new(theme_signal, move |ctx| {
+        let theme = use_theme(ctx).expect("vectors theme");
+        let starred = ctx.create_signal(true);
+        let tint_choice = ctx.create_signal(TintChoice::Accent);
+
+        let bg_theme = theme.clone();
+        let pad_theme = theme.clone();
+        let gap_theme = theme.clone();
+
+        ScrollView::new(ScrollDirection::Vertical, move |_| {
+            Flex::new(move || FlexProps {
+                direction: FlexDirection::Column,
+                align_items: AlignItems::Stretch,
+                gap: FlexUnit::Absolute(gap_theme.read().spacing.md),
+                ..Default::default()
+            })
+            .modifier(Modifier::new().paddings(move || EdgeInsets::all(pad_theme.read().spacing.md)))
+            .surface_style(move || SurfaceStyle {
+                background: Some(bg_theme.read().colors.background),
+                ..Default::default()
+            })
+            .with_child({
+                let preference = preference.clone();
+                move |_| {
+                    move |ctx: &mut SetupContext| {
+                        let theme = use_theme(ctx).expect("vectors header theme");
+                        let gap_t = theme.clone();
+                        let row_gap = theme;
+                        ctx.child(
+                            Flex::new(move || FlexProps {
+                                direction: FlexDirection::Column,
+                                align_items: AlignItems::Stretch,
+                                gap: FlexUnit::Absolute(gap_t.read().spacing.xs),
+                                ..Default::default()
+                            })
+                            .with_child(|_| themed_heading("Native Vector Resources"))
+                            .with_child(|_| {
+                                themed_body(
+                                    "Bundled SVGs rendered natively across AppKit, UIKit, Android, GTK 4, and WinUI 3.",
+                                )
+                            })
+                            .with_child(move |_| {
+                                let mut row = Flex::new(move || FlexProps {
+                                    direction: FlexDirection::Row,
+                                    align_items: AlignItems::Center,
+                                    gap: FlexUnit::Absolute(row_gap.read().spacing.sm),
+                                    ..Default::default()
+                                });
+                                for option in ThemePreference::ALL {
+                                    let preference = preference.clone();
+                                    row = row.with_child(move |_| palette_choice(option, preference));
+                                }
+                                row
+                            }),
+                        );
+                    }
+                }
+            })
+            .with_child({
+                let tint_choice = tint_choice.clone();
+                move |_| {
+                    themed_card(move |ctx| {
+                        let theme = use_theme(ctx).expect("scaling card theme");
+                        let col_gap = theme.clone();
+                        let row_gap = theme.clone();
+                        let tint_sig = tint_choice.clone();
+                        let tint_btn = tint_choice.clone();
+                        let tint_label = tint_choice;
+
+                        let make_tint = move |t: std::rc::Rc<dyn Signal<Value = Theme>>,
+                                              c: StoredSignal<TintChoice>| {
+                            move || match c.read() {
+                                TintChoice::Accent => Some(t.read().colors.accent),
+                                TintChoice::Coral => Some(Color::rgba(0.90, 0.34, 0.24, 1.0)),
+                                TintChoice::Original => None,
+                            }
+                        };
+
+                        let tint_24 = make_tint(theme.clone(), tint_sig.clone());
+                        let tint_48 = make_tint(theme.clone(), tint_sig.clone());
+                        let tint_84 = make_tint(theme, tint_sig);
+
+                        Flex::new(move || FlexProps {
+                            direction: FlexDirection::Column,
+                            align_items: AlignItems::Stretch,
+                            gap: FlexUnit::Absolute(col_gap.read().spacing.sm),
+                            ..Default::default()
+                        })
+                        .with_child(|_| themed_card_title("Crisp Scaling & Theme Tint"))
+                        .with_child(move |_| {
+                            themed_body(move || {
+                                format!(
+                                    "settings.svg at 24px, 48px, 84px · Tint: {}",
+                                    tint_label.read().label()
+                                )
+                            })
+                        })
+                        .with_child(move |_| {
+                            Flex::new(move || FlexProps {
+                                direction: FlexDirection::Row,
+                                align_items: AlignItems::Center,
+                                gap: FlexUnit::Absolute(row_gap.read().spacing.md),
+                                ..Default::default()
+                            })
+                            .with_child(move |_| {
+                                Image::vector(assets::icons::SETTINGS, Some("Settings 24px"))
+                                    .tint(tint_24)
+                                    .modifier(Modifier::new().sized(24usize, 24usize))
+                            })
+                            .with_child(move |_| {
+                                Image::vector(assets::icons::SETTINGS, Some("Settings 48px"))
+                                    .tint(tint_48)
+                                    .modifier(Modifier::new().sized(48usize, 48usize))
+                            })
+                            .with_child(move |_| {
+                                Image::vector(assets::icons::SETTINGS, Some("Settings 84px"))
+                                    .tint(tint_84)
+                                    .modifier(Modifier::new().sized(84usize, 84usize))
+                            })
+                        })
+                        .with_child(move |_| {
+                            Button::new("Cycle tint", move || {
+                                tint_btn.update(tint_btn.read().next());
+                            })
+                            .role(ButtonRole::Primary)
+                        })
+                    })
+                }
+            })
+            .with_child({
+                let starred = starred.clone();
+                move |_| {
+                    themed_card(move |ctx| {
+                        let theme = use_theme(ctx).expect("reactive star card theme");
+                        let col_gap = theme.clone();
+                        let row_gap = theme.clone();
+                        let star_asset = starred.clone();
+                        let star_tint = starred.clone();
+                        let star_btn = starred.clone();
+                        let star_text = starred;
+
+                        Flex::new(move || FlexProps {
+                            direction: FlexDirection::Column,
+                            align_items: AlignItems::Stretch,
+                            gap: FlexUnit::Absolute(col_gap.read().spacing.sm),
+                            ..Default::default()
+                        })
+                        .with_child(|_| themed_card_title("Reactive Icon Switching"))
+                        .with_child(move |_| {
+                            Flex::new(move || FlexProps {
+                                direction: FlexDirection::Row,
+                                align_items: AlignItems::Center,
+                                gap: FlexUnit::Absolute(row_gap.read().spacing.md),
+                                ..Default::default()
+                            })
+                            .with_child(move |_| {
+                                Image::vector(
+                                    move || {
+                                        if star_asset.read() {
+                                            assets::icons::STAR_FILLED
+                                        } else {
+                                            assets::icons::STAR
+                                        }
+                                    },
+                                    Some("Favorite"),
+                                )
+                                .tint(move || {
+                                    if star_tint.read() {
+                                        Some(Color::rgba(0.95, 0.68, 0.08, 1.0))
+                                    } else {
+                                        Some(theme.read().colors.text_secondary)
+                                    }
+                                })
+                                .modifier(Modifier::new().sized(40usize, 40usize))
+                            })
+                            .with_child(move |_| {
+                                Button::new(
+                                    move || {
+                                        if star_text.read() {
+                                            "Unstar".to_string()
+                                        } else {
+                                            "Star".to_string()
+                                        }
+                                    },
+                                    move || star_btn.update(!star_btn.read()),
+                                )
+                            })
+                        })
+                    })
+                }
+            })
+            .with_child(move |_| {
+                themed_card(move |ctx| {
+                    let theme = use_theme(ctx).expect("multicolor card theme");
+                    let col_gap = theme.clone();
+                    let row_gap = theme;
+
+                    Flex::new(move || FlexProps {
+                        direction: FlexDirection::Column,
+                        align_items: AlignItems::Stretch,
+                        gap: FlexUnit::Absolute(col_gap.read().spacing.sm),
+                        ..Default::default()
+                    })
+                    .with_child(|_| themed_card_title("Multi-Color & Dark Variant"))
+                    .with_child(|_| {
+                        themed_body(
+                            "Original multi-color vector (no tint) beside a default/ + night/ sky badge.",
+                        )
+                    })
+                    .with_child(move |_| {
+                        Flex::new(move || FlexProps {
+                            direction: FlexDirection::Row,
+                            align_items: AlignItems::Center,
+                            gap: FlexUnit::Absolute(row_gap.read().spacing.lg),
+                            ..Default::default()
+                        })
+                        .with_child(|_| {
+                            Image::vector(
+                                assets::illustrations::BADGE_PRISM,
+                                Some("Multi-color prism badge"),
+                            )
+                            .modifier(Modifier::new().sized(72usize, 72usize))
+                        })
+                        .with_child(|_| {
+                            Image::vector(
+                                assets::illustrations::SKY_BADGE,
+                                Some("Day and night sky badge"),
+                            )
+                            .modifier(Modifier::new().sized(72usize, 72usize))
+                        })
+                    })
+                })
+            })
+        })
+    }));
 }

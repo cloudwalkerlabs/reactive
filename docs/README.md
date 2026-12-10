@@ -7,7 +7,7 @@
 - [Read-only JMAP client implementation plan](./jmap-client-plan.md)
 - [Shared Taffy Layout and Grid](./taffy-grid.md) — design and implementation handoff
 - [Reactive Theme Provider](./theme-provider-handoff.md) — reactive `ThemeProvider`, tokens, stock-control defaults, and visual verification handoff
-- [Native Vector Resources](./vector-resources.md) — design, build pipeline plan, and handoff for zero-hoops native SVG resources (not built yet)
+- [Native Vector Resources](./vector-resources.md) — native SVG resources across AppKit, UIKit, Android, GTK 4, and WinUI 3
 - [Android Backend (View system)](./android.md)
 - [Text Editing: Owning Text and Selection](./text-editing-research.md)
 - [List Scroll State](./list-scroll-state.md): design for reading and driving a list's scroll position (not built yet)

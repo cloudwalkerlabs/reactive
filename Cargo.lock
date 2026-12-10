@@ -2168,6 +2168,8 @@ name = "widgets-demo"
 version = "0.1.0"
 dependencies = [
  "reactive",
+ "resources",
+ "resources-build",
  "tracing-subscriber",
 ]
 
