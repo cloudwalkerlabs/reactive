@@ -62,7 +62,7 @@ pub use divider::{Divider, DividerOrientation, NativeDivider};
 pub use flex::*;
 pub use focus::FocusHandle;
 pub use hosted_view::HostedView;
-#[cfg_attr(not(any(test, target_os = "windows")), allow(unused_imports))]
+#[cfg(target_os = "windows")]
 pub(crate) use image::tint_svg_xml;
 pub use image::{ContentFit, Image, VectorAsset};
 pub use image_codec::ImageCodec;
