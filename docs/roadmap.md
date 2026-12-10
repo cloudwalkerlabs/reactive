@@ -137,8 +137,7 @@ and workarounds behind these priorities.
    background pointer, keyboard, and accessibility isolation and all supported
    dismissal paths.
 3. **Native reader and list ergonomics.** Verify text wrapping in vertical
-   scroll containers, including AppKit without the demo's explicit body width.
-   Check larger text, keyboard activation of recycled rows, screen-reader
+   scroll containers with larger text. Check keyboard activation of recycled rows, screen-reader
    traversal, and announcements for asynchronous status changes.
 
 ## Phase 5: Distribution
