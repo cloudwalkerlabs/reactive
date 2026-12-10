@@ -1,7 +1,10 @@
 use super::image_view::ImageHandle;
 use crate::widgets::ImageCodec;
+use objc2::AnyThread;
+use objc2_app_kit::NSImage;
 use objc2_core_foundation::CFRetained;
 use objc2_core_graphics::CGDataProvider;
+use objc2_foundation::NSSize;
 use objc2_image_io::CGImageSource;
 use std::error::Error;
 use std::ffi::c_void;
@@ -26,10 +29,11 @@ fn decode_with_provider(
     let source = unsafe { CGImageSource::with_data_provider(&provider, None) }
         .ok_or_else(|| Box::new(ImageDecodeError::CreateSource) as Box<_>)?;
     unsafe {
-        source
+        let cg = source
             .image_at_index(0, None)
-            .ok_or_else(|| Box::new(ImageDecodeError::CreateImage) as Box<_>)
-            .map(ImageHandle)
+            .ok_or_else(|| Box::new(ImageDecodeError::CreateImage) as Box<_>)?;
+        let ns_image = NSImage::initWithCGImage_size(NSImage::alloc(), &cg, NSSize::ZERO);
+        Ok(ImageHandle(ns_image))
     }
 }
 

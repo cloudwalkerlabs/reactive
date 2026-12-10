@@ -4,7 +4,7 @@ mod qualifier;
 #[cfg(feature = "reactive")]
 pub mod reactive;
 
-pub use assets::{AssetDescriptor, AssetVariant, BinaryData};
+pub use assets::{AssetDescriptor, AssetVariant, BinaryData, VectorAsset};
 pub use i18n::{Message, TranslationData, replace_param};
 pub use qualifier::{ColorScheme, Density, QualifierSet, ResourceContext};
 pub use unic_langid::LanguageIdentifier;

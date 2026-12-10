@@ -1,5 +1,7 @@
 use reactive::prelude::*;
 
+include!(concat!(env!("OUT_DIR"), "/resources.rs"));
+
 reactive::app!(app);
 
 fn app(ctx: &mut SetupContext) {

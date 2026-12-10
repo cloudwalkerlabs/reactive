@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 const CARGO_TOML: &str = include_str!("../templates/new/Cargo.toml");
+const BUILD_RS: &str = include_str!("../templates/new/build.rs");
 const LIB_RS: &str = include_str!("../templates/new/src/lib.rs");
 const MAIN_RS: &str = include_str!("../templates/new/src/main.rs");
 const GITIGNORE: &str = include_str!("../templates/new/gitignore");
@@ -35,12 +36,30 @@ pub fn new(opts: Options) -> Result<()> {
     }
     let lib_name = crate_name.replace('-', "_");
 
-    let reactive_dep = match opts.reactive_path.or_else(local_framework) {
-        Some(root) => format!(
-            "{{ path = \"{}\" }}",
-            slash_path(&std::path::absolute(root)?.join("reactive"))
-        ),
-        None => format!("\"{}\"", env!("CARGO_PKG_VERSION")),
+    let framework_root = opts.reactive_path.or_else(local_framework);
+    let (reactive_dep, resources_dep, resources_build_dep) = match framework_root {
+        Some(root) => {
+            let abs = std::path::absolute(root)?;
+            (
+                format!("{{ path = \"{}\" }}", slash_path(&abs.join("reactive"))),
+                format!(
+                    "{{ path = \"{}\", features = [\"reactive\"] }}",
+                    slash_path(&abs.join("resources"))
+                ),
+                format!(
+                    "{{ path = \"{}\" }}",
+                    slash_path(&abs.join("resources-build"))
+                ),
+            )
+        }
+        None => {
+            let ver = env!("CARGO_PKG_VERSION");
+            (
+                format!("\"{ver}\""),
+                format!("{{ version = \"{ver}\", features = [\"reactive\"] }}"),
+                format!("\"{ver}\""),
+            )
+        }
     };
 
     let mut vars = HashMap::new();
@@ -56,8 +75,11 @@ pub fn new(opts: Options) -> Result<()> {
             .unwrap_or_else(|| format!("com.example.{lib_name}")),
     );
     vars.insert("reactive_dep", reactive_dep);
+    vars.insert("resources_dep", resources_dep);
+    vars.insert("resources_build_dep", resources_build_dep);
 
     write_if_changed(&dir.join("Cargo.toml"), render(CARGO_TOML, &vars)?)?;
+    write_if_changed(&dir.join("build.rs"), BUILD_RS)?;
     write_if_changed(&dir.join("src/lib.rs"), render(LIB_RS, &vars)?)?;
     write_if_changed(&dir.join("src/main.rs"), render(MAIN_RS, &vars)?)?;
     write_if_changed(&dir.join(".gitignore"), GITIGNORE)?;
