@@ -145,7 +145,7 @@ fn app(ctx: &mut SetupContext) {
                 );
             },
             460.0,
-            560.0,
+            780.0,
         )
         .edge_to_edge(false),
     );
