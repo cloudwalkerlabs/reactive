@@ -11,7 +11,7 @@ mod appkit {
         runtime::AnyObject, sel,
     };
     use objc2_app_kit::NSView;
-    use objc2_foundation::{NSArray, NSRunLoop, NSRunLoopCommonModes, NSSize};
+    use objc2_foundation::{NSArray, NSDefaultRunLoopMode, NSRunLoop, NSSize};
     use reactive::prelude::*;
     use reactive::widgets::NativeView;
 
@@ -33,9 +33,9 @@ mod appkit {
                 if size.width > 0.0
                     && self.ivars().pending.replace(Some(size.width as f32)).is_none()
                 {
-                    // A recycled row can tick the reactive scope synchronously during
-                    // collection layout. Defer publishing the width itself so that
-                    // this tick cannot replace the collection inside its layout pass.
+                    // AppKit can continue laying out a collection across frames
+                    // of a live resize. Publish in the default run-loop mode so
+                    // the breakpoint cannot replace it during mouse tracking.
                     // SAFETY: The registered selector takes one object argument.
                     unsafe {
                         NSRunLoop::currentRunLoop().performSelector_target_argument_order_modes(
@@ -43,7 +43,7 @@ mod appkit {
                             self.as_ref(),
                             None,
                             0,
-                            &NSArray::from_slice(&[NSRunLoopCommonModes]),
+                            &NSArray::from_slice(&[NSDefaultRunLoopMode]),
                         );
                     }
                 }
