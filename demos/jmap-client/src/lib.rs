@@ -55,7 +55,7 @@ fn setup_view(ctx: &mut SetupContext) {
 }
 
 fn mailbox(ctx: &mut SetupContext, app: App) {
-    let width = ctx.create_signal(0_usize);
+    let wide = ctx.create_signal(false);
     ctx.child(
         column(0)
             .surface_style(
@@ -66,22 +66,19 @@ fn mailbox(ctx: &mut SetupContext, app: App) {
                 .into_signal(),
             )
             .with_child({
-                let width = width.clone();
-                move |_| viewport::probe(move |measured| width.update_if_changes(measured as usize))
+                let wide = wide.clone();
+                move |_| {
+                    viewport::probe(move |width| wide.update_if_changes(width >= WIDE_WIDTH as f32))
+                }
             })
             .with_child(move |layout| {
                 let fill = fill(&layout);
                 Show::new(
-                    {
-                        let width = width.clone();
-                        move || width.read() >= WIDE_WIDTH
-                    },
+                    move || wide.read(),
                     {
                         let app = app.clone();
                         let fill = fill.clone();
-                        move || {
-                            Box::new(wide_mail(app.clone(), width.clone()).modifier(fill.clone()))
-                        }
+                        move || Box::new(wide_mail(app.clone()).modifier(fill.clone()))
                     },
                     move || {
                         let app = app.clone();
@@ -93,7 +90,7 @@ fn mailbox(ctx: &mut SetupContext, app: App) {
     );
 }
 
-fn wide_mail(app: App, width: StoredSignal<usize>) -> Flex {
+fn wide_mail(app: App) -> Flex {
     let mail = app.mail.clone();
     Flex::new(
         FlexProps {
@@ -119,15 +116,7 @@ fn wide_mail(app: App, width: StoredSignal<usize>) -> Flex {
     .with_child(|_| {
         Divider::new(DividerOrientation::Vertical).modifier(Modifier::new().width(DIVIDER_WIDTH))
     })
-    .with_child(move |_| {
-        let viewport = width.clone();
-        panes::reader(mail, None, Some(width))
-            .modifier(Modifier::new().width(move || reader_width(viewport.read())))
-    })
-}
-
-fn reader_width(viewport: usize) -> usize {
-    viewport.saturating_sub(FOLDERS_WIDTH + MESSAGES_WIDTH + 2 * DIVIDER_WIDTH)
+    .with_child(move |layout| panes::reader(mail, None).modifier(fill(&layout)))
 }
 
 enum Route {
@@ -171,7 +160,7 @@ fn narrow_mail(ctx: &mut SetupContext, app: App, modifier: Modifier) {
                     },
                 ))
             }
-            Route::Reader => Box::new(panes::reader(app.mail.clone(), Some(nav.clone()), None)),
+            Route::Reader => Box::new(panes::reader(app.mail.clone(), Some(nav.clone()))),
         })
         .title(|route| match route {
             Route::Messages => TITLE.into(),

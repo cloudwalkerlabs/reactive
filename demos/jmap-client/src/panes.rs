@@ -452,11 +452,7 @@ fn message_row(
     }))
 }
 
-pub fn reader(
-    mail: Mail,
-    nav: Option<NavStack<Route>>,
-    viewport: Option<StoredSignal<usize>>,
-) -> Flex {
+pub fn reader(mail: Mail, nav: Option<NavStack<Route>>) -> Flex {
     let mut pane = column(0);
     if let Some(nav) = nav.filter(|_| !cfg!(target_os = "ios")) {
         pane = pane.with_child(move |_| {
@@ -479,7 +475,6 @@ pub fn reader(
                     scope.dispose_component(child);
                 }
                 let mail = mail.clone();
-                let viewport = viewport.clone();
                 let id = selected.clone();
                 let modifier = modifier.clone();
                 let (child, _) = scope.setup_child(owner, move |context| {
@@ -488,7 +483,7 @@ pub fn reader(
                             if let Some(id) = id {
                                 let summary =
                                     mail.rows.read().iter().find(|row| row.id == id).cloned();
-                                detail(mail, summary, viewport)
+                                detail(mail, summary)
                             } else {
                                 column(8)
                                     .modifier(Modifier::new().paddings(EdgeInsets::all(24)))
@@ -505,14 +500,8 @@ pub fn reader(
     })
 }
 
-fn detail(mail: Mail, summary: Option<Summary>, viewport: Option<StoredSignal<usize>>) -> Flex {
-    const PADDING: usize = 24;
-    let modifier = Modifier::new().paddings(EdgeInsets::all(PADDING));
-    let modifier = if let Some(viewport) = viewport.clone() {
-        modifier.width(move || reader_width(viewport.read()))
-    } else {
-        modifier
-    };
+fn detail(mail: Mail, summary: Option<Summary>) -> Flex {
+    let modifier = Modifier::new().paddings(EdgeInsets::all(24));
     let reading = mail.reading();
     column(13)
         .modifier(modifier)
@@ -555,7 +544,7 @@ fn detail(mail: Mail, summary: Option<Summary>, viewport: Option<StoredSignal<us
         .with_child({
             let reading = reading.clone();
             move |_| {
-                let label = Label::new(move || match reading.read() {
+                Label::new(move || match reading.read() {
                     Reading::Idle => String::new(),
                     Reading::Loading => "Loading message…".into(),
                     Reading::Removed => "This message is no longer available on the server.".into(),
@@ -565,16 +554,7 @@ fn detail(mail: Mail, summary: Option<Summary>, viewport: Option<StoredSignal<us
                         |body| body.text.clone(),
                     ),
                 })
-                .max_lines(None.into_signal());
-                if let Some(viewport) = viewport {
-                    label.modifier(
-                        Modifier::new().width(move || {
-                            reader_width(viewport.read()).saturating_sub(2 * PADDING)
-                        }),
-                    )
-                } else {
-                    label
-                }
+                .max_lines(None.into_signal())
             }
         })
         .with_child({
