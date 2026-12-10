@@ -300,6 +300,8 @@ pub fn generate_ios(project: &Project, dir: &Path) -> Result<()> {
         "icon_setting",
         if has_icon {
             "        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon\n".into()
+        } else if has_vectors {
+            "        ASSETCATALOG_COMPILER_APPICON_NAME: \"\"\n".into()
         } else {
             String::new()
         },
