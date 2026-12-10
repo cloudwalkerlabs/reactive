@@ -38,4 +38,10 @@ abstract class ReactiveExtension {
      * map to cargo's defaults; any other name is passed as `--profile <name>`.
      */
     abstract val cargoProfile: Property<String>
+
+    /**
+     * Resource directory relative to [crateDir] containing `default/` and `night/`
+     * `.svg` vector assets. Defaults to `"res"`.
+     */
+    abstract val resDir: Property<String>
 }

@@ -1,6 +1,6 @@
 # Native Vector Resources
 
-**Status** — Design, implementation plan, and handoff (not built yet).
+**Status** — Implemented across Milestones 1–4 (`resources`, `resources-build`, `reactive-gradle-plugin`, `cargo-reactive`, all five `ui-core` backends, `examples/widgets-demo`, and User Manual).
 
 Apps should be able to drop standard `.svg` files into `res/` once and render them as crisp, theme-aware **native vector assets** across AppKit, UIKit, Android, GTK 4, and WinUI 3 — without shipping a Rust bitmap rasterizer and without making developers run manual conversion tools or touch platform project files.
 
@@ -186,28 +186,28 @@ Each backend widens `Image::NativeHandle` to its vector-capable native image typ
 Keep each milestone in its own reviewable PR so build tooling and backend runtime changes can be verified independently.
 
 ### 1. Resource model, SVG codegen, and `MockPlatform` API
-1. [ ] Add `VectorAsset` to [`resources/src/assets.rs`](../resources/src/assets.rs) (with `Signal` impl under the `reactive` feature).
-2. [ ] Update [`resources-build/src/assets.rs`](../resources-build/src/assets.rs) to recognize `.svg`, parse `viewBox` / `width` / `height`, compute canonical `reactive_*` names, reject density-qualified SVGs and name collisions, and emit early Android-subset lint warnings.
-3. [ ] Extract canonical naming rules into a shared helper used by both `resources-build` and `cargo-reactive`.
-4. [ ] Add `Image::vector` and `Image::tint` to [`ui-core/src/widgets/image.rs`](../ui-core/src/widgets/image.rs), re-export `VectorAsset` in [`reactive/src/lib.rs`](../reactive/src/lib.rs), and implement them in [`MockPlatform`](../ui-core/src/mock/mod.rs) with headless unit tests (static asset, reactive asset switch, tint precedence, intrinsic size).
+1. [x] Add `VectorAsset` to [`resources/src/assets.rs`](../resources/src/assets.rs) (with `Signal` impl under the `reactive` feature).
+2. [x] Update [`resources-build/src/assets.rs`](../resources-build/src/assets.rs) to recognize `.svg`, parse `viewBox` / `width` / `height`, compute canonical `reactive_*` names, reject density-qualified SVGs and name collisions, and emit early Android-subset lint warnings.
+3. [x] Extract canonical naming rules into a shared helper used by both `resources-build` and `cargo-reactive`.
+4. [x] Add `Image::vector` and `Image::tint` to [`ui-core/src/widgets/image.rs`](../ui-core/src/widgets/image.rs), re-export `VectorAsset` in [`reactive/src/lib.rs`](../reactive/src/lib.rs), and implement them in [`MockPlatform`](../ui-core/src/mock/mod.rs) with headless unit tests (static asset, reactive asset switch, tint precedence, intrinsic size).
 
 ### 2. Android and Apple build pipelines
-1. [ ] Add `com.android.tools:sdk-common` and the `ConvertReactiveVectors` task to `reactive-gradle-plugin`, wired to `variant.sources.res?.addGeneratedSourceDirectory(...)`. Add Gradle TestKit unit tests covering `default/`, `night/`, nested subdirectories, and invalid SVG failure diagnostics.
-2. [ ] Add `Assets.xcassets` vector staging to `cargo-reactive/src/apple.rs` for iOS (`xcodegen`) and macOS (`xcrun actool` in `bundle_macos`), plus unit tests for `Contents.json` generation and dark-mode pairing.
-3. [ ] Add optional `svg2pdf` build-time PDF generation in `resources-build` for macOS so unbundled `cargo run` renders native vectors without an `.app` bundle.
-4. [ ] Update `cargo reactive new` template so `resources-build` is wired out of the box.
+1. [x] Add `com.android.tools:sdk-common` and the `ConvertReactiveVectors` task to `reactive-gradle-plugin`, wired to `variant.sources.res?.addGeneratedSourceDirectory(...)`. Add Gradle unit tests covering `default/`, `night/`, nested subdirectories, and invalid SVG failure diagnostics.
+2. [x] Add `Assets.xcassets` vector staging to `cargo-reactive/src/apple.rs` for iOS (`xcodegen`) and macOS (`xcrun actool` in `bundle_macos`), plus unit tests for `Contents.json` generation and dark-mode pairing.
+3. [x] Add `svg2pdf` build-time PDF generation in `resources-build` for macOS so unbundled `cargo run` renders native vectors without an `.app` bundle.
+4. [x] Update `cargo reactive new` template so `resources-build` is wired out of the box.
 
 ### 3. Native backend `Image` implementations
-1. [ ] **Android:** Upgrade `Image::NativeHandle` to `Drawable`, load vectors via `Resources.getIdentifier` + `getDrawable`, implement `setImageTintList`.
-2. [ ] **UIKit:** Load vectors via `UIImage::imageNamed:`, implement template rendering mode + `tintColor`.
-3. [ ] **AppKit:** Upgrade `Image::NativeHandle` to `NSImage`, load via `NSImage::imageNamed:` with PDF `NSImage::initWithData:` fallback, implement `setTemplate` + `contentTintColor`.
-4. [ ] **GTK 4:** Upgrade `Image::NativeHandle` to `gdk::Paintable`, add a `librsvg`-backed vector `Paintable` that renders at live widget bounds and DPI scale, implement reactive tinting and `COLOR_SCHEME` dark-variant selection.
-5. [ ] **WinUI 3:** Upgrade `Image::NativeHandle` to `ImageSource` (`BitmapImage` + `SvgImageSource`), implement reactive tinting and `COLOR_SCHEME` dark-variant selection.
+1. [x] **Android:** Upgrade `Image::NativeHandle` to `Drawable`, load vectors via `Resources.getIdentifier` + `getDrawable`, implement `setImageTintList`.
+2. [x] **UIKit:** Load vectors via `UIImage::imageNamed:`, implement template rendering mode + `tintColor`.
+3. [x] **AppKit:** Upgrade `Image::NativeHandle` to `NSImage`, load via `NSImage::imageNamed:` with PDF `NSImage::initWithData:` fallback, implement `setTemplate` + `contentTintColor`.
+4. [x] **GTK 4:** Add a `librsvg`-backed `VectorPaintable` (`gdk::Paintable`) that renders at live widget bounds and DPI scale, implement reactive tinting and `COLOR_SCHEME` dark-variant selection.
+5. [x] **WinUI 3:** Upgrade `WinImage` to `Raster` / `Svg`, load via `SvgImageSource::SetSourceAsync`, implement reactive tinting and `COLOR_SCHEME` dark-variant selection.
 
 ### 4. Demo, manual, and visual verification
-1. [ ] Add vector icons (monochrome themed icons + a multi-color illustration + a `night/` variant + a reactive toggleable icon) to [`examples/widgets-demo`](../examples/widgets-demo/src/lib.rs).
-2. [ ] Document vector resources, supported SVG subset, tinting, and ejected-project behavior in the [User Manual](./manual/README.md) and update [`docs/README.md`](./README.md).
-3. [ ] Verify crisp vector rendering (including zoomed / HiDPI sizes, light/dark switching, and live tint updates) across all five backends and attach screenshots to the PR.
+1. [x] Add vector icons (monochrome themed icons + a multi-color illustration + a `night/` variant + a reactive toggleable icon) to [`examples/widgets-demo`](../examples/widgets-demo/src/lib.rs).
+2. [x] Document vector resources, supported SVG subset, tinting, and ejected-project behavior in the [User Manual](./manual/README.md) and update [`docs/README.md`](./README.md).
+3. [x] Verify crisp vector rendering (including zoomed / HiDPI sizes, light/dark switching, and live tint updates) across all five backends and attach screenshots to the PR.
 
 ## Open questions and risks
 

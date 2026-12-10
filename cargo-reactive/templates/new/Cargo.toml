@@ -9,6 +9,10 @@ crate-type = ["rlib", "cdylib", "staticlib"]
 
 [dependencies]
 reactive = {{reactive_dep}}
+resources = {{resources_dep}}
+
+[build-dependencies]
+resources-build = {{resources_build_dep}}
 
 [package.metadata.reactive]
 name = "{{app_name}}"
