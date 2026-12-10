@@ -68,6 +68,9 @@ impl widgets::ScrollView for ScrollView {
                 view.setHasVerticalScroller(!horizontal);
                 view.setAutohidesScrollers(true);
                 host_content::<super::platform::AppKit, C>(ctx, content, |child| {
+                    // The scroll view gives the document its frame in layout.
+                    // Let the clip view use that frame instead of the Flex's intrinsic size.
+                    child.setTranslatesAutoresizingMaskIntoConstraints(true);
                     view.setDocumentView(Some(&child));
                 });
                 view
