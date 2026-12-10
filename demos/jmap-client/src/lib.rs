@@ -10,6 +10,8 @@ mod mail;
 mod panes;
 mod viewport;
 
+include!(concat!(env!("OUT_DIR"), "/resources.rs"));
+
 use account::{App, Screen};
 use mail::{Folder, Mail, MessageId, Summary};
 

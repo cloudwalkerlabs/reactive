@@ -2,6 +2,43 @@ use std::rc::Rc;
 
 use super::*;
 use crate::mail::Reading;
+use assets::icons;
+
+fn icon(
+    asset: impl Signal<Value = VectorAsset> + 'static,
+    size: usize,
+    tint: impl Signal<Value = Option<Color>> + 'static,
+) -> Image {
+    Image::vector(asset, None::<&str>).tint(tint).modifier(
+        Modifier::new()
+            .sized(size, size)
+            .accessibility(Accessibility::new().hidden(true)),
+    )
+}
+
+fn icon_row(gap: usize) -> Flex {
+    Flex::new(
+        FlexProps {
+            direction: FlexDirection::Row,
+            align_items: AlignItems::Center,
+            gap: FlexUnit::Absolute(gap),
+            ..Default::default()
+        }
+        .into_signal(),
+    )
+}
+
+fn app_heading() -> Flex {
+    icon_row(10)
+        .with_child(|_| icon(icons::ENVELOPE, 32, Some(Color::Accent).into_signal()))
+        .with_child(|_| title(TITLE, 30.0))
+}
+
+fn field_label(asset: VectorAsset, label: &'static str) -> Flex {
+    icon_row(7)
+        .with_child(move |_| icon(asset, 16, Some(Color::SecondaryLabel).into_signal()))
+        .with_child(move |_| Label::new(label))
+}
 
 pub fn setup(ctx: &mut SetupContext, app: App) {
     ctx.child(Show::new(
@@ -13,7 +50,7 @@ pub fn setup(ctx: &mut SetupContext, app: App) {
             Box::new(
                 column(12)
                     .modifier(Modifier::new().paddings(EdgeInsets::all(24)))
-                    .with_child(|_| title("JMAP Mail", 30.0))
+                    .with_child(|_| app_heading())
                     .with_child(|_| Label::new("Opening saved account…")),
             )
         },
@@ -44,10 +81,10 @@ fn setup_form(ctx: &mut SetupContext, app: App) {
                     ..EdgeInsets::all(24)
                 }
             }))
-            .with_child(|_| title("JMAP Mail", 30.0))
+            .with_child(|_| app_heading())
             .with_child(|_| Divider::new(DividerOrientation::Horizontal))
             .with_child(|_| title("Connect an account", 19.0))
-            .with_child(|_| Label::new("JMAP Session URL"))
+            .with_child(|_| field_label(icons::LINK, "JMAP Session URL"))
             .with_child({
                 let endpoint = endpoint.clone();
                 move |_| {
@@ -60,7 +97,7 @@ fn setup_form(ctx: &mut SetupContext, app: App) {
                         )
                 }
             })
-            .with_child(|_| Label::new("Bearer token"))
+            .with_child(|_| field_label(icons::KEY, "Bearer token"))
             .with_child({
                 let token = token.clone();
                 move |_| {
@@ -189,7 +226,11 @@ pub fn folder_picker(app: App, open: StoredSignal<bool>) -> Flex {
 fn folder_choices(heading: &'static str, mail: Mail, dismiss: impl Fn() + 'static) -> Flex {
     let dismiss = Rc::new(dismiss);
     // Folder snapshots are fixed for an account. The shell remounts for a new account.
-    let mut items = column(8).with_child(move |_| title(heading, 18.0));
+    let mut items = column(8).with_child(move |_| {
+        icon_row(8)
+            .with_child(|_| icon(icons::FOLDER, 19, Some(Color::Accent).into_signal()))
+            .with_child(move |_| title(heading, 18.0))
+    });
     let folders = mail.folders.read();
     for folder in folders.iter().cloned() {
         let dismiss = dismiss.clone();
@@ -282,15 +323,33 @@ pub fn messages(
                         bottom: 0,
                     }))
                     .with_child(move |_| {
-                        title(
-                            move || {
-                                folder
-                                    .read()
-                                    .map(|folder| folder.name)
-                                    .unwrap_or_else(|| "Mailboxes".into())
-                            },
-                            26.0,
-                        )
+                        icon_row(8)
+                            .with_child({
+                                let folder = folder.clone();
+                                move |_| {
+                                    icon(
+                                        move || match folder.read() {
+                                            Some(folder) if folder.inbox => icons::INBOX,
+                                            _ => icons::FOLDER,
+                                        },
+                                        24,
+                                        Some(Color::Accent).into_signal(),
+                                    )
+                                }
+                            })
+                            .with_child(move |layout| {
+                                title(
+                                    move || {
+                                        folder
+                                            .read()
+                                            .map(|folder| folder.name)
+                                            .unwrap_or_else(|| "Mailboxes".into())
+                                    },
+                                    26.0,
+                                )
+                                .max_lines(Some(1).into_signal())
+                                .modifier(fill(&layout))
+                            })
                     })
                     .with_child(move |_| {
                         muted(if sample.read() {
@@ -405,39 +464,69 @@ fn message_row(
         {
             let item = item.clone();
             move |_| {
-                let style_item = item.clone();
-                column(4)
+                let is_selected = {
+                    let item = item.clone();
+                    move || selected.read() == Some(item.read().id)
+                };
+                icon_row(10)
                     .modifier(Modifier::new().paddings(EdgeInsets::symmetric(9, 12)))
-                    .surface_style(move || SurfaceStyle {
-                        background: Some(if selected.read() == Some(style_item.read().id) {
-                            Color::SecondaryBackground
-                        } else {
-                            Color::Background
-                        }),
-                        ..Default::default()
-                    })
-                    .with_child({
-                        let item = item.clone();
-                        move |_| {
-                            muted(move || {
-                                let row = item.read();
-                                format!("{}  ·  {}", row.sender, row.date)
-                            })
-                            .font_size(12.0)
-                            .max_lines(Some(1).into_signal())
-                        }
-                    })
-                    .with_child({
-                        let item = item.clone();
-                        move |_| {
-                            title(move || item.read().subject.to_owned(), 15.0)
-                                .max_lines(Some(1).into_signal())
+                    .surface_style({
+                        let is_selected = is_selected.clone();
+                        move || SurfaceStyle {
+                            background: Some(if is_selected() {
+                                Color::SecondaryBackground
+                            } else {
+                                Color::Background
+                            }),
+                            ..Default::default()
                         }
                     })
                     .with_child(move |_| {
-                        muted(move || item.read().preview.to_owned())
-                            .font_size(13.0)
-                            .max_lines(Some(1).into_signal())
+                        let active = is_selected.clone();
+                        icon(
+                            move || {
+                                if active() {
+                                    icons::ENVELOPE_OPEN
+                                } else {
+                                    icons::ENVELOPE
+                                }
+                            },
+                            19,
+                            move || {
+                                Some(if is_selected() {
+                                    Color::Accent
+                                } else {
+                                    Color::SecondaryLabel
+                                })
+                            },
+                        )
+                    })
+                    .with_child(move |layout| {
+                        column(4)
+                            .modifier(fill(&layout))
+                            .with_child({
+                                let item = item.clone();
+                                move |_| {
+                                    muted(move || {
+                                        let row = item.read();
+                                        format!("{}  ·  {}", row.sender, row.date)
+                                    })
+                                    .font_size(12.0)
+                                    .max_lines(Some(1).into_signal())
+                                }
+                            })
+                            .with_child({
+                                let item = item.clone();
+                                move |_| {
+                                    title(move || item.read().subject.to_owned(), 15.0)
+                                        .max_lines(Some(1).into_signal())
+                                }
+                            })
+                            .with_child(move |_| {
+                                muted(move || item.read().preview.to_owned())
+                                    .font_size(13.0)
+                                    .max_lines(Some(1).into_signal())
+                            })
                     })
             }
         },
@@ -487,6 +576,13 @@ pub fn reader(mail: Mail, nav: Option<NavStack<Route>>) -> Flex {
                             } else {
                                 column(8)
                                     .modifier(Modifier::new().paddings(EdgeInsets::all(24)))
+                                    .with_child(|_| {
+                                        icon(
+                                            icons::ENVELOPE_OPEN,
+                                            38,
+                                            Some(Color::Accent).into_signal(),
+                                        )
+                                    })
                                     .with_child(|_| title("Reading pane", 21.0))
                                     .with_child(|_| muted("Select a message to read it here."))
                             }
@@ -509,16 +605,23 @@ fn detail(mail: Mail, summary: Option<Summary>) -> Flex {
             let reading = reading.clone();
             let summary = summary.clone();
             move |_| {
-                title(
-                    move || match reading.read() {
-                        Reading::Ready(detail) => detail.subject.clone(),
-                        _ => summary
-                            .as_ref()
-                            .map_or_else(|| "Message".into(), |row| row.subject.clone()),
-                    },
-                    25.0,
-                )
-                .max_lines(None.into_signal())
+                icon_row(10)
+                    .with_child(|_| {
+                        icon(icons::ENVELOPE_OPEN, 25, Some(Color::Accent).into_signal())
+                    })
+                    .with_child(move |layout| {
+                        title(
+                            move || match reading.read() {
+                                Reading::Ready(detail) => detail.subject.clone(),
+                                _ => summary
+                                    .as_ref()
+                                    .map_or_else(|| "Message".into(), |row| row.subject.clone()),
+                            },
+                            25.0,
+                        )
+                        .max_lines(None.into_signal())
+                        .modifier(fill(&layout))
+                    })
             }
         })
         .with_child({

@@ -12,12 +12,16 @@ gtk = ["reactive/gtk"]
 
 [dependencies]
 reactive = { workspace = true, features = ["tokio"] }
+resources = { path = "../../resources", features = ["reactive"] }
 reqwest.workspace = true
 serde.workspace = true
 serde_json = "1"
 scraper = { version = "0.24", default-features = false }
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "sqlite-bundled", "macros", "migrate"] }
 tokio = { workspace = true, features = ["macros", "rt"] }
+
+[build-dependencies]
+resources-build = { path = "../../resources-build" }
 
 [dev-dependencies]
 tempfile = "3"
