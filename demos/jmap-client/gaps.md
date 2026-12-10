@@ -9,7 +9,8 @@ This log covers the fixture shell, online browsing, and reader milestones of the
 | Adaptive mail shell on UIKit, GTK, and WinUI | These backends use the compact shell at every width. A desktop-sized GTK or WinUI window therefore still shows one pane at a time. | Connect the same layout logic to a shared viewport signal, starting with iPad and desktop resize. Repeat with larger system text. |
 | Narrow folder picker | The shared `Stack` offers placement and drawing order. A drawer also needs focus containment, background accessibility isolation, and native Back handling. The demo uses a labeled native `Sheet` with a Close button. Android's wrap-content sheet initially dimmed the inbox and presented no controls when its body relied on flex growth. The demo gives it a bounded scroll viewport. | Add a shared modal drawer host or a native sheet sizing contract. Verify focus movement and restoration, background input isolation, and Back, Escape, scrim, and explicit dismissal wherever supported. |
 | AppKit message rows | The native button used by `Pressable` drew its default title over custom content. The backend now clears the stock title. Each message row still supplies a reactive accessibility label. | Exercise a recycled row using keyboard and VoiceOver after the item changes. Confirm that the new label and native activation are both available. |
-| AppKit online window resize | With an online inbox and message open at 1180 × 720, narrowing to 850 × 720 carried the selection and displayed the same body. Widening again triggered an AppKit collection-view layout exception. Resizing directly to 850 × 700 also triggered it. The width-only sequence reproduced on master before the reader changes. | Fix native collection invalidation during resize. Re-run both resize sequences with a loaded online list, then verify the selected message and visible row survive the round trip. |
+| AppKit online window resize | The original viewport probe wrote its width signal during native layout. AppKit could recycle a row and synchronously tick the reactive scope, which replaced the active collection before AppKit finished laying it out. The probe now coalesces measurements and publishes on the main run loop after layout. | Verified 1180 × 720 → 850 × 720 → 1180 × 720 and 1180 × 720 → 850 × 700 → 1180 × 720 with an online inbox and a message open. The selected body survived both round trips without another detail request. |
+| AppKit inbox scroll restoration | In a scrolled online inbox, the first visible row shifted after resizing to compact and back, even when the fixture served one page throughout the check. The same message stayed open. | Check scroll restoration against settled native row geometry on both sides of a responsive remount. Verify that the first visible message ID and its within-row offset survive the round trip. |
 | AppKit wide reader | Long lines extended beyond the right edge of the vertical scroll view on the first wide capture. The demo sets the body label width from the measured reader viewport and verified word wrapping in the second capture. | Verify that vertical scroll content measures text at the viewport width without an explicit app-level width on the body. Include resize and large text. |
 | Setup, credential storage, and reconnect | SQLx stores the connection in a singleton SQLite row in the platform app-data directory. Android uses its no-backup directory. The form masks the token, and the account is saved only after the server accepts it. A localhost TLS fixture verified reconnect, rejected credentials, and forgetting. | Verify backup behavior on iOS and desktop. Compare OS-backed secret storage and test against a dedicated provider account before using production credentials. |
 | iOS packaging with native dependencies | Xcode supplied the iOS SDK to Cargo, which also builds SQLite's C dependency for the macOS host through the migration macro. The host compile failed with a missing standard header. The CLI now supplies the macOS SDK to the Cargo invocation so that host builds can resolve headers and the target tooling can select the iOS SDK. | Keep a packaged simulator build with a host-side C dependency in validation for changes to the iOS helper. |
@@ -40,7 +41,7 @@ provider and a real test account remain to be verified.
 
 | Backend | Exercised in this milestone |
 | --- | --- |
-| AppKit, macOS | Reconnected to a synthetic HTTPS JMAP server using a temporary build with a fixture CA and isolated settings. Opened an HTML-only message, verified that its tracking image received no request, and exercised truncation, retry, unavailable and removed messages, and disconnect. Verified selection and body retention on narrowing at a fixed height. The wider round trip hit the collection-view exception above. |
+| AppKit, macOS | Reconnected to a synthetic HTTPS JMAP server using a temporary build with a fixture CA and isolated settings. Opened an HTML-only message, verified that its tracking image received no request, and exercised truncation, retry, unavailable and removed messages, and disconnect. Verified selection and body retention through both window resize round trips. |
 | Android emulator | Opened the sample Inbox and reader, checked the body through UI automation, and used hardware Back. Dismissed the folder picker with Back, switched to Drafts and Archive, and returned to setup. |
 | UIKit, iPhone simulator | Opened the sample Inbox and reader, returned with the native edge swipe, and selected empty Drafts from the folder picker. |
 | GTK, Linux | Opened the sample Inbox and reader under Xvfb using an isolated D-Bus session and the Cairo renderer. |
@@ -50,29 +51,26 @@ Headless tests cover ordered multipart and HTML-only bodies, missing parts,
 truncation, removed messages, and stale replies after selection, refresh, folder
 change, and disconnect. The detail request lives above the native layout so
 remounting the reader leaves its selected message and loaded detail available.
-A hosted provider, full screen-reader traversal, large system text, multi-page
-reader scrolling, and list-position restoration across a window resize still
-need validation.
+A hosted provider, full screen-reader traversal, large system text, and multi-page
+reader scrolling still need validation. AppKit inbox scroll restoration needs
+the follow-up above.
 
 ## Prioritized follow-ups
 
-1. **Fix the AppKit resize crash.** Validate the collection-view layout while the
-   online inbox is mounted, then cover the app’s width breakpoint.
-   [Roadmap](../../docs/roadmap.md#phase-1-layout-correctness-all-backends)
-2. **Expose live content bounds.** The shared viewport signal unblocks wide
+1. **Expose live content bounds.** The shared viewport signal unblocks wide
    layout on UIKit, GTK, and WinUI and removes app-local probes on AppKit and
    Android. Verify initial size and rotation or resize with a message open and a
    scrolled inbox. [Roadmap](../../docs/roadmap.md#jmap-app-follow-ups)
-3. **Make the folder picker accessible across modal hosts.** Verify Sheet
+2. **Make the folder picker accessible across modal hosts.** Verify Sheet
    sizing, focus restoration, background isolation, and native dismissal before
    introducing a leading drawer. The bounded Sheet remains usable while that
    work is pending. [Roadmap](../../docs/roadmap.md#jmap-app-follow-ups)
-4. **Verify reader layout and accessibility.** Exercise long subjects and
+3. **Verify reader layout and accessibility.** Exercise long subjects and
    bodies at large text sizes, recycle a row while navigating by keyboard and
    screen reader, and verify how reader status changes are announced. The
    AppKit reader sizes its body from the measured pane width in the meantime.
    [Roadmap](../../docs/roadmap.md#jmap-app-follow-ups)
-5. **Keep packaging smoke checks.** Retain the iOS fixture with bundled SQLite
+4. **Keep packaging smoke checks.** Retain the iOS fixture with bundled SQLite
    to detect host SDK selection regressions, and check whether the WinUI
    duplicate PDB warning impairs debugger symbols. [Roadmap](../../docs/roadmap.md#phase-5-distribution)
 

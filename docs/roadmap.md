@@ -53,9 +53,9 @@ The layout model is the heart of the framework, so it comes before widget breadt
 - [x] Add `WithModifier` to the shared `Image` trait so a parent Flex can size images (#13). Every backend's `Image` is already a `NativeView`, so only the trait bound changed. The flex demo now sizes its badge to 48×48.
 - [x] Order children in z-order and accessibility order by component order rather than insertion order (#15). `FlexTaffyContainer::insert_child` returns the next sibling in component order, and each backend places the native view before it: `addSubview:positioned:relativeTo:` on AppKit, `insertSubview:belowSubview:` on UIKit, `addView(view, index)` on Android, `insert_before` on GTK. Show/Switch re-inserts no longer land at the end. Not yet seen running on a device.
 
-- [ ] Fix the AppKit collection-view resize exception with an online list and an
-  open message. Reproduce both the width-only round trip and a simultaneous
-  width and height change before checking list position and reader selection.
+- [x] Fix the JMAP AppKit resize crash by publishing the demo's measured width
+  after native layout. Verified width-only and combined width and height changes
+  with a loaded online inbox and an open reader.
   [JMAP resize evidence](../demos/jmap-client/gaps.md)
 
 ## Phase 2: Widget parity
@@ -128,7 +128,7 @@ Native interaction checks used `navigation-demo`:
 The [JMAP Mail gap log](../demos/jmap-client/gaps.md) records the platform evidence
 and workarounds behind these priorities.
 
-1. **Live host content bounds.** After the AppKit resize fix in Phase 1, publish the safe-area-adjusted viewport in
+1. **Live host content bounds.** Publish the safe-area-adjusted viewport in
    logical units from native hosts. Verify the initial value, resize, rotation,
    and disposal on all five backends. Use the JMAP shell to check selection and
    scroll restoration across the wide layout breakpoint.
