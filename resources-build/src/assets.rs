@@ -308,6 +308,35 @@ pub fn gen_assets_with_pdfs(
     })
 }
 
+#[cfg(target_os = "macos")]
+fn convert_svg_to_pdf_file(svg_path: &Path, pdf_path: &Path) -> io::Result<bool> {
+    let svg_str = fs::read_to_string(svg_path)?;
+    let options = svg2pdf::usvg::Options::default();
+    let tree = svg2pdf::usvg::Tree::from_str(&svg_str, &options).map_err(|e| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "failed to parse SVG '{}' for macOS PDF fallback: {e}",
+                svg_path.display()
+            ),
+        )
+    })?;
+    let pdf = svg2pdf::to_pdf(
+        &tree,
+        svg2pdf::ConversionOptions::default(),
+        svg2pdf::PageOptions::default(),
+    )
+    .map_err(|e| {
+        io::Error::other(format!(
+            "failed to convert SVG '{}' to PDF: {e}",
+            svg_path.display()
+        ))
+    })?;
+    fs::write(pdf_path, pdf)?;
+    Ok(true)
+}
+
+#[cfg(not(target_os = "macos"))]
 fn convert_svg_to_pdf_file(_svg_path: &Path, _pdf_path: &Path) -> io::Result<bool> {
     Ok(false)
 }

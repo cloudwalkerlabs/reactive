@@ -20,6 +20,7 @@ class ReactivePlugin : Plugin<Project> {
                 .orElse(DEFAULT_ABI)
                 .map(::parseAbis)
         )
+        ext.resDir.convention("res")
 
         var configured = false
         val configure = {
@@ -63,6 +64,21 @@ class ReactivePlugin : Plugin<Project> {
                 outputDir.set(project.layout.buildDirectory.dir("reactive/jniLibs/${variant.name}"))
             }
             variant.sources.jniLibs?.addGeneratedSourceDirectory(task, CargoNdkBuild::outputDir)
+
+            val vectorTask = project.tasks.register(
+                "convertReactiveVectors$name",
+                ConvertReactiveVectors::class.java
+            ) {
+                val resolvedRes = ext.crateDir.zip(ext.resDir) { crate, rel -> crate.dir(rel) }
+                resDir.set(
+                    project.provider {
+                        val candidate = resolvedRes.orNull
+                        if (candidate != null && candidate.asFile.isDirectory) candidate else null
+                    }
+                )
+                outputDir.set(project.layout.buildDirectory.dir("reactive/vectorRes/${variant.name}"))
+            }
+            variant.sources.res?.addGeneratedSourceDirectory(vectorTask, ConvertReactiveVectors::outputDir)
         }
 
         project.dependencies.add("implementation", "io.cloudwalkerlabs.reactive:android-lib:$PLUGIN_VERSION")

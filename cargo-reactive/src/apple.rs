@@ -42,6 +42,12 @@ pub fn bundle_macos(project: &Project, release: bool) -> Result<PathBuf> {
         }
         None => "",
     };
+    let macos_assets = project.target_dir.join("reactive/macos/Assets.xcassets");
+    if stage_vector_xcassets(project, &macos_assets)? {
+        let resources_dir = contents.join("Resources");
+        std::fs::create_dir_all(&resources_dir)?;
+        compile_xcassets_macos(&macos_assets, &resources_dir)?;
+    }
     let plist = format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -107,6 +113,100 @@ fn make_icns(png: &Path, icns: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Stages `.svg` vector assets from `<crate_dir>/res` into an Apple `.xcassets`
+/// catalog with `preserves-vector-representation: true`. Returns `true` if at
+/// least one vector asset was staged.
+pub fn stage_vector_xcassets(project: &Project, assets_dir: &Path) -> Result<bool> {
+    let res_dir = project.crate_dir.join("res");
+    let vectors = resources_build::discover_vectors(&res_dir)
+        .with_context(|| format!("discover vector assets in {}", res_dir.display()))?;
+
+    let mut active_sets = std::collections::HashSet::new();
+    for v in &vectors {
+        let set_name = format!("{}.imageset", v.canonical_name);
+        active_sets.insert(set_name.clone());
+        let set_dir = assets_dir.join(&set_name);
+
+        let light_filename = format!("{}.svg", v.canonical_name);
+        write_if_changed(
+            &set_dir.join(&light_filename),
+            std::fs::read(&v.light_path)?,
+        )?;
+
+        let mut images = vec![serde_json::json!({
+            "filename": light_filename,
+            "idiom": "universal"
+        })];
+
+        if let Some(ref dark_path) = v.dark_path {
+            let dark_filename = format!("{}_dark.svg", v.canonical_name);
+            write_if_changed(&set_dir.join(&dark_filename), std::fs::read(dark_path)?)?;
+            images.push(serde_json::json!({
+                "appearances": [{ "appearance": "luminosity", "value": "dark" }],
+                "filename": dark_filename,
+                "idiom": "universal"
+            }));
+        }
+
+        let contents = serde_json::json!({
+            "images": images,
+            "info": { "author": "cargo-reactive", "version": 1 },
+            "properties": {
+                "preserves-vector-representation": true
+            }
+        });
+        let json = format!("{}\n", serde_json::to_string_pretty(&contents)?);
+        write_if_changed(&set_dir.join("Contents.json"), json)?;
+    }
+
+    // Remove stale reactive_*.imageset directories while leaving AppIcon or user assets alone.
+    if assets_dir.is_dir() {
+        for entry in std::fs::read_dir(assets_dir)? {
+            let entry = entry?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with("reactive_")
+                && name.ends_with(".imageset")
+                && !active_sets.contains(&name)
+            {
+                let _ = std::fs::remove_dir_all(entry.path());
+            }
+        }
+    }
+
+    if !vectors.is_empty() {
+        write_if_changed(
+            &assets_dir.join("Contents.json"),
+            "{\n  \"info\" : { \"author\" : \"cargo-reactive\", \"version\" : 1 }\n}\n",
+        )?;
+        Ok(true)
+    } else {
+        Ok(false)
+    }
+}
+
+fn compile_xcassets_macos(assets_dir: &Path, resources_dir: &Path) -> Result<()> {
+    let plist_out = assets_dir
+        .parent()
+        .unwrap_or(assets_dir)
+        .join("assetcatalog_generated_info.plist");
+    output(
+        Command::new("xcrun")
+            .args(["actool", "--compile"])
+            .arg(resources_dir)
+            .args([
+                "--platform",
+                "macosx",
+                "--minimum-deployment-target",
+                "11.0",
+                "--output-partial-info-plist",
+            ])
+            .arg(&plist_out)
+            .arg(assets_dir),
+    )
+    .context("compile macOS Assets.xcassets with actool")?;
+    Ok(())
+}
+
 // ---- iOS ------------------------------------------------------------------
 
 pub struct IosOptions {
@@ -163,8 +263,9 @@ pub fn generate_ios(project: &Project, dir: &Path) -> Result<()> {
     );
     vars.insert("helper_version", HELPER_VERSION.into());
 
-    let appicon = dir.join("Assets.xcassets/AppIcon.appiconset");
-    match project.icon()? {
+    let assets_dir = dir.join("Assets.xcassets");
+    let appicon = assets_dir.join("AppIcon.appiconset");
+    let has_icon = match project.icon()? {
         Some(icon) => {
             write_if_changed(&appicon.join("icon.png"), std::fs::read(icon)?)?;
             write_if_changed(
@@ -177,22 +278,32 @@ pub fn generate_ios(project: &Project, dir: &Path) -> Result<()> {
 }
 "#,
             )?;
-            write_if_changed(
-                &dir.join("Assets.xcassets/Contents.json"),
-                "{\n  \"info\" : { \"author\" : \"cargo-reactive\", \"version\" : 1 }\n}\n",
-            )?;
-            vars.insert("icon_source", "      - Assets.xcassets\n".into());
-            vars.insert(
-                "icon_setting",
-                "        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon\n".into(),
-            );
+            true
         }
         None => {
-            let _ = std::fs::remove_dir_all(dir.join("Assets.xcassets"));
-            vars.insert("icon_source", String::new());
-            vars.insert("icon_setting", String::new());
+            let _ = std::fs::remove_dir_all(&appicon);
+            false
         }
+    };
+    let has_vectors = stage_vector_xcassets(project, &assets_dir)?;
+    if has_icon || has_vectors {
+        write_if_changed(
+            &assets_dir.join("Contents.json"),
+            "{\n  \"info\" : { \"author\" : \"cargo-reactive\", \"version\" : 1 }\n}\n",
+        )?;
+        vars.insert("icon_source", "      - Assets.xcassets\n".into());
+    } else {
+        let _ = std::fs::remove_dir_all(&assets_dir);
+        vars.insert("icon_source", String::new());
     }
+    vars.insert(
+        "icon_setting",
+        if has_icon {
+            "        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon\n".into()
+        } else {
+            String::new()
+        },
+    );
 
     write_if_changed(&dir.join("project.yml"), render(PROJECT_YML, &vars)?)?;
     write_if_changed(&dir.join("main.m"), MAIN_M)?;
@@ -518,6 +629,57 @@ mod tests {
             std::fs::read_to_string(&pbxproj).unwrap(),
             "// hand-maintained\n"
         );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn stage_vector_xcassets_emits_universal_and_dark_imagesets_and_cleans_stale() {
+        let root =
+            std::env::temp_dir().join(format!("reactive-xcassets-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let crate_dir = root.join("sample-app");
+        let svg = r#"<svg viewBox="0 0 24 24"><path d="M0 0h24v24H0z"/></svg>"#;
+        std::fs::create_dir_all(crate_dir.join("res/default/icons")).unwrap();
+        std::fs::create_dir_all(crate_dir.join("res/night/icons")).unwrap();
+        std::fs::write(crate_dir.join("res/default/icons/star.svg"), svg).unwrap();
+        std::fs::write(crate_dir.join("res/night/icons/star.svg"), svg).unwrap();
+        std::fs::write(crate_dir.join("res/default/icons/settings.svg"), svg).unwrap();
+
+        let assets_dir = root.join("Assets.xcassets");
+        // Seed a stale reactive imageset and a non-reactive AppIcon set to verify cleanup rules.
+        std::fs::create_dir_all(assets_dir.join("reactive_old.imageset")).unwrap();
+        std::fs::create_dir_all(assets_dir.join("AppIcon.appiconset")).unwrap();
+
+        let project = sample_project(crate_dir, root.join("target"));
+        assert!(stage_vector_xcassets(&project, &assets_dir).unwrap());
+
+        assert!(!assets_dir.join("reactive_old.imageset").exists());
+        assert!(assets_dir.join("AppIcon.appiconset").is_dir());
+
+        let star_json: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(assets_dir.join("reactive_icons_star.imageset/Contents.json"))
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            star_json["properties"]["preserves-vector-representation"],
+            serde_json::json!(true)
+        );
+        assert_eq!(star_json["images"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            star_json["images"][1]["appearances"][0]["value"],
+            serde_json::json!("dark")
+        );
+
+        let settings_json: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(
+                assets_dir.join("reactive_icons_settings.imageset/Contents.json"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(settings_json["images"].as_array().unwrap().len(), 1);
 
         let _ = std::fs::remove_dir_all(&root);
     }

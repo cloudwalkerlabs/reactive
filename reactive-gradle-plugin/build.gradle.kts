@@ -15,6 +15,7 @@ repositories {
 dependencies {
     // Only the public variant API is needed; the consumer supplies AGP at runtime.
     compileOnly("com.android.tools.build:gradle-api:9.3.3")
+    implementation("com.android.tools:sdk-common:32.3.3")
 
     testImplementation("com.android.tools.build:gradle-api:9.3.3")
     testImplementation(gradleTestKit())
