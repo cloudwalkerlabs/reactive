@@ -10,7 +10,7 @@ use crate::widgets::{
     Modifier, NativeAccessibility, NativeDivider, NativePressable, NativeView, NativeViewRegistry,
     NavigationPlatform, NavigationStack, Picker, Platform, Pressable, ProgressIndicator, ReturnKey,
     ScrollDirection, ScrollView, SecureInput, Sheet, SheetPlatform, Slider, Stack, SurfaceStyle,
-    TabPlatform, TabView, TextAlignment, TextEditor, TextInput, Toggle, WINDOW_INSETS,
+    TabPlatform, TabView, TextAlignment, TextEditor, TextInput, Toggle, VectorAsset, WINDOW_INSETS,
     WindowInsets, WithModifier, bind_routes, bind_sheet, bind_tabs, row_content, row_factory,
 };
 use reactive_core::{
@@ -71,6 +71,9 @@ pub struct MockNode {
     pub font_weight: Option<FontWeight>,
     pub button_role: ButtonRole,
     pub button_accent: Option<Color>,
+    pub vector_asset: Option<VectorAsset>,
+    pub tint: Option<Color>,
+    pub content_fit: Option<ContentFit>,
     pub layout_invalidations: usize,
     pub children: Vec<(ComponentId, MockView)>,
     on_press: Option<Rc<dyn Fn()>>,
@@ -107,6 +110,9 @@ impl MockNode {
             font_weight: None,
             button_role: ButtonRole::Default,
             button_accent: None,
+            vector_asset: None,
+            tint: None,
+            content_fit: None,
             layout_invalidations: 0,
             children: Vec::new(),
             on_press: None,
@@ -538,10 +544,48 @@ impl Image for MockImage {
         })
     }
 
-    fn content_fit(self, fit: impl Signal<Value = ContentFit> + 'static) -> Self {
-        Self(self.0.bind_setup(move |_, ctx| {
+    fn vector<S: Into<String>>(
+        asset: impl Signal<Value = VectorAsset> + 'static,
+        desc: Option<impl Signal<Value = S> + 'static>,
+    ) -> Self {
+        let view = NativeView::from_parts(
+            |_| MockView::new(MockKind::Image),
+            |v| v,
+            |_, _| {},
+            Modifier::default(),
+            &VIEW_REGISTRY_KEY,
+        )
+        .bind_setup(move |view, ctx| {
             ctx.create_effect(move |_, _| {
-                let _ = fit.read();
+                let value = asset.read();
+                let mut node = view.borrow_mut();
+                node.vector_asset = Some(value);
+                node.layout_invalidations += 1;
+            });
+        });
+        Self(if let Some(desc) = desc {
+            view.bind_setup(move |view, ctx| {
+                ctx.create_effect(move |_, _| {
+                    view.borrow_mut().detail = desc.read().into();
+                });
+            })
+        } else {
+            view
+        })
+    }
+
+    fn content_fit(self, fit: impl Signal<Value = ContentFit> + 'static) -> Self {
+        Self(self.0.bind_setup(move |view, ctx| {
+            ctx.create_effect(move |_, _| {
+                view.borrow_mut().content_fit = Some(fit.read());
+            });
+        }))
+    }
+
+    fn tint(self, color: impl Signal<Value = Option<Color>> + 'static) -> Self {
+        Self(self.0.bind_setup(move |view, ctx| {
+            ctx.create_effect(move |_, _| {
+                view.borrow_mut().tint = color.read();
             });
         }))
     }
@@ -1857,5 +1901,139 @@ mod tests {
         assert!(!harness.request_window_close());
         close_allowed.set(true);
         assert!(harness.request_window_close());
+    }
+
+    #[test]
+    fn mock_image_vector_switching_tint_and_theme_integration() {
+        use crate::widgets::{Theme, ThemeProvider, use_theme};
+
+        const STAR: VectorAsset = VectorAsset {
+            name: "reactive_icons_star",
+            width: 24.0,
+            height: 24.0,
+            light_bytes: Some(b"<svg viewBox='0 0 24 24'/>"),
+            dark_bytes: None,
+            light_pdf_bytes: None,
+            dark_pdf_bytes: None,
+        };
+        const STAR_FILLED: VectorAsset = VectorAsset {
+            name: "reactive_icons_star_filled",
+            width: 32.0,
+            height: 32.0,
+            light_bytes: Some(b"<svg viewBox='0 0 32 32'/>"),
+            dark_bytes: None,
+            light_pdf_bytes: None,
+            dark_pdf_bytes: None,
+        };
+
+        let light_accent = Color::rgba(0.11, 0.42, 0.88, 1.0);
+        let dark_accent = Color::rgba(0.35, 0.65, 1.0, 1.0);
+
+        let harness = TestHarness::new(|ctx| {
+            let starred = ctx.create_signal(false);
+            let tinted = ctx.create_signal(true);
+            let dark = ctx.create_signal(false);
+
+            let dark_theme = dark.clone();
+            ctx.child(ThemeProvider::new(
+                move || {
+                    let mut t = Theme::default();
+                    t.colors.accent = if dark_theme.read() {
+                        dark_accent
+                    } else {
+                        light_accent
+                    };
+                    t
+                },
+                move |ctx| {
+                    let theme = use_theme(ctx).expect("theme");
+                    let star_sig = starred.clone();
+                    let star_toggle = starred.clone();
+                    let tint_flag = tinted.clone();
+                    let tint_toggle = tinted.clone();
+                    let dark_toggle = dark.clone();
+                    let theme_tint = theme.clone();
+
+                    ctx.child(
+                        col()
+                            .with_child(move |_| {
+                                MockImage::vector(
+                                    move || {
+                                        if star_sig.read() { STAR_FILLED } else { STAR }
+                                    },
+                                    Some("Favorite"),
+                                )
+                                .tint(move || {
+                                    if tint_flag.read() {
+                                        Some(theme_tint.read().colors.accent)
+                                    } else {
+                                        None
+                                    }
+                                })
+                                .content_fit(ContentFit::Contain.into_signal())
+                            })
+                            .with_child(move |_| {
+                                MockButton::new("Toggle star", move || {
+                                    star_toggle.update(!star_toggle.read());
+                                })
+                            })
+                            .with_child(move |_| {
+                                MockButton::new("Toggle tint", move || {
+                                    tint_toggle.update(!tint_toggle.read());
+                                })
+                            })
+                            .with_child(move |_| {
+                                MockButton::new("Toggle theme", move || {
+                                    dark_toggle.update(!dark_toggle.read());
+                                })
+                            }),
+                    );
+                },
+            ));
+        });
+
+        let find_image = |h: &TestHarness| {
+            let mut found = None;
+            h.root().visit_visible(&mut |v| {
+                if found.is_none() && v.borrow().kind == MockKind::Image {
+                    found = Some(v.clone());
+                }
+            });
+            found.expect("expected MockImage")
+        };
+
+        // Initial state: STAR, light accent tint, intrinsic size 24x24
+        {
+            let img = find_image(&harness);
+            let node = img.borrow();
+            assert_eq!(node.vector_asset, Some(STAR));
+            assert_eq!(node.detail, "Favorite");
+            assert_eq!(node.tint, Some(light_accent));
+            assert_eq!(node.content_fit, Some(ContentFit::Contain));
+            assert_eq!(node.vector_asset.unwrap().width, 24.0);
+        }
+
+        // Reactive vector asset switch
+        assert!(harness.tap_button("Toggle star"));
+        {
+            let img = find_image(&harness);
+            let node = img.borrow();
+            assert_eq!(node.vector_asset, Some(STAR_FILLED));
+            assert_eq!(node.vector_asset.unwrap().width, 32.0);
+        }
+
+        // Theme switch updates tint reactively
+        assert!(harness.tap_button("Toggle theme"));
+        {
+            let img = find_image(&harness);
+            assert_eq!(img.borrow().tint, Some(dark_accent));
+        }
+
+        // Clearing tint sets None (original colors)
+        assert!(harness.tap_button("Toggle tint"));
+        {
+            let img = find_image(&harness);
+            assert_eq!(img.borrow().tint, None);
+        }
     }
 }

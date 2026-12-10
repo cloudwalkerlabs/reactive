@@ -37,8 +37,34 @@ static PROP_FIT: Prop<ImageView, gtk4::Picture, crate::widgets::ContentFit> =
 impl Image for ImageView {
     type NativeHandle = ImageHandle;
 
+    fn vector<S: Into<String>>(
+        _asset: impl Signal<Value = crate::widgets::VectorAsset> + 'static,
+        desc: Option<impl Signal<Value = S> + 'static>,
+    ) -> Self {
+        NativeView::from_parts(
+            |_| {
+                let picture = gtk4::Picture::new();
+                picture.set_can_shrink(true);
+                picture.set_content_fit(gtk4::ContentFit::ScaleDown);
+                picture
+            },
+            |p| p.upcast(),
+            |_, _| {},
+            Default::default(),
+            &super::VIEW_REGISTRY_KEY,
+        )
+        .bind(
+            PROP_ACCESSIBILITY_LABEL,
+            desc.map_value(|r| r.map(Into::into)),
+        )
+    }
+
     fn content_fit(self, fit: impl Signal<Value = crate::widgets::ContentFit> + 'static) -> Self {
         self.bind(PROP_FIT, fit)
+    }
+
+    fn tint(self, _color: impl Signal<Value = Option<crate::widgets::Color>> + 'static) -> Self {
+        self
     }
 
     fn new<S: Into<String>>(

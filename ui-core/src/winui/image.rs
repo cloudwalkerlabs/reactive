@@ -73,8 +73,35 @@ static PROP_FIT: Prop<Image, XamlImage, widgets::ContentFit> = Prop::new(|view, 
 impl widgets::Image for Image {
     type NativeHandle = WinImage;
 
+    fn vector<S: Into<String>>(
+        _asset: impl Signal<Value = widgets::VectorAsset> + 'static,
+        desc: Option<impl Signal<Value = S> + 'static>,
+    ) -> Self {
+        let view = NativeView::from_parts(
+            |_| {
+                let img = XamlImage::new().expect("failed to create WinUI Image");
+                super::ignore_error(img.SetStretch(Stretch::Uniform));
+                img
+            },
+            |img| super::to_element(&img),
+            |_, _| {},
+            Default::default(),
+            &super::VIEW_REGISTRY_KEY,
+        );
+
+        if let Some(desc) = desc {
+            view.bind(PROP_DESC, move || desc.read().into())
+        } else {
+            view
+        }
+    }
+
     fn content_fit(self, fit: impl Signal<Value = widgets::ContentFit> + 'static) -> Self {
         self.bind(PROP_FIT, fit)
+    }
+
+    fn tint(self, _color: impl Signal<Value = Option<widgets::Color>> + 'static) -> Self {
+        self
     }
 
     fn new<S: Into<String>>(

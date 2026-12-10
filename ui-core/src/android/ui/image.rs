@@ -58,8 +58,33 @@ static PROP_FIT: Prop<Image, ImageView, ContentFit> = Prop::new(|view, fit| {
 impl widgets::Image for Image {
     type NativeHandle = Bitmap;
 
+    fn vector<S: Into<String>>(
+        _asset: impl Signal<Value = widgets::VectorAsset> + 'static,
+        desc: Option<impl Signal<Value = S> + 'static>,
+    ) -> Self {
+        NativeView::from_parts(
+            |ctx| {
+                let view = ImageView(super::new_view(ctx, "android/widget/ImageView"));
+                view.call_void("setAdjustViewBounds", "(Z)V", &[JValue::Bool(1)]);
+                view
+            },
+            Into::into,
+            |_, _| {},
+            Default::default(),
+            &super::VIEW_REGISTRY_KEY,
+        )
+        .bind(
+            PROP_CONTENT_DESCRIPTION,
+            desc.map_value(|d| d.map(Into::into)),
+        )
+    }
+
     fn content_fit(self, fit: impl Signal<Value = ContentFit> + 'static) -> Self {
         self.bind(PROP_FIT, fit)
+    }
+
+    fn tint(self, _color: impl Signal<Value = Option<widgets::Color>> + 'static) -> Self {
+        self
     }
 
     fn new<S: Into<String>>(

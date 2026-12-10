@@ -36,6 +36,7 @@ test-utils = []
 
 [dependencies]
 reactive_core = { path = "../core", package = "core" }
+resources = { path = "../resources", features = ["reactive"] }
 paste = { version = "1", optional = true }
 smallvec = "1.15.1"
 taffy = "0.10.1"

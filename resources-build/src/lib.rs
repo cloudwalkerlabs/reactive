@@ -21,6 +21,10 @@
 mod assets;
 mod i18n;
 mod names;
+mod svg;
+
+pub use assets::{DiscoveredVector, discover_vectors};
+pub use names::canonical_vector_name;
 
 use std::fmt::Write as _;
 use std::path::Path;
@@ -41,10 +45,21 @@ pub fn generate(res_dir: &str, strings_dir: &str) -> io::Result<()> {
     println!("cargo:rerun-if-changed={}", res_path.display());
     println!("cargo:rerun-if-changed={}", strings_path.display());
 
+    let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    let pdf_out_dir = if target_os == "macos" {
+        Some(Path::new(out_dir.as_str()))
+    } else {
+        None
+    };
+
     let mut output = String::new();
 
     if res_path.is_dir() {
-        writeln!(output, "{}", assets::gen_assets(&res_path, res_dir)?).unwrap();
+        let generated = assets::gen_assets_with_pdfs(&res_path, res_dir, pdf_out_dir)?;
+        for warning in &generated.warnings {
+            println!("cargo:warning={warning}");
+        }
+        writeln!(output, "{}", generated.code).unwrap();
     }
 
     if strings_path.is_dir() {

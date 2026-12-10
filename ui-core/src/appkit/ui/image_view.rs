@@ -89,8 +89,34 @@ static PROP_FIT: Prop<ImageView, Retained<NSImageView>, ContentFit> = Prop::new(
 impl crate::widgets::Image for ImageView {
     type NativeHandle = ImageHandle;
 
+    fn vector<S: Into<String>>(
+        _asset: impl Signal<Value = crate::widgets::VectorAsset> + 'static,
+        desc: Option<impl Signal<Value = S> + 'static>,
+    ) -> Self {
+        NativeView::from_parts(
+            |_| {
+                let mtm = MainThreadMarker::new().expect("must be on main thread");
+                let view = AspectImageView::alloc(mtm).set_ivars(Cell::new(false));
+                let view: Retained<AspectImageView> = unsafe { msg_send![super(view), init] };
+                view.into_super()
+            },
+            |view| view.into_super().into_super(),
+            |_, _| {},
+            Default::default(),
+            &super::VIEW_REGISTRY_KEY,
+        )
+        .bind(
+            PROP_ACCESSIBILITY_LABEL,
+            desc.map_value(|s| s.map(|s| s.into())),
+        )
+    }
+
     fn content_fit(self, fit: impl Signal<Value = ContentFit> + 'static) -> Self {
         self.bind(PROP_FIT, fit)
+    }
+
+    fn tint(self, _color: impl Signal<Value = Option<crate::widgets::Color>> + 'static) -> Self {
+        self
     }
 
     fn new<S: Into<String>>(

@@ -50,8 +50,34 @@ static PROP_FIT: Prop<Image, Retained<UIImageView>, ContentFit> = Prop::new(|vie
 impl widgets::Image for Image {
     type NativeHandle = ImageHandle;
 
+    fn vector<S: Into<String>>(
+        _asset: impl Signal<Value = widgets::VectorAsset> + 'static,
+        desc: Option<impl Signal<Value = S> + 'static>,
+    ) -> Self {
+        NativeView::from_parts(
+            |_| {
+                let mtm = MainThreadMarker::new().expect("must be on main thread");
+                let view = UIImageView::new(mtm);
+                view.setContentMode(UIViewContentMode::ScaleAspectFit);
+                view
+            },
+            |view| view.into_super(),
+            |_, _| {},
+            Default::default(),
+            &super::VIEW_REGISTRY_KEY,
+        )
+        .bind(
+            PROP_ACCESSIBILITY_LABEL,
+            desc.map_value(|s| s.map(Into::into)),
+        )
+    }
+
     fn content_fit(self, fit: impl Signal<Value = ContentFit> + 'static) -> Self {
         self.bind(PROP_FIT, fit)
+    }
+
+    fn tint(self, _color: impl Signal<Value = Option<widgets::Color>> + 'static) -> Self {
+        self
     }
 
     fn new<S: Into<String>>(

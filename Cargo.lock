@@ -1482,6 +1482,7 @@ dependencies = [
  "objc2-image-io",
  "objc2-ui-kit",
  "paste",
+ "resources",
  "smallvec",
  "taffy",
  "thiserror 2.0.18",
