@@ -114,7 +114,7 @@ Native interaction checks used `navigation-demo`:
   - [x] App-owned `NavStack<R>` route state.
   - [x] `NavigationStack` with iOS interactive swipe-back and Android back-handler integration.
   - [x] `TabView` native implementations across all five backends, verified on Android, UIKit, AppKit, GTK, and WinUI 3 plus headless `TestHarness` state-retention tests.
-  - [x] Transient native surfaces: `Alert`, `Sheet` / bottom sheet, `ContextMenu`, and desktop secondary `Window::on_close_request` hooks on all five backends.
+  - [x] Transient native surfaces: `Alert`, `Sheet`, `ContextMenu`, and desktop secondary `Window::on_close_request` hooks on all five backends.
 - [x] **Accessibility, localization and app testing** ([production-readiness.md](./production-readiness.md)):
   - [x] `Accessibility` metadata (`label`, `hint`, `role`, `hidden`) on `NativeView` for VoiceOver, TalkBack, AT-SPI, and UI Automation.
   - [x] `LOCALE` and `LAYOUT_DIRECTION` (RTL) signals wired into Taffy across all five backends.
@@ -125,20 +125,23 @@ Native interaction checks used `navigation-demo`:
 
 ### JMAP app follow-ups
 
-The [JMAP Mail gap log](../demos/jmap-client/gaps.md) records the platform evidence
-and workarounds behind these priorities.
+The [email client gap review](../demos/jmap-client/gaps.md) links these priorities
+to the demo workarounds, native platform guidance, and acceptance checks.
 
-1. **Live host content bounds.** Publish the safe-area-adjusted viewport in
-   logical units from native hosts. Verify the initial value, resize, rotation,
-   and disposal on all five backends. Use the JMAP shell to check selection and
-   scroll restoration across the wide layout breakpoint.
-2. **Accessible modal panels.** Establish how native Sheets size scrollable
-   content and restore focus, then evaluate a leading-edge drawer. Check
-   background pointer, keyboard, and accessibility isolation and all supported
-   dismissal paths.
-3. **Native reader and list ergonomics.** Verify text wrapping in vertical
-   scroll containers with larger text. Check keyboard activation of recycled rows, screen-reader
-   traversal, and announcements for asynchronous status changes.
+1. **Folder drawer and sidebar.** Add Android leading-edge drawer integration
+   and document sidebar or navigation-pane equivalents. Preserve folder
+   selection, focus, and Back behavior.
+2. **Android Material bottom sheet.** Provide a supported `BottomSheetDialog`
+   host with Reactive content, scroll sizing, expansion, native dismissal, and
+   a guide for dependencies and theme setup.
+3. **Adaptive list and detail.** Publish live content bounds and provide a
+   native layout recipe that preserves selection and scroll on resize.
+4. **Native mailbox interactions.** Prioritize toolbar commands, list selection
+   and accessibility, and selectable reader text. Probe search, bulk actions,
+   composition, and system attachment handling in the next mail milestones.
+5. **App integration and native testing.** Use the demo to exercise credential
+   storage and sign-in, offline recovery, notification routing, and repeatable
+   smoke checks on supported backends.
 
 ## Phase 5: Distribution
 
