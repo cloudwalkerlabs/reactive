@@ -21,6 +21,10 @@ class KalePlugin : Plugin<Project> {
                 .map(::parseAbis)
         )
         ext.resDir.convention("res")
+        ext.nativeDependencies.convention(false)
+        ext.nativeDependenciesHelper.convention(project.providers.environmentVariable("KALE_NATIVE_DEPENDENCIES_HELPER"))
+        ext.cargoFeatures.convention(emptyList())
+        ext.cargoDefaultFeatures.convention(true)
 
         var configured = false
         val configure = {
@@ -51,7 +55,16 @@ class KalePlugin : Plugin<Project> {
             runCatching { androidComponents.sdkComponents.ndkDirectory.orNull?.asFile?.absolutePath }.getOrNull()
         }
 
+        val featureArgs = ext.cargoFeatures.zip(ext.cargoDefaultFeatures, ::cargoFeatureArgs)
+        // Variants currently share Cargo feature settings and ABIs. Resolve the
+        // same input only once during project configuration.
+        val companions by lazy { discoverNativeDependencies(project, ext, featureArgs.get()) }
         androidComponents.onVariants(androidComponents.selector().all()) { variant ->
+            if (ext.nativeDependencies.get()) {
+                for (coordinate in companions) {
+                    project.dependencies.add("${variant.name}Implementation", coordinate)
+                }
+            }
             val name = variant.name.replaceFirstChar { it.uppercase() }
             val task = project.tasks.register("cargoNdkBuild$name", CargoNdkBuild::class.java) {
                 crateDir.set(ext.crateDir)
@@ -60,6 +73,7 @@ class KalePlugin : Plugin<Project> {
                 platform.set(variant.minSdk.apiLevel)
                 debuggable.set(variant.debuggable)
                 cargoProfile.set(ext.cargoProfile)
+                this.featureArgs.set(featureArgs)
                 this.ndkDir.set(ndkDir)
                 outputDir.set(project.layout.buildDirectory.dir("kale/jniLibs/${variant.name}"))
             }

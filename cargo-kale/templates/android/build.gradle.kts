@@ -18,4 +18,5 @@ kale {
     crateDir.set(file("{{crate_dir}}"))
     packageName.set("{{package}}")
     libraryName.set("{{lib_name}}")
+    nativeDependencies.set(true)
 }

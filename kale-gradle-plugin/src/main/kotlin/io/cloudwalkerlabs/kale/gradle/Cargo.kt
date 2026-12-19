@@ -33,6 +33,15 @@ internal fun profileArgs(cargoProfile: String?, debuggable: Boolean): List<Strin
         else -> listOf("--profile", cargoProfile.trim())
     }
 
+/** Use the same Cargo feature switches in discovery and in the NDK build. */
+internal fun cargoFeatureArgs(features: List<String>, defaultFeatures: Boolean): List<String> = buildList {
+    if (features.isNotEmpty()) {
+        add("--features")
+        add(features.joinToString(","))
+    }
+    if (!defaultFeatures) add("--no-default-features")
+}
+
 /** Arguments after the cargo executable. */
 internal fun cargoNdkArgs(
     platform: Int,
@@ -40,6 +49,7 @@ internal fun cargoNdkArgs(
     outputDir: File,
     packageName: String,
     profileArgs: List<String>,
+    featureArgs: List<String> = emptyList(),
 ): List<String> = buildList {
     add("ndk")
     add("--platform"); add(platform.toString())
@@ -49,6 +59,7 @@ internal fun cargoNdkArgs(
     add("-p"); add(packageName)
     add("--lib")
     addAll(profileArgs)
+    addAll(featureArgs)
 }
 
 /** Locates cargo and cargo-ndk without relying on the IDE's PATH. */
@@ -79,6 +90,11 @@ internal class CargoToolchain(
         (listOfNotNull(cargo.parentFile) + pathDirs + cargoBinDir)
             .map { File(it, exe("cargo-ndk")) }
             .firstOrNull { it.isExecutableFile() }
+
+    /** Locates the helper for direct Gradle and Android Studio builds. */
+    fun findCargoKale(): File? = (pathDirs + cargoBinDir)
+        .map { File(it, exe("cargo-kale")) }
+        .firstOrNull { it.isExecutableFile() }
 
     /** PATH for the cargo child process, with cargo's and cargo-ndk's directories first. */
     fun childPath(vararg tools: File): String =

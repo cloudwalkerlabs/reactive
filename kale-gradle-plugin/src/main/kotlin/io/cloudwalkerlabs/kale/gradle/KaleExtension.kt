@@ -39,6 +39,18 @@ abstract class KaleExtension {
      */
     abstract val cargoProfile: Property<String>
 
+    /** Discover companion Maven artifacts from the Cargo dependencies of each variant. */
+    abstract val nativeDependencies: Property<Boolean>
+
+    /** cargo-kale executable used for discovery, resolved from PATH or Cargo's bin directory by default. */
+    abstract val nativeDependenciesHelper: Property<String>
+
+    /** Cargo features shared by native dependency discovery and the Rust build. */
+    abstract val cargoFeatures: ListProperty<String>
+
+    /** Whether to enable the app package's default Cargo features. */
+    abstract val cargoDefaultFeatures: Property<Boolean>
+
     /**
      * Resource directory relative to [crateDir] containing `default/` and `night/`
      * `.svg` vector assets. Defaults to `"res"`.

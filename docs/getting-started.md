@@ -128,6 +128,12 @@ cargo-kale/templates/android/gradlew -p kale-gradle-plugin publishToMavenLocal
 
 **macOS.** `cargo kale run` wraps the binary in `target/kale/macos/<Name>.app`, so the app gets a proper bundle identity, name and icon.
 
+### Android component dependencies
+
+Generated Android projects discover Maven AARs declared by the app's Rust component dependencies. To enable discovery in an existing ejected or custom host, add `nativeDependencies.set(true)` in its `kale` block and make the matching `cargo-kale` available on `PATH` or set `nativeDependenciesHelper` to its executable. Android Studio uses the same Gradle integration.
+
+Set `cargoFeatures` and `cargoDefaultFeatures` in the same block if the build uses a different feature set. Gradle uses those settings and `abis` for both discovery and compilation. Configure Maven repositories, app permissions and signing in the host project.
+
 ### Android standalone host migration
 
 Keep your Android application plugin and replace the Kale UI plugin ID in the app module. Point the extension at your Cargo crate or workspace. Use the Cargo package name for `packageName` and the compiled library stem for `libraryName` (for example, `my_ui` for `libmy_ui.so`).
