@@ -13,6 +13,8 @@ members = [
     "examples/widgets-demo",
     "examples/navigation-demo",
     "examples/canvas-demo",
+    "examples/ios-component-probe",
+    "examples/ios-component-probe/widget",
 ]
 exclude = ["demos"]
 

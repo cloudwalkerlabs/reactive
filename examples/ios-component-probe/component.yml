@@ -1,0 +1,10 @@
+include:
+  - project.yml
+packages:
+  KaleProbeCompanion:
+    path: ${KALE_PROBE_PACKAGE_PATH}
+targets:
+  KaleiOSComponentProbe:
+    dependencies:
+      - package: KaleProbeCompanion
+        product: KaleProbeCompanion

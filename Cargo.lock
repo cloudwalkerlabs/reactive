@@ -838,6 +838,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "ios-component-probe"
+version = "0.1.0"
+dependencies = [
+ "ios-probe-widget",
+ "kale",
+]
+
+[[package]]
+name = "ios-probe-widget"
+version = "0.1.0"
+dependencies = [
+ "kale",
+ "objc2",
+ "objc2-ui-kit",
+]
+
+[[package]]
 name = "is_terminal_polyfill"
 version = "1.70.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
