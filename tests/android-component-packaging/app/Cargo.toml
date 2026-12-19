@@ -1,0 +1,22 @@
+[package]
+name = "kale-android-packaging-probe"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[features]
+default = ["native-widget"]
+native-widget = ["dep:probe-widget"]
+
+[dependencies]
+kale.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+probe-widget = { path = "../widget", optional = true }
+
+[package.metadata.kale]
+name = "Kale Android Packaging Probe"
+identifier = "io.cloudwalkerlabs.kale.packaging.testapp"

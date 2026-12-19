@@ -1,0 +1,3 @@
+<resources>
+    <string name="kale_packaging_probe_count">AAR resource + Rust JNI: %1$d</string>
+</resources>

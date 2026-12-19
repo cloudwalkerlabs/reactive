@@ -140,6 +140,8 @@ jobs:
         run: cargo-kale/templates/android/gradlew -p kale-gradle-plugin test
       - name: Build flex-demo APK
         run: cargo run -p cargo-kale -- kale build --target android -p flex-demo
+      - name: Check Android native component packaging
+        run: python3 tests/android-component-packaging/check.py
 
   windows:
     name: test & check (windows)
