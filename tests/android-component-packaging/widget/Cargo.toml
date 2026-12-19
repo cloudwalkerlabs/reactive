@@ -1,0 +1,12 @@
+[package]
+name = "probe-widget"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[target.'cfg(target_os = "android")'.dependencies]
+kale.workspace = true
+
+[package.metadata.kale.component]
+schema = 1
+android-maven = ["io.cloudwalkerlabs.kale.packaging.fixture:native-probe:0.1.0"]
