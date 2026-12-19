@@ -39,6 +39,9 @@ abstract class CargoNdkBuild : DefaultTask() {
     @get:Optional
     abstract val cargoProfile: Property<String>
 
+    @get:Input
+    abstract val featureArgs: ListProperty<String>
+
     /** NDK resolved by AGP; exported as ANDROID_NDK_HOME unless the environment already sets it. */
     @get:Input
     @get:Optional
@@ -91,6 +94,7 @@ abstract class CargoNdkBuild : DefaultTask() {
             outputDir = out,
             packageName = packageName.get(),
             profileArgs = profileArgs(cargoProfile.orNull, debuggable.get()),
+            featureArgs = featureArgs.get(),
         )
         logger.info("Running {} {} in {}", cargo, args.joinToString(" "), crateDir.get().asFile)
 

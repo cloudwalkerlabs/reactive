@@ -42,6 +42,15 @@ class CargoTest {
         )
     }
 
+    @Test
+    fun `passes explicitly selected Cargo features to cargo ndk`() {
+        val flags = cargoFeatureArgs(listOf("maps", "tiles"), defaultFeatures = false)
+        assertEquals(listOf("--features", "maps,tiles", "--no-default-features"), flags)
+        val arguments = cargoNdkArgs(26, listOf("arm64-v8a"), File("/tmp/out"), "my-app", emptyList(), flags)
+        assertEquals(flags, arguments.takeLast(flags.size))
+        assertEquals(emptyList<String>(), cargoFeatureArgs(emptyList(), defaultFeatures = true))
+    }
+
     private fun executable(dir: File, name: String): File =
         File(dir, name).apply {
             parentFile.mkdirs()

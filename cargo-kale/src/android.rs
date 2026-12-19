@@ -229,6 +229,13 @@ fn gradle(dir: &Path, opts: &Options, args: &[&str]) -> Result<()> {
     });
     cmd.current_dir(dir).args(args);
     opts.env(&mut cmd);
+    if std::env::var_os("KALE_NATIVE_DEPENDENCIES_HELPER").is_none() {
+        cmd.env(
+            "KALE_NATIVE_DEPENDENCIES_HELPER",
+            std::env::current_exe()
+                .context("locate cargo-kale for Android dependency discovery")?,
+        );
+    }
     run(&mut cmd)
 }
 
