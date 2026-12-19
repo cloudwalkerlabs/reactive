@@ -47,6 +47,28 @@ build_number = "1"
 
 ---
 
+## Native Companions for Component Crates
+
+A component crate can declare an Android companion AAR in its own manifest:
+
+```toml
+[package.metadata.kale.component]
+schema = 1
+android-maven = ["org.example:map-view:1.2.3"]
+```
+
+Use fixed Maven coordinates for artifacts published to a repository the app can resolve. Maven repositories, app permissions, and signing are host configuration.
+
+Build tooling can query the selected app's companion artifacts without compiling its Rust code. Pass the same Cargo feature flags used by the build.
+
+```sh
+cargo kale native-dependencies --package my-app --target aarch64-linux-android
+```
+
+The JSON result has a `schema` field and an `android_maven` array. Each entry contains a `coordinate` and the Cargo package IDs in `packages` that declared it. Discovery follows normal dependencies for the selected app and target, including transitive dependencies. It reports incompatible declarations when multiple components request different versions of the same Maven module.
+
+---
+
 ## Ejecting Native Projects
 
 Generated projects live in `gen/android` and `gen/ios` (gitignored) and are regenerated on every run. When you need custom Gradle plugins, signing configs, Firebase/SDK integrations, iOS entitlements, or custom native code, **eject** the platform project:

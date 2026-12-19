@@ -2,6 +2,7 @@ mod android;
 mod apple;
 mod desktop;
 mod doctor;
+mod native_dependencies;
 mod new;
 mod project;
 mod util;
@@ -84,6 +85,8 @@ enum Cmd {
         #[arg(short, long)]
         package: String,
     },
+    /// Print the selected app's native component dependencies as JSON.
+    NativeDependencies(native_dependencies::Args),
     /// Check the toolchains every target needs.
     Doctor,
 }
@@ -267,6 +270,7 @@ fn run(cmd: Cmd) -> Result<()> {
             helper_version,
             package,
         } => apple::build_archive(&helper_version, &package),
+        Cmd::NativeDependencies(args) => native_dependencies::print(&args),
         Cmd::Doctor => {
             if !doctor::doctor() {
                 std::process::exit(1);
