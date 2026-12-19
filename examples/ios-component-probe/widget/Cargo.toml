@@ -1,0 +1,10 @@
+[package]
+name = "ios-probe-widget"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[target.'cfg(target_os = "ios")'.dependencies]
+kale = { path = "../../../kale" }
+objc2 = "0.6"
+objc2-ui-kit = { version = "0.3", default-features = false, features = ["std", "UIView"] }

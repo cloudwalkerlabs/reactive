@@ -1,0 +1,16 @@
+[package]
+name = "ios-component-probe"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["rlib", "staticlib"]
+
+[target.'cfg(target_os = "ios")'.dependencies]
+kale = { path = "../../kale" }
+ios-probe-widget = { path = "widget" }
+
+[package.metadata.kale]
+name = "Kale iOS Component Probe"
+identifier = "io.cloudwalkerlabs.kale.ioscomponentprobe"
